@@ -19,9 +19,11 @@ bun run check:duplicates # warn about pages and examples this branch made repeat
 bun run check:content   # warn about added lines that break a mechanical writing rule
 bun run check:staleness # list pages whose content has not changed for 180 days
 bun run check:search-text # check that the search crawler extracts every page's text
+bun run check:sdk-snippets # check that the docs home page language tabs still match the quickstarts
+bun run check:sdk-parity # check that the SDK concept pages share their addresses
 ```
 
-Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled.
+Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
 
 The [README](README.md) lists every `bun run` command, what CI runs, and what makes each job fail. A change that adds, removes or renames a script in `package.json`, changes a CI workflow, or changes a step a contributor follows also updates the README, in the same change.
 
@@ -110,6 +112,31 @@ duplicates, so two records named `'Alice'` in one group give
 `['Alice', 'Alice']`. Calling that a set implies the deduplication a `set`
 actually performs. Where the unique values are wanted, `array::group()` is the
 function that gives them.
+
+### Say "manual transaction" for `BEGIN` and `COMMIT`
+
+Every statement in SurrealQL already runs in a transaction of its own, and so
+does every query that a client sends. So "transaction" alone does not say what
+the text means: a reader who sees "wrap the script in a transaction" can take
+the script to have none today, and "use a transaction to load faster" cannot be
+told apart from the default.
+
+A transaction that the author groups, with `BEGIN` and `COMMIT` or with a
+client's transaction handle such as `begin()` in the Rust SDK, is a **manual
+transaction**. Write "manual transaction" wherever the text means that, and
+"transaction" alone only where it means any transaction, such as the guarantee
+that a transaction commits as a whole or rolls back, or the fact that a
+transaction covers one instance.
+
+| Avoid                                       | Use                                                |
+| ------------------------------------------- | -------------------------------------------------- |
+| `Wrap the script in a transaction`          | `Wrap the script in a manual transaction`          |
+| `A transaction can include several databases` | `A manual transaction can include several databases` |
+| `Send a schema as one transaction`          | `Send a schema as one manual transaction`          |
+
+The exceptions are the statement names (`BEGIN TRANSACTION`, `COMMIT
+TRANSACTION`), the shared title `Transactions` of an SDK concept page, which
+covers both kinds, and a quotation.
 
 ### Plain English for an international audience
 
@@ -988,6 +1015,8 @@ section means adding both, or the label goes back to naming a page that does not
 exist. The section hubs 404'd until September 2026, which left the sections unlinkable,
 unrankable, and unguessable by an agent constructing a path.
 
+The cards on a hub page are drawn from the sidebar, so the two cannot list different things. `<SectionCards />` shows a card for each group of the section's sidebar, in the sidebar's order, and takes the card's text from the group's `__category.json`: `title`, `description`, and `picto` (an `@ui/picto...` name, or a name from `src/lib/icon-scope.ts` such as `LightRust`, with `pictoDark` for its dark counterpart). A hub that splits its groups under headings gives each heading its own `<SectionCards paths={["/reference/cli", ...]} />`, naming the groups it shows, in order, and `<SectionCards>` also takes extra cards, such as a page that is not a group, as children. A new collection under `learn`, `integrate`, `operate` or `reference` needs a `description` and a `picto` in its `__category.json`, and then it appears in the sidebar and on the hub together. A section that is one flat list of pages, such as the Agent Memory Operate and Reference hubs, uses `<SectionCards pages={true} />`, and each card takes its text from the page's frontmatter `description`. A group whose landing page is the hub itself, such as Learn inside the Agent Memory Learn hub, gives its own parts as the cards. The cards come from `hubCards` and `hubPages` in `src/utils/navigation.ts`, which supply the page data, the raw `.md` of a hub and `llms-full.txt` alike, and the link graph reads them from `sectionCardTargets` in `search/scripts/links.ts`, where a new hub needs an entry in `HUB_SECTIONS`. A page that lists the pages of a folder uses `<FolderCards path="/agent-memory/integrations/frameworks" />`: one card for each page directly inside the folder, with the logo set by the page's own `picto` and `pictoDark` frontmatter. A logo is `@ui/brand...` from `@surrealdb/ui`, which `UI_ASSETS` in `src/utils/image-urls.ts` has to list. The kit names a mark after its own artwork, so a pair is `picto: "@ui/brandMastraDark"` for the light theme and `pictoDark: "@ui/brandMastraLight"` for the dark one, and a page with no logo shows its title alone. `bun run check:links` fails when a group of the sidebar has no card on a hub that lists its groups by `paths`, when a path names no group, and when a card has no `description` or `picto`, so a new collection cannot be left off its hub. A dev server reads `__category.json` when it starts, so restart it after changing one.
+
 ### The same five sections in both products
 
 The database docs and Agent Memory have the same top bar, in the same order:
@@ -1011,10 +1040,24 @@ neither suggests a step towards the other. The Agent Memory Integrate hub is
 hubs, because its pages live in the `integrations` and `cookbooks` collections.
 
 Each level of navigation appears in one place. The top bar lists the sections,
-a section's menu and hub page list its parts, and the sidebar lists the pages
-of the part you are in. The hub pages live in the root `index` collection, so
+a section's menu and hub page list its parts, and the sidebar lists the whole
+section as one tree: a group for each part, which is a collection, with the
+group you are in open and the others closed. A group's heading links to its
+landing page, and its arrow opens it in place. `buildSectionNavigation` builds
+the tree from the collections of a section, which `SECTION_COLLECTIONS` in
+`src/utils/navigation.ts` lists, so a new collection under `learn`,
+`integrate`, `operate` or `reference` joins its section's sidebar without a
+change there. The hub pages live in the root `index` collection, so
 `buildNavigation` leaves them out of the Get started sidebar, and a hub page
-shows its section's parts as its sidebar instead.
+shows the same tree as the pages of its section, with every group closed. The
+Get started sidebar of each product uses the groups too, and so does a section
+that is a single collection, such as Agent Memory's Integrate. Every row at the
+top of a sidebar is a group and no page stands alone: `groupsFromSections`
+makes the first page of the first section the heading's page and its other
+pages the group's rows, and a first section that is a single page becomes the
+heading of the section after it. The group that holds the current page is open. When no group does, as on a hub page, the first
+group opens as the place to start, if it has twelve rows or fewer, and so does
+the first part inside an open group.
 
 The product switch at the top of the sidebar goes to the other product's home,
 except on a page that `COUNTERPART_PAGES` in `src/utils/product-counterparts.ts`
@@ -1227,6 +1270,72 @@ Each row needs `name` and `description`; `short`, `value`, `type`, `default`,
 `Environment variable` columns render only when a row uses them, so a table never
 carries a column of em-dashes. Use `value` for CLI placeholders and `type` for
 SDK parameter types. Backtick spans inside `description` render as inline code.
+
+## Language tabs on the docs home page
+
+The "Connect from your language" section of `src/content/index/index.mdx` is a
+`<Tabs syncKey="language">` group with one tab for each SDK, labelled with the
+language: `Rust`, `JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`,
+`Swift` and `Mojo`. A tab holds the first connection and nothing more: the
+install command where the SDK has a single one, the code that connects, signs
+in and selects a namespace and database, and a sentence that links to the
+language's quickstart. The quickstart under `src/content/index/languages` stays
+the full guide, so the docs home page never repeats its later steps.
+
+A tab is a copy, and a copy drifts. `bun run check:sdk-snippets` fails when a
+line of code in a tab does not appear, after trimming its indentation, in a code
+block of a page the tab links to, and when a quickstart has no tab. The sources
+of a tab are the pages it links to, so a tab that shows an install command links
+to the installation page that the command comes from. To change a snippet,
+change the quickstart first and copy the lines across. A tab may show fewer
+lines than its quickstart, but it may not show a line that the quickstart does
+not have. Comment-only lines are not compared. The check reads the repository
+only, so CI runs it as a failing job.
+
+The shared `language` key makes the chosen tab follow the reader. A page that
+groups its own examples by language can reuse the key, with the same labels, so
+that one choice applies to all of them.
+
+## Concept pages share their addresses across SDKs
+
+An SDK reference puts its guides under `/docs/reference/<sdk>/concepts/<concept>`,
+and the same concept has the same slug, title and sidebar position in every SDK.
+A reader who knows `/docs/reference/javascript/concepts/executing-queries` can
+swap the language in the address and land on the topic in another SDK, such as
+`/docs/reference/dotnet/concepts/executing-queries`. The shared concepts are
+`connecting-to-surrealdb`, `authentication`, `executing-queries`,
+`live-queries`, `multiple-sessions`, `transactions` and `value-types`, with
+`data-manipulation`, `error-handling` and `import-and-export` in most SDKs.
+A concept only one SDK needs keeps a slug of its own, such as `codecs` for
+JavaScript or `dependency-injection` for .NET.
+
+A method does not get a page of its own, with one exception described below.
+It is a section of the concept page that it belongs to, with a heading such as ``## `.Select<T>()` {#select}`` that
+carries the method's name as its anchor, a one-line description, the signature,
+a table of arguments and an example. The page opens with a table that links each
+method to its section. Reading the method's name from the concept page is how a
+reader inside one SDK finds it without leaving that SDK. Server behaviour that
+holds in every language, such as what a token lets a connection do, is written
+once on the page for the protocol and linked from the SDK.
+
+The exception is an SDK whose methods carry reference of their own, which is the
+Rust SDK: `query()` alone runs to more than two thousand words, and each method
+page links to its entry on docs.rs. Its method pages stay under
+`reference/rust/methods`, and its concept pages for the shared slugs are short
+hubs that explain the topic in a paragraph and list the methods that belong to
+it in a table. The address still works when the language is swapped, and the
+method reference is not copied into the guide.
+
+`bun run check:sdk-parity` fails when an SDK lacks a concept that every SDK has,
+when a page that most SDKs have is missing and `KNOWN_GAPS` in
+`scripts/check-sdk-parity.ts` does not give the reason, when a recorded gap has
+been filled, when a page uses another spelling of a shared slug, when a shared
+page has a title or sidebar position other than the one in `SHARED` in that
+script, and when two pages of one SDK have the same position. A concept that
+only one SDK needs takes a position after the shared ones, from 14 up. The SDKs
+that have not moved to this layout are listed there as well, so that the list
+shrinks as they move. When a page moves, add the redirect from its old address
+to the concept page, with the method's anchor where the old page was one method.
 
 ## Tested examples
 
@@ -1526,7 +1635,7 @@ A card shows an author photo from `src/assets/img/labs-authors/<avatar>.jpg` (or
 
 ### Blog posts in Labs
 
-The Labs listing also shows the blog's `tutorials` and `engineering` posts. They come from `src/data/labs-blog.json`, which `bun run generate:labs-blog` writes from the public website API and which is committed, so the docs never call the API at runtime. Run it after posts are published. The list endpoint gives authors only as `people:` record IDs, which `src/data/labs-blog-authors.json` maps to the `name`, `role` and `avatar` a card shows. A post is credited to the first of its authors found there, and to SurrealDB when none is. A new author's posts credit SurrealDB until their ID is added, so check the regenerated diff for new IDs.
+The Labs listing also shows the blog's `tutorials` and `engineering` posts. They come from `src/data/labs-blog.json`, which `bun run generate:labs-blog` writes from the public website API and which is committed, so the docs never call the API at runtime. Run it after posts are published. The list endpoint gives authors only as `people:` record IDs, which `src/data/labs-blog-authors.json` maps to the `name`, `role` and `avatar` a card shows. A post is credited to the first of its authors found there, and to SurrealDB when none is. A new author's posts credit SurrealDB until their ID is added, so check the regenerated diff for new IDs. A post that teaches a feature SurrealDB has removed goes in `EXCLUDED_POSTS` in `scripts/generate-labs-blog.mjs`, so that regenerating the file does not bring it back.
 
 ## Link graph
 
