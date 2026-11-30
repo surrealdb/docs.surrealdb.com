@@ -2,9 +2,10 @@ import type { CollectionMap } from "vike-content-collection";
 import { getCollection, getCollectionEntry } from "vike-content-collection";
 import labs from "~/data/labs.json";
 import labsBlog from "~/data/labs-blog.json";
+import officialAuthors from "~/data/labs-official-authors.json";
 import type { SdkVersionMap } from "~/lib/versions";
 import { LLMS_TXT_URL } from "./agent-markdown";
-import { labStages, parseLabFilters } from "./labs";
+import { type labOrigins, labStages, parseLabFilters } from "./labs";
 import { bundleFor, LLMS_BUNDLES, type LlmsBundle } from "./llms-bundles";
 import { stripLanguageTestComments, stripLeadingH1 } from "./markdown";
 import { type FolderCardsMap, flattenMdxComponents, type SectionHub } from "./mdx-to-markdown";
@@ -384,12 +385,18 @@ export function withFrontmatter(fields: MarkdownFrontmatter, markdown: string): 
  * `src/data/labs.json` (written by `bun run generate:labs`) plus the blog posts
  * in `src/data/labs-blog.json` (written by `bun run generate:labs-blog`).
  */
-type LabItem = LabSchema & { slug: string };
+type LabItem = LabSchema & { slug: string; origin: (typeof labOrigins)[number] };
+
+const OFFICIAL_AUTHORS = new Set(officialAuthors);
+
+/** Official when SurrealDB published it or its author is on `labs-official-authors.json`. */
+const labOrigin = (author: LabSchema["author"]): LabItem["origin"] =>
+    author === "surrealdb" || OFFICIAL_AUTHORS.has(author.name) ? "Official" : "Community";
 
 export function getLabItems(): LabItem[] {
-    return [...(labs as LabItem[]), ...(labsBlog as LabItem[])].sort(
-        (a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title),
-    );
+    return [...(labs as LabSchema[]), ...(labsBlog as LabSchema[])]
+        .map((lab) => ({ ...lab, origin: labOrigin(lab.author) }) as LabItem)
+        .sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
 }
 
 /**
@@ -540,6 +547,7 @@ export function composeLabsFeed(filters: string | null): string {
     const items = getLabItems()
         .filter(
             (i) =>
+                (!f.origin.length || f.origin.includes(i.origin)) &&
                 (!f.stage.length || f.stage.includes(i.stage)) &&
                 (!f.format.length || f.format.includes(i.format)) &&
                 (!f.language.length ||

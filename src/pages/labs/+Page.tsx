@@ -31,6 +31,7 @@ import classes from "./style.module.scss";
 const filterKey = labFilterKey;
 
 function parseFiltersFromURL(): {
+    origin: string[];
     stage: string[];
     format: string[];
     language: string[];
@@ -38,6 +39,7 @@ function parseFiltersFromURL(): {
     items: string[];
 } {
     const result = {
+        origin: [] as string[],
         stage: [] as string[],
         format: [] as string[],
         language: [] as string[],
@@ -60,6 +62,7 @@ export default function Page() {
     const initial = useMemo(() => parseFiltersFromURL(), []);
 
     const [search, setSearch] = useState("");
+    const [originFilter, setOriginFilter] = useState<string[]>(initial.origin);
     const [stageFilter, setStageFilter] = useState<string[]>(initial.stage);
     const [formatFilter, setFormatFilter] = useState<string[]>(initial.format);
     const [languageFilter, setLanguageFilter] = useState<string[]>(initial.language);
@@ -93,9 +96,13 @@ export default function Page() {
     );
 
     useEffect(() => {
-        const all = [...stageFilter, ...formatFilter, ...languageFilter, ...topicFilter].map(
-            filterKey,
-        );
+        const all = [
+            ...originFilter,
+            ...stageFilter,
+            ...formatFilter,
+            ...languageFilter,
+            ...topicFilter,
+        ].map(filterKey);
 
         const url = new URL(window.location.href);
 
@@ -112,7 +119,7 @@ export default function Page() {
         }
 
         window.history.replaceState(null, "", url.toString());
-    }, [stageFilter, formatFilter, languageFilter, topicFilter, selected]);
+    }, [originFilter, stageFilter, formatFilter, languageFilter, topicFilter, selected]);
 
     const filtered = useMemo(() => {
         const q = deferredSearch.trim().toLowerCase();
@@ -125,6 +132,10 @@ export default function Page() {
             }
 
             if (q && !searchText.get(item.slug)?.includes(q)) {
+                return false;
+            }
+
+            if (originFilter.length > 0 && !originFilter.includes(item.origin)) {
                 return false;
             }
 
@@ -155,6 +166,7 @@ export default function Page() {
         items,
         searchText,
         deferredSearch,
+        originFilter,
         stageFilter,
         formatFilter,
         languageFilter,
@@ -164,6 +176,8 @@ export default function Page() {
     ]);
 
     const filterProps = {
+        originFilter,
+        setOriginFilter,
         stageFilter,
         setStageFilter,
         formatFilter,
