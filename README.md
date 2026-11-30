@@ -209,6 +209,8 @@ Every SurrealQL example in the documentation is a test. Each one starts with a `
 
 This repository keeps a copy of the entries in `src/data/labs.json`, which `bun run generate:labs` writes from awesome-surreal. Run it after an entry is merged there. Blog posts in Labs come from `src/data/labs-blog.json` instead.
 
+Labs also has an RSS feed at `/docs/labs/feed.xml`, listing the 50 newest entries. It takes the same `?filters=` value as the listing, so `/docs/labs/feed.xml?filters=build,rust` lists only Build-stage entries about Rust. Values in one group (stage, format, language, topic) are alternatives, and values from different groups all have to match.
+
 ### Railroad diagrams
 
 This repo renders SVG railroad diagrams using the JS library by Tab Atkins ([JS README](https://tabatkins.github.io/railroad-diagrams/README-js.html), [project page](https://tabatkins.github.io/railroad-diagrams/)).

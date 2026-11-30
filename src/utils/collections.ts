@@ -4,7 +4,7 @@ import labs from "~/data/labs.json";
 import labsBlog from "~/data/labs-blog.json";
 import type { SdkVersionMap } from "~/lib/versions";
 import { LLMS_TXT_URL } from "./agent-markdown";
-import { labStages } from "./labs";
+import { labStages, parseLabFilters } from "./labs";
 import { bundleFor, LLMS_BUNDLES, type LlmsBundle } from "./llms-bundles";
 import { stripLanguageTestComments, stripLeadingH1 } from "./markdown";
 import { type FolderCardsMap, flattenMdxComponents, type SectionHub } from "./mdx-to-markdown";
@@ -526,4 +526,35 @@ export function composeBundleMarkdown(bundle: LlmsBundle, pages: CorpusPage[]): 
         ],
         pages.filter((page) => bundleFor(page.path).slug === bundle.slug),
     );
+}
+
+const xmlEscape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * The Labs listing as an RSS 2.0 feed, newest first and capped at 50 items.
+ * `filters` takes the same comma-separated keys as the listing's `?filters=`,
+ * so a filtered listing's value can be reused as the feed's.
+ */
+export function composeLabsFeed(filters: string | null): string {
+    const f = parseLabFilters(filters);
+    const items = getLabItems()
+        .filter(
+            (i) =>
+                (!f.stage.length || f.stage.includes(i.stage)) &&
+                (!f.format.length || f.format.includes(i.format)) &&
+                (!f.language.length ||
+                    f.language.some((l) => (i.languages ?? []).includes(l as never))) &&
+                (!f.topic.length || f.topic.some((t) => i.topics.includes(t as never))),
+        )
+        .slice(0, 50);
+
+    const entries = items.map((i) => {
+        const by = i.author === "surrealdb" ? "SurrealDB" : i.author.name;
+        const link = i.url ?? "https://surrealdb.com/docs/labs";
+        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description></item>`;
+    });
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>SurrealDB Labs</title><link>https://surrealdb.com/docs/labs</link><description>Talks, videos and experiments from the team and the community.</description>${entries.join("")}</channel></rss>
+`;
 }

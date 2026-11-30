@@ -21,6 +21,7 @@ import {
     composeBundleMarkdown,
     composeCorpusPages,
     composeFullCorpusMarkdown,
+    composeLabsFeed,
     composeLabsMarkdown,
     composeRawMarkdown,
     folderCardsIn,
@@ -118,6 +119,13 @@ const corpusFiles = new Map<string, string>();
  * individually and lists the bundles below; this endpoint serves every page in
  * one response for agents that prefer a single fetch over walking the index.
  */
+app.get(`${BASE}/labs/feed.xml`, (c) =>
+    c.body(composeLabsFeed(new URL(c.req.url).searchParams.get("filters")), 200, {
+        "Content-Type": "application/rss+xml; charset=utf-8",
+        "Cache-Control": "public, max-age=0, s-maxage=3600",
+    }),
+);
+
 app.get(`${BASE}/llms-full.txt`, async () => {
     const markdown = corpusFiles.get("") ?? composeFullCorpusMarkdown(await getCorpusPages());
 
