@@ -2,9 +2,10 @@ import type { CollectionMap } from "vike-content-collection";
 import { getCollection, getCollectionEntry } from "vike-content-collection";
 import labs from "~/data/labs.json";
 import labsBlog from "~/data/labs-blog.json";
+import officialAuthors from "~/data/labs-official-authors.json";
 import type { SdkVersionMap } from "~/lib/versions";
 import { LLMS_TXT_URL } from "./agent-markdown";
-import { labStages } from "./labs";
+import { type labOrigins, labStages, parseLabFilters } from "./labs";
 import { bundleFor, LLMS_BUNDLES, type LlmsBundle } from "./llms-bundles";
 import { stripLanguageTestComments, stripLeadingH1 } from "./markdown";
 import { type FolderCardsMap, flattenMdxComponents, type SectionHub } from "./mdx-to-markdown";
@@ -384,12 +385,18 @@ export function withFrontmatter(fields: MarkdownFrontmatter, markdown: string): 
  * `src/data/labs.json` (written by `bun run generate:labs`) plus the blog posts
  * in `src/data/labs-blog.json` (written by `bun run generate:labs-blog`).
  */
-type LabItem = LabSchema & { slug: string };
+type LabItem = LabSchema & { slug: string; origin: (typeof labOrigins)[number] };
+
+const OFFICIAL_AUTHORS = new Set(officialAuthors);
+
+/** Official when SurrealDB published it or its author is on `labs-official-authors.json`. */
+const labOrigin = (author: LabSchema["author"]): LabItem["origin"] =>
+    author === "surrealdb" || OFFICIAL_AUTHORS.has(author.name) ? "Official" : "Community";
 
 export function getLabItems(): LabItem[] {
-    return [...(labs as LabItem[]), ...(labsBlog as LabItem[])].sort(
-        (a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title),
-    );
+    return [...(labs as LabSchema[]), ...(labsBlog as LabSchema[])]
+        .map((lab) => ({ ...lab, origin: labOrigin(lab.author) }) as LabItem)
+        .sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
 }
 
 /**
@@ -526,4 +533,36 @@ export function composeBundleMarkdown(bundle: LlmsBundle, pages: CorpusPage[]): 
         ],
         pages.filter((page) => bundleFor(page.path).slug === bundle.slug),
     );
+}
+
+const xmlEscape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * The Labs listing as an RSS 2.0 feed, newest first and capped at 50 items.
+ * `filters` takes the same comma-separated keys as the listing's `?filters=`,
+ * so a filtered listing's value can be reused as the feed's.
+ */
+export function composeLabsFeed(filters: string | null): string {
+    const f = parseLabFilters(filters);
+    const items = getLabItems()
+        .filter(
+            (i) =>
+                (!f.origin.length || f.origin.includes(i.origin)) &&
+                (!f.stage.length || f.stage.includes(i.stage)) &&
+                (!f.format.length || f.format.includes(i.format)) &&
+                (!f.language.length ||
+                    f.language.some((l) => (i.languages ?? []).includes(l as never))) &&
+                (!f.topic.length || f.topic.some((t) => i.topics.includes(t as never))),
+        )
+        .slice(0, 50);
+
+    const entries = items.map((i) => {
+        const by = i.author === "surrealdb" ? "SurrealDB" : i.author.name;
+        const link = i.url ?? "https://surrealdb.com/docs/labs";
+        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description></item>`;
+    });
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>SurrealDB Labs</title><link>https://surrealdb.com/docs/labs</link><description>Talks, videos and experiments from the team and the community.</description>${entries.join("")}</channel></rss>
+`;
 }
