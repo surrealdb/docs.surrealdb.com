@@ -699,6 +699,8 @@ fetches it once. Splitting it means guessing which of five pages holds
 `SURREAL_HTTP_MAX_SQL_BODY_SIZE`. Split when a page has stopped being about one
 thing, not when it passes a word count.
 
+**Long pages open with a menu.** A page of 3,000 words or more of prose gets a short table directly under its opening paragraph, with one row for each task a reader arrives with: the task in the reader's words, the form or clause that does it, and a link to its section. Write the rows from the questions readers ask, not from the headings in order, because the page aside already lists the headings. A first section that is itself the menu, or an opening table of the page's own options as on the environment variables page, counts. Simulated readers lost the `DEFINE FIELD`, `RELATE` and HTTP protocol pages across four to six unrelated questions each, and found the section by name once they had been pointed at it. A page over 6,000 words also needs a reason to stay one page: a reference index that readers search within is one, a page that has stopped being about one thing is not. `bun run check:content` warns when a page that a change touches is over 3,000 words and has no table before its second `##`.
+
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
 "Python quickstart" against "Python SDK", "Authenticating surreal cloud" against
