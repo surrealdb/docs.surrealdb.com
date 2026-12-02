@@ -21,9 +21,12 @@ import {
     composeBundleMarkdown,
     composeCorpusPages,
     composeFullCorpusMarkdown,
+    composeLabsFeed,
     composeLabsMarkdown,
     composeRawMarkdown,
+    folderCardsIn,
     resolveCollectionMatch,
+    sectionHubOf,
     suffixDocsLinks,
     withFrontmatter,
     withIndexPointer,
@@ -116,6 +119,15 @@ const corpusFiles = new Map<string, string>();
  * individually and lists the bundles below; this endpoint serves every page in
  * one response for agents that prefer a single fetch over walking the index.
  */
+app.get(`${BASE}/labs/feed.xml`, (c) =>
+    c.body(composeLabsFeed(new URL(c.req.url).searchParams.get("filters")), 200, {
+        "Content-Type": "application/rss+xml; charset=utf-8",
+        "Cache-Control": "public, max-age=0, s-maxage=3600",
+        // The newsletter generator is a static page on sites.surrealdb.com and reads this feed from the browser.
+        "Access-Control-Allow-Origin": "https://sites.surrealdb.com",
+    }),
+);
+
 app.get(`${BASE}/llms-full.txt`, async () => {
     const markdown = corpusFiles.get("") ?? composeFullCorpusMarkdown(await getCorpusPages());
 
@@ -236,7 +248,17 @@ async function composePageMarkdown(match: CollectionMatch): Promise<string> {
     const sdkVersion = sdk
         ? releasedVersion(sdk, sdkVersions[SDK_VERSION_KEYS[id] ?? ""])
         : undefined;
-    const page = withIndexPointer(withRelated(composeRawMarkdown(entry, sdkVersions), docsPath));
+    const page = withIndexPointer(
+        withRelated(
+            composeRawMarkdown(
+                entry,
+                sdkVersions,
+                sectionHubOf(path),
+                folderCardsIn(entry.content),
+            ),
+            docsPath,
+        ),
+    );
 
     return withFrontmatter(
         {

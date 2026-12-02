@@ -1,5 +1,5 @@
 ---
-position: 12
+position: 8
 title: Error handling
 description: Every fallible method in the Rust SDK returns a surrealdb::Error, which carries a kind you can match on along with structured details and a cause chain.
 ---
@@ -99,6 +99,52 @@ match db.query("SELECT * FROM person").await {
 }
 ```
 
+## Duplicate values
+
+A duplicate is reported in one of two ways, depending on what repeats. Creating a record with an id that already exists returns an `AlreadyExists` error, so `.is_already_exists()` is true. Writing a value that a `UNIQUE` index already holds returns an `Internal` error, whose message names the index, the value and the record that has it.
+
+```rust
+use surrealdb::engine::any::connect;
+use surrealdb::types::SurrealValue;
+
+#[derive(Debug, SurrealValue)]
+struct User {
+    email: String,
+}
+
+#[tokio::main]
+async fn main() -> surrealdb::Result<()> {
+    let db = connect("memory").await?;
+    db.use_ns("test").use_db("test").await?;
+
+    db.query(
+        "DEFINE FIELD email ON user TYPE string;
+         DEFINE INDEX email ON user FIELDS email UNIQUE;
+         CREATE user:ada SET email = 'ada@example.com';",
+    )
+    .await?
+    .check()?;
+
+    for (id, email) in [("ada", "ada2@example.com"), ("ben", "ada@example.com")] {
+        let result: surrealdb::Result<Option<User>> = db
+            .create(("user", id))
+            .content(User { email: email.into() })
+            .await;
+        if let Err(e) = result {
+            println!("{}: {}", e.kind_str(), e.message());
+        }
+    }
+    Ok(())
+}
+```
+
+```text title="Output"
+AlreadyExists: Database record `user:ada` already exists
+Internal: Database index `email` already contains 'ada@example.com', with record `user:ada`
+```
+
+A violated unique index has no kind of its own, so the message is the only thing that tells it apart from other `Internal` errors. Keep that check in one helper, so that a change to the wording has one place to fix. [`INSERT ... ON DUPLICATE KEY UPDATE`](/docs/reference/query-language/statements/insert) and `INSERT IGNORE` avoid the error by handling the duplicate in the query.
+
 ## Structured details
 
 Eight of the kinds carry a typed detail enum, reached through an accessor named after the kind: `.validation_details()`, `.configuration_details()`, `.query_details()`, `.serialization_details()`, `.not_allowed_details()`, `.not_found_details()`, `.already_exists_details()`, and `.connection_details()`. Each returns `Option`, since a kind does not always carry a detail.
@@ -120,4 +166,4 @@ while let Some(e) = current {
 ## Learn more
 
 - [`.query()`](/docs/reference/rust/methods/query) - `.check()` and `.take_errors()` on a response
-- [Working with types](/docs/reference/rust/concepts/working-with-types) - the `surrealdb::types` crate that defines `Error`
+- [Working with types](/docs/reference/rust/concepts/value-types) - the `surrealdb::types` crate that defines `Error`
