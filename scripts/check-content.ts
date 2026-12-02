@@ -31,8 +31,8 @@
  *   `surrealdb-version` group whose labels the version menu cannot match.
  * - **link-once**: a link repeated in the prose of a short page, or of one
  *   section of a long page.
- * - **menu**: a page of 3,000 words or more with no table or card grid before
- *   its second `##` heading.
+ * - **menu**: a page of 3,000 words or more with no task table, either before
+ *   its second `##` heading or in a `## Common tasks` section.
  *
  * Text in code fences, inline code and link targets is not read for the prose
  * rules. By default only lines the branch added or changed are checked, so
@@ -702,11 +702,13 @@ function checkComponents(file: string, lines: Line[]) {
 }
 
 /**
- * A long page needs a task menu before its first `##` section: a table, or a
- * card grid. a page whose opening is a
- * table of options (such as an environment variable page) passes. The warning
- * is for the page, so it is reported at the first heading and shows whenever the
- * change touches the page at all.
+ * A long page needs a task menu: a table, or a card grid, before its second `##`
+ * heading, so a first section that is itself the menu passes, as does a page
+ * whose opening is a table of options. A page that opens with an index readers
+ * scan for a name, such as a list of functions, puts the menu in a `## Common
+ * tasks` section after the index, and a table in that section counts wherever it
+ * sits. The warning is for the page, so it is reported at the first heading and
+ * shows whenever the change touches the page at all.
  */
 function checkMenu(file: string, lines: Line[]) {
     const prose = lines.filter((l) => l.kind === "prose");
@@ -716,6 +718,11 @@ function checkMenu(file: string, lines: Line[]) {
     const first = headings[0];
     if (!first) return;
     const before = prose.filter((l) => l.number < (headings[1]?.number ?? Infinity));
+    const tasks = headings.findIndex((l) => /^##\s+Common tasks\s*$/i.test(l.text));
+    if (tasks >= 0) {
+        const end = headings[tasks + 1]?.number ?? Infinity;
+        if (prose.some((l) => l.number > headings[tasks].number && l.number < end && /^\s*\|/.test(l.text))) return;
+    }
     if (
         before.some(
             (l) =>
