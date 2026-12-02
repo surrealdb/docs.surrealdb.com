@@ -108,6 +108,53 @@ Every server error carries a `kind`, and the SDK throws a dedicated class for ea
 
 Any kind without a dedicated class, including one added by a newer server, arrives as the base `ServerError` with its `kind` intact. Catching `ServerError` therefore stays correct as the server grows new kinds.
 
+## Duplicate values
+
+A duplicate is reported in one of two ways, depending on what repeats. Creating a record with an id that already exists throws an `AlreadyExistsError`. Writing a value that a `UNIQUE` index already holds throws an error of kind `Internal`, whose message names the index, the value and the record that has it.
+
+```ts
+import { AlreadyExistsError, RecordId, ServerError, Surreal } from 'surrealdb';
+
+const db = new Surreal();
+await db.connect('ws://localhost:8000', {
+    namespace: 'test',
+    database: 'test',
+    authentication: { username: 'root', password: 'secret' },
+});
+
+await db.query(`
+    DEFINE FIELD email ON user TYPE string;
+    DEFINE INDEX email ON user FIELDS email UNIQUE;
+    CREATE user:ada SET email = 'ada@example.com';
+`);
+
+const attempts = [
+    { id: 'ada', email: 'ada2@example.com' },
+    { id: 'ben', email: 'ada@example.com' },
+];
+
+for (const { id, email } of attempts) {
+    try {
+        await db.create(new RecordId('user', id)).content({ email });
+    } catch (error) {
+        if (error instanceof AlreadyExistsError) {
+            console.log(`${error.kind}: ${error.message}`);
+        } else if (error instanceof ServerError && error.message.includes('already contains')) {
+            console.log(`${error.kind}: ${error.message}`);
+        } else {
+            throw error;
+        }
+    }
+}
+```
+
+```ts title="Output"
+AlreadyExists: Database record `user:ada` already exists
+Internal: Database index `email` already contains 'ada@example.com', with record `user:ada`
+```
+
+A violated unique index has no kind of its own, so the message is the only thing that tells it apart from other `Internal` errors. Keep that check in one helper, so that a change to the wording has one place to fix. [`INSERT ... ON DUPLICATE KEY UPDATE`](/docs/reference/query-language/statements/insert) and `INSERT IGNORE` avoid the error by handling the duplicate in the query.
+
 ## Catching SDK errors
 
 All errors thrown by the SDK are instances of `SurrealError`. You can use `instanceof` checks to catch SDK errors broadly, or target specific error classes for fine-grained handling.
@@ -179,15 +226,15 @@ try {
 
 ## Handling query errors
 
-When a SurrealQL query fails, the SDK throws a `ResponseError` containing the error code and message from the database.
+When a SurrealQL query fails, the SDK throws a `ServerError`, or the class from the [error kinds](#error-kinds) table that matches the failure, since each of those extends `ServerError`. It contains the error code and message from the database. `ResponseError` is the former name of `ServerError` and remains exported, so a check against either name catches every server error.
 
 ```ts
-import { ResponseError } from 'surrealdb';
+import { ServerError } from 'surrealdb';
 
 try {
     await db.query('INVALID QUERY');
 } catch (error) {
-    if (error instanceof ResponseError) {
+    if (error instanceof ServerError) {
         console.error(`Database error [${error.code}]: ${error.message}`);
     }
 }
