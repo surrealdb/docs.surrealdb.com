@@ -26,6 +26,13 @@ export const labTopics = [
     "Security",
 ] as const;
 
+/**
+ * Who published a lab: SurrealDB itself or its employees (`Official`), or
+ * anyone else (`Community`). Derived from the author, never set on an entry:
+ * see `labOrigin`.
+ */
+export const labOrigins = ["Official", "Community"] as const;
+
 export const labLanguages = [
     "Python",
     "Rust",
@@ -61,4 +68,40 @@ export function labAgeOpacity(date: string, now: Date = new Date()): number {
     const clamped = Math.min(1, Math.max(0, progress));
 
     return Math.round((1 - clamped * (1 - FADE_MIN_OPACITY)) * 100) / 100;
+}
+
+export type LabFilterGroup = "origin" | "stage" | "format" | "language" | "topic";
+
+const FILTER_VALUES: [LabFilterGroup, readonly string[]][] = [
+    ["origin", labOrigins],
+    ["stage", labStages],
+    ["format", labFormats],
+    ["language", labLanguages],
+    ["topic", labTopics],
+];
+
+/** The `?filters=` key for a value, which can have spaces: "Source code" is `source-code`. */
+export const labFilterKey = (value: string) => value.toLowerCase().replaceAll(" ", "-");
+
+const FILTER_LOOKUP: Record<string, { group: LabFilterGroup; value: string }> = {};
+for (const [group, values] of FILTER_VALUES) {
+    for (const value of values) {
+        FILTER_LOOKUP[labFilterKey(value)] = { group, value };
+    }
+}
+
+/** Parses a `?filters=` value such as `build,rust` into the values chosen for each group. */
+export function parseLabFilters(raw: string | null | undefined): Record<LabFilterGroup, string[]> {
+    const result: Record<LabFilterGroup, string[]> = {
+        origin: [],
+        stage: [],
+        format: [],
+        language: [],
+        topic: [],
+    };
+    for (const segment of raw?.split(",") ?? []) {
+        const match = FILTER_LOOKUP[segment.trim().toLowerCase()];
+        if (match) result[match.group].push(match.value);
+    }
+    return result;
 }

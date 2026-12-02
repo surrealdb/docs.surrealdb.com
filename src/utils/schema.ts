@@ -88,6 +88,8 @@ export const labSchema = strictObject({
     date: iso.date(),
     description: string().optional(),
     url: string().optional(),
+    /** Cover image URL. Only the RSS feed uses it; the listing shows no images. */
+    image: string().optional(),
     stage: _enum(labStages),
     format: _enum(labFormats),
     author: literal("surrealdb").or(

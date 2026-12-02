@@ -1341,6 +1341,19 @@ function shortPageFoldRedirects(): Redirect[] {
             destination: "/integrate/integrations/ai-frameworks/overview",
             statusCode: 301,
         },
+        // Storage engines is a section of Deployment models, so that one page answers
+        // where the data lives. The `build/` rule precedes the section rule that
+        // would otherwise take it through two hops.
+        {
+            source: "/build/embedding/storage-engines",
+            destination: "/operate/self-hosted/deployment-models#storage-engines",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/embedding/storage-engines",
+            destination: "/operate/self-hosted/deployment-models#storage-engines",
+            statusCode: 301,
+        },
     ];
 }
 
