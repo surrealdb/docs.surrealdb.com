@@ -123,6 +123,8 @@ app.get(`${BASE}/labs/feed.xml`, (c) =>
     c.body(composeLabsFeed(new URL(c.req.url).searchParams.get("filters")), 200, {
         "Content-Type": "application/rss+xml; charset=utf-8",
         "Cache-Control": "public, max-age=0, s-maxage=3600",
+        // The newsletter generator is a static page on sites.surrealdb.com and reads this feed from the browser.
+        "Access-Control-Allow-Origin": "https://sites.surrealdb.com",
     }),
 );
 
