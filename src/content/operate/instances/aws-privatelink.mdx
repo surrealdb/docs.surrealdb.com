@@ -99,7 +99,7 @@ aws ec2 describe-subnets \
   --output table
 ```
 
-In Terraform or another infrastructure as code tool, create the endpoint with private DNS off, and turn it on in a second change after SurrealDB accepts the connection: setting it on the endpoint at creation fails, as it does in the console. In the Terraform AWS provider, use `private_dns_enabled = false` on `aws_vpc_endpoint`, then add an `aws_vpc_endpoint_private_dns` resource, available from provider version 5.51.
+In Terraform or another infrastructure as code tool, create the endpoint with private DNS off, and turn it on in a second change after SurrealDB accepts the connection: setting it on the endpoint at creation fails, as it does in the console. In the Terraform AWS provider, version 5.53.0 or later, leave `private_dns_enabled` unset on `aws_vpc_endpoint`, which then creates the endpoint with private DNS off, and add an `aws_vpc_endpoint_private_dns` resource after acceptance. Earlier versions request private DNS at creation even with `private_dns_enabled = false`.
 
 ## Step 3: Send the endpoint ID to SurrealDB
 
@@ -209,19 +209,17 @@ When every client connects over PrivateLink, you can turn off public traffic. In
 
 ## Connect several VPCs through a hub
 
-If several VPCs reach AWS services through a central VPC, for example with AWS Transit Gateway, you can create the endpoint once in the central VPC. The private DNS that the endpoint creates in step 4 works only inside the VPC of the endpoint, so leave it off and make the hostnames resolve in each VPC yourself:
+If several VPCs reach AWS services through a central VPC, for example with AWS Transit Gateway, you can create the endpoint once in the central VPC. The private DNS that the endpoint creates in step 4 works only inside the VPC of the endpoint, so leave it off and make the hostnames resolve in each VPC yourself. Only the account of the central VPC needs approval in [step 1](#step-1-request-access), and only that endpoint's ID goes to SurrealDB.
 
 1. Create a Route 53 private hosted zone for the hostname suffix of your region, such as `privatelink.aws-use1.surreal.cloud`.
-2. Add a wildcard record `*` in the zone: an alias `A` record to the regional DNS name of the endpoint, which is the first name under **DNS names** on the endpoint and has no availability zone in it.
-3. Associate the zone with the central VPC and with each VPC whose clients connect to SurrealDB.
+2. Add a wildcard record `*` in the zone: an alias `A` record to the regional DNS name of the endpoint. That is the name under **DNS names** with no availability zone in it, in the form `vpce-<id>.vpce-svc-<id>.us-east-1.vpce.amazonaws.com`.
+3. Associate the zone with the central VPC and with each VPC whose clients connect to SurrealDB. Each of these VPCs needs DNS resolution and DNS hostnames turned on. The console cannot associate a VPC in another AWS account: run `aws route53 create-vpc-association-authorization` in the account that owns the zone, then `aws route53 associate-vpc-with-hosted-zone` in the account that owns the VPC.
 
-Skip step 4 for this endpoint: AWS does not allow private DNS on an endpoint in a VPC that already has a private hosted zone for the same domain. Traffic from the other VPCs must be able to route to the endpoint's subnets, and the endpoint's security group must allow port `443` from them.
+Skip step 4 for this endpoint: AWS does not allow private DNS on an endpoint in a VPC that already has a private hosted zone for the same domain. If private DNS is already on, turn it off with **Modify private DNS name** before you associate the zone with the central VPC.
 
-For clients in an on-premises network connected over AWS Direct Connect or a VPN, create a Route 53 Resolver inbound endpoint in the central VPC, and forward queries for the hostname suffix from your DNS servers to it.
+The route tables must route traffic in both directions between the other VPCs and the endpoint's subnets, for example through the Transit Gateway, and the endpoint's security group must allow port `443` from the address ranges of those VPCs.
 
-## What goes over PrivateLink
-
-PrivateLink carries every connection to an instance that uses its private hostname: the SDKs, [`surreal db sql`](/docs/reference/cli/db/commands/sql) and other clients over WebSocket or HTTP, and Studio for an instance with **Public** off. Managing SurrealDB Cloud, in Studio, through the Cloud API or with `surreal cloud`, uses the public internet, so the machines that do it need internet access.
+For clients in an on-premises network connected over AWS Direct Connect or a VPN, create a Route 53 Resolver inbound endpoint in the central VPC, and forward queries for the hostname suffix from your DNS servers to it. The inbound endpoint's security group must allow port `53` over TCP and UDP from your DNS servers, and the SurrealDB endpoint's security group must allow port `443` from the on-premises network.
 
 ## Troubleshooting
 
@@ -233,6 +231,7 @@ PrivateLink carries every connection to an instance that uses its private hostna
 | The endpoint stays in **Pending acceptance** | SurrealDB has not accepted the connection yet | Send the endpoint ID to SurrealDB support or your account manager. |
 | Creating the endpoint fails with `Private DNS can only be enabled after the endpoint connection is accepted` | **Enable private DNS name** was selected when the endpoint was created | Create the endpoint without it, then follow [step 4](#step-4-enable-private-dns). |
 | **Modify private DNS name** fails because the domain is in use | Another endpoint or a private hosted zone in the VPC already serves the same domain | Use one endpoint for each VPC, or remove the conflicting private hosted zone. |
+| Associating your private hosted zone with a VPC fails with `ConflictingDomainExists` | An endpoint in that VPC has private DNS on for the same domain | Turn off private DNS on that endpoint with **Modify private DNS name**, then associate the zone. See [Connect several VPCs through a hub](#connect-several-vpcs-through-a-hub). |
 | The private hostname does not resolve, or resolves to public addresses | Private DNS is off, the VPC has DNS resolution or DNS hostnames turned off, or the client uses a resolver outside the VPC | Enable private DNS on the endpoint, turn on both VPC DNS settings, and use the VPC resolver. For other VPCs, see [Connect several VPCs through a hub](#connect-several-vpcs-through-a-hub). |
 | The hostname resolves, but connections time out | The security group does not allow port `443` from the client, or the connection was accepted less than five minutes ago | Allow inbound TCP `443` from the client addresses, and wait a few minutes after acceptance. |
 | The connection succeeds, but the instance returns a not-found error | Private traffic is off for the instance | Turn on **Private** in [step 5](#step-5-turn-on-private-traffic-in-studio). |
