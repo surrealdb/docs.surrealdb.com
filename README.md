@@ -209,7 +209,7 @@ Every SurrealQL example in the documentation is a test. Each one starts with a `
 
 This repository keeps a copy of the entries in `src/data/labs.json`, which `bun run generate:labs` writes from awesome-surreal. Run it after an entry is merged there. Blog posts in Labs come from `src/data/labs-blog.json` instead.
 
-Labs also has an RSS feed at `/docs/labs/feed.xml`, listing the 50 newest entries. It takes the same `?filters=` value as the listing, so `/docs/labs/feed.xml?filters=official,build` lists only official Build-stage entries.
+Labs also has an RSS feed at `/docs/labs/feed.xml`, listing the 50 newest entries. It takes the same `?filters=` value as the listing, so `/docs/labs/feed.xml?filters=official,build` lists only official Build-stage entries. Blog posts carry a `<media:content medium="image">` cover (`image_code` from the blog API, written by `generate:labs-blog`); other entries have none.
 
 A lab is Official when its author is `surrealdb` or is named in `src/data/labs-official-authors.json`, a list of employee names that is updated by hand as people join or leave, and Community otherwise. The name has to match the entry's author name exactly. Values in one group (source, stage, format, language, topic) are alternatives, and values from different groups all have to match.
 
