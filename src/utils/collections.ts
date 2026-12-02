@@ -559,10 +559,10 @@ export function composeLabsFeed(filters: string | null): string {
     const entries = items.map((i) => {
         const by = i.author === "surrealdb" ? "SurrealDB" : i.author.name;
         const link = i.url ?? "https://surrealdb.com/docs/labs";
-        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description></item>`;
+        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description>${i.image ? `<media:content url="${xmlEscape(i.image)}" medium="image"/>` : ""}</item>`;
     });
 
     return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>SurrealDB Labs</title><link>https://surrealdb.com/docs/labs</link><description>Talks, videos and experiments from the team and the community.</description>${entries.join("")}</channel></rss>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>SurrealDB Labs</title><link>https://surrealdb.com/docs/labs</link><description>Talks, videos and experiments from the team and the community.</description>${entries.join("")}</channel></rss>
 `;
 }
