@@ -71,21 +71,31 @@ Call `.cancel()` to discard all pending changes. This is typically done when an 
 await txn.cancel();
 ```
 
-## Retrying on write conflict
+## Running a transaction in one request
 
-Queries executed within a transaction can fail with a write conflict under concurrent load, just like queries outside a transaction. Since `SurrealTransaction` exposes the same query methods as a regular session, you can chain [`.retry()`](/docs/reference/javascript/api/queries/query#retry) onto any statement inside the transaction to replay it with exponential backoff.
+`db.transaction()` takes a list of queries and runs them atomically in a single request. The SDK wraps them in `BEGIN` and `COMMIT`, so either every change is applied or none is, and no transaction stays open on the connection. That also makes it work over HTTP. Each query can be a string, a `surql` template, a query builder or a `Query`. The call resolves to the result of each statement, in order, and rejects with the error that made the transaction fail.
 
 ```ts
-const txn = await db.beginTransaction();
-
-await txn.update(new RecordId('accounts', 'alice'))
-    .merge({ balance: from.balance - 100 })
-    .retry({ attempts: 3 });
-
-await txn.commit();
+const [from, to] = await db.transaction<[Account[], Account[]]>([
+    surql`UPDATE accounts:alice SET balance -= ${amount}`,
+    surql`UPDATE accounts:bob SET balance += ${amount}`,
+]);
 ```
 
-See [Retrying on write conflict](/docs/reference/javascript/concepts/connecting-to-surrealdb#retrying-on-write-conflict) for how to configure a connection-wide default.
+The queries cannot contain `BEGIN`, `COMMIT` or `CANCEL`, nor a `RETURN` followed by more statements, because `RETURN` ends a transaction early.
+
+## Retrying on write conflict
+
+Queries executed within a transaction can fail with a write conflict under concurrent load. Because the queries of `db.transaction()` are sent as one request, replaying them is safe, and the `retry` option replays the whole transaction with exponential backoff.
+
+```ts
+const results = await db.transaction<[Account[], Account[]]>([
+    surql`UPDATE accounts:alice SET balance -= ${amount}`,
+    surql`UPDATE accounts:bob SET balance += ${amount}`,
+], { retry: { attempts: 3 } });
+```
+
+A transaction opened with `beginTransaction()` is not replayed as a whole, so `.retry()` on a single statement inside it does not apply: cancel the transaction and run the logic again, or use `db.transaction()`. See [Retrying on write conflict](/docs/reference/javascript/concepts/connecting-to-surrealdb#retrying-on-write-conflict) for how to configure a connection-wide default.
 
 ## Handling errors in transactions
 
@@ -95,10 +105,10 @@ Always wrap transaction logic in a try-catch block to ensure the transaction is 
 const txn = await db.beginTransaction();
 
 try {
-    const from = await txn.select(new RecordId('accounts', 'alice'));
-    const to = await txn.select(new RecordId('accounts', 'bob'));
+    const from = await txn.select<Account>(new RecordId('accounts', 'alice'));
+    const to = await txn.select<Account>(new RecordId('accounts', 'bob'));
 
-    if (from.balance < 100) {
+    if (!from || !to || from.balance < 100) {
         throw new Error('Insufficient funds');
     }
 
@@ -119,7 +129,7 @@ try {
 
 A transaction can also be written in SurrealQL with `BEGIN` and `COMMIT` inside one `.query()` call. When one statement fails, every statement in the transaction reports a failure: those before it with `The query was not executed due to a failed transaction`, the failing one with its own error, and `COMMIT` with `Cannot COMMIT: the transaction was aborted due to a prior error`.
 
-Awaiting the query, directly or through [`.collect()`](/docs/reference/javascript/concepts/executing-queries#collecting-specific-results), rejects with the first failure. That is the generic message of the first statement, not the cause. In the example below, `user:1` already holds the email `a@example.com`, and a `UNIQUE` index named `unique_email` covers the `email` field:
+Awaiting the query, directly or through [`.collect()`](/docs/reference/javascript/concepts/executing-queries#collecting-specific-results), rejects with the error that made the transaction fail, not with the generic message of the statements that were not executed. In the example below, `user:1` already holds the email `a@example.com`, and a `UNIQUE` index named `unique_email` covers the `email` field:
 
 ```ts
 const query = `
@@ -132,12 +142,11 @@ const query = `
 try {
     await db.query(query);
 } catch (error) {
-    // The query was not executed due to a failed transaction
-    console.log(error.message);
+    if (error instanceof Error) console.log(error.message);
 }
 ```
 
-To find the cause, use `.responses()`, which returns every statement's result instead of rejecting:
+To see the result of every statement, including the ones that were not executed, use `.responses()`, which returns them instead of rejecting:
 
 ```ts
 const responses = await db.query(query).responses();

@@ -22,7 +22,10 @@ The `RelatePromise` class provides a chainable interface for configuring RELATE 
 
 ### `.unique()` {#unique}
 
-Enforce a unique relationship constraint (only one edge between the same nodes).
+Mark the relation as unique.
+
+> [!WARNING]
+> In SDK 2.2.2, `.unique()` is accepted but does not change the query that is sent, so a second `relate()` between the same two records still creates a second edge. To allow one edge between two records, define a unique index on the edge table's `in` and `out` fields, or give the edge a deterministic record ID. Both are shown below.
 
 ```ts title="Method Syntax"
 relatePromise.unique()
@@ -34,13 +37,17 @@ relatePromise.unique()
 #### Example
 
 ```ts
-// Only allow one 'likes' edge between user and post
-const edge = await db.relate(
+import { RecordId, Table, surql } from 'surrealdb';
+
+// Allow one 'likes' edge between a user and a post
+await db.query(surql`DEFINE INDEX one_like ON likes FIELDS in, out UNIQUE`).collect();
+
+await db.relate(
     new RecordId('users', 'john'),
     new Table('likes'),
     new RecordId('posts', '1')
-).unique();
-// If edge already exists, this won't create a duplicate
+);
+// A second identical call is rejected by the index
 ```
 
 ---
@@ -50,7 +57,7 @@ const edge = await db.relate(
 Specify what to return from the operation.
 
 ```ts title="Method Syntax"
-relatePromise.output(fields)
+relatePromise.output(output)
 ```
 
 #### Parameters
@@ -64,9 +71,9 @@ relatePromise.output(fields)
     </thead>
     <tbody>
         <tr>
-            <td><code>fields</code> <label label="required" /></td>
+            <td><code>output</code> <label label="required" /></td>
             <td><code>Output</code></td>
-            <td><code>"NONE"</code>, <code>"AFTER"</code>, or specific field list.</td>
+            <td>One of <code>"none"</code>, <code>"null"</code>, <code>"diff"</code>, <code>"before"</code> or <code>"after"</code>. The values are lowercase, and a field list is not accepted.</td>
         </tr>
     </tbody>
 </table>
@@ -81,8 +88,10 @@ const edge = await db.relate(
     new RecordId('users', 'john'),
     new Table('follows'),
     new RecordId('users', 'jane')
-).output('id', 'in', 'out', 'created_at');
+).output('after');
 ```
+
+To return only some fields of the new edge, read them from the result.
 
 ---
 
@@ -108,37 +117,6 @@ relatePromise.timeout(duration)
             <td><code>duration</code> <label label="required" /></td>
             <td><code><a href="/docs/reference/javascript/api/values/duration">Duration</a></code></td>
             <td>Maximum time to wait.</td>
-        </tr>
-    </tbody>
-</table>
-
-#### Returns
-`RelatePromise<T, J>` - Chainable promise
-
----
-
-### `.version()` {#version}
-
-Create the relationship at a specific version.
-
-```ts title="Method Syntax"
-relatePromise.version(timestamp)
-```
-
-#### Parameters
-<table>
-    <thead>
-        <tr>
-            <th>Parameter</th>
-            <th>Type</th>
-            <th>Description</th>
-        </tr>
-    </thead>
-    <tbody>
-        <tr>
-            <td><code>timestamp</code> <label label="required" /></td>
-            <td><code><a href="/docs/reference/javascript/api/values/datetime">DateTime</a></code></td>
-            <td>The version timestamp.</td>
         </tr>
     </tbody>
 </table>
@@ -182,21 +160,21 @@ relatePromise.retry(options?)
 #### Example
 
 ```ts
-await db.relate(alice, 'follows', bob).retry();
+await db.relate(alice, new Table('follows'), bob).retry();
 ```
 
 ---
 
 ### `.json()` {#json}
 
-Return result as JSON string.
+Return the result as a JSON-compatible value. SurrealDB types such as record IDs and dates become plain strings and numbers, so they lose their type information.
 
 ```ts title="Method Syntax"
 relatePromise.json()
 ```
 
 #### Returns
-`RelatePromise<T, true>` - Promise returning JSON string
+`RelatePromise<T, true>` - Promise returning a JSON-compatible result
 
 ---
 
@@ -215,14 +193,14 @@ relatePromise.compile()
 
 ### `.stream()` {#stream}
 
-Stream results as relationships are created.
+Stream the created edges as frames. Each edge arrives in a value frame, and a done frame ends the stream. To iterate over the edges alone, use `.rows()`.
 
 ```ts title="Method Syntax"
 relatePromise.stream()
 ```
 
 #### Returns
-`AsyncIterableIterator` - Async iterator
+`AsyncIterable<Frame>` - Async iterable of frames
 
 ## Complete examples
 
@@ -234,12 +212,15 @@ import { Surreal, RecordId, Table, DateTime } from 'surrealdb';
 const db = new Surreal();
 await db.connect('ws://localhost:8000');
 
+// The type argument describes the edge record
+type Like = { id: RecordId; in: RecordId; out: RecordId; created_at: DateTime };
+
 // Create a single relationship
-const edge = await db.relate(
+const edge = await db.relate<Like>(
     new RecordId('users', 'john'),
     new Table('likes'),
     new RecordId('posts', '1'),
-    { created_at: DateTime.now() }
+    { created_at: new DateTime() }
 );
 
 console.log('Edge created:', edge.id);
@@ -267,22 +248,20 @@ const edges = await db.relate(
 ### Unique relationships
 
 ```ts
-// Prevent duplicate 'likes'
-const edge = await db.relate(
-    new RecordId('users', 'john'),
-    new Table('likes'),
-    new RecordId('posts', '1'),
-    { timestamp: DateTime.now() }
-).unique();
+import { RecordId, Table } from 'surrealdb';
 
-// Second call won't create duplicate
-const duplicate = await db.relate(
-    new RecordId('users', 'john'),
-    new Table('likes'),
-    new RecordId('posts', '1')
-).unique();
-// Returns existing edge
+// Use a deterministic edge ID to keep one 'likes' edge per user and post
+const userId = new RecordId('users', 'john');
+const postId = new RecordId('posts', '1');
+const likeId = new RecordId('likes', [userId.toString(), postId.toString()]);
+
+const edge = await db.relate(userId, likeId, postId);
+
+// A second call with the same edge ID returns the existing edge
+const same = await db.relate(userId, likeId, postId);
 ```
+
+Alternatively, define a unique index on the edge table, as shown for [`.unique()`](#unique), and the second `relate()` call fails with an error.
 
 ### Relationship with data
 
@@ -292,7 +271,7 @@ const friendship = await db.relate(
     new Table('friends'),
     new RecordId('users', 'jane'),
     {
-        since: DateTime.parse('2024-01-15'),
+        since: new DateTime('2024-01-15'),
         strength: 0.8,
         mutual: true,
         tags: ['colleague', 'neighbor']
@@ -332,17 +311,19 @@ console.log(`Created ${edges.length} follow edges`);
 ### Streaming bulk relationships
 
 ```ts
+import { RecordId, Table, DateTime } from 'surrealdb';
+
 const users = await db.select(new Table('users'));
 const popularPost = new RecordId('posts', 'viral-post');
 
-const edges = db.relate(
+const edges = db.relate<{ id: RecordId; viewed_at: DateTime }>(
     users.map(u => u.id),
     new Table('viewed'),
-    popularPost,
-    { viewed_at: DateTime.now() }
+    [popularPost],
+    { viewed_at: new DateTime() }
 );
 
-for await (const edge of edges.stream()) {
+for await (const edge of edges.rows()) {
     console.log(`Created view edge: ${edge.id}`);
 }
 ```
@@ -374,7 +355,7 @@ const edge = await db.relate(
     {
         rating: 5,
         review: 'Amazing movie!',
-        watched_at: DateTime.parse('2024-01-15'),
+        watched_at: new DateTime('2024-01-15'),
         platform: 'Netflix'
     }
 );
@@ -389,7 +370,7 @@ const edge = await db.relate(
     new Table('employed_at'),
     new RecordId('companies', 'acme'),
     {
-        started_at: DateTime.parse('2024-01-01'),
+        started_at: new DateTime('2024-01-01'),
         position: 'Developer',
         department: 'Engineering'
     }
@@ -406,7 +387,7 @@ const edge = await db.relate(
     new RecordId('cities', 'boston'),
     {
         distance: 215,  // miles
-        travel_time: Duration.parse('4h'),
+        travel_time: new Duration('4h'),
         cost: 50
     }
 );
@@ -429,7 +410,7 @@ const edge = await db.relate(
     userId,
     new Table('likes'),
     postId,
-    { created_at: DateTime.now() }
+    { created_at: new DateTime() }
 );
 ```
 
@@ -453,13 +434,14 @@ console.log('Jane has followers:', followers);
 
 ## Best practices
 
-### 1. Use unique for one-to-one
+### 1. Use deterministic edge IDs for one-to-one
 
 ```ts
-// Good: Prevent duplicate likes
-await db.relate(from, new Table('likes'), to).unique();
+// Good: a deterministic edge ID prevents duplicate likes
+const likeId = new RecordId('likes', [from.toString(), to.toString()]);
+await db.relate(from, likeId, to);
 
-// Avoid: Allowing duplicates
+// Avoid: a generated edge ID allows duplicates
 await db.relate(from, new Table('likes'), to);
 // May create multiple edges
 ```
@@ -469,7 +451,7 @@ await db.relate(from, new Table('likes'), to);
 ```ts
 // Good: Track when relationship was created
 await db.relate(from, edge, to, {
-    created_at: DateTime.now(),
+    created_at: new DateTime(),
     source: 'web-app'
 });
 
@@ -485,7 +467,7 @@ const edgeId = new RecordId('likes', [from.toString(), to.toString()]);
 await db.relate(from, edgeId, to, metadata);
 
 // Later: update by record ID
-await db.update(edgeId).merge({ updated_at: DateTime.now() });
+await db.update(edgeId).merge({ updated_at: new DateTime() });
 ```
 
 As of SurrealDB 3.1.5, when the edge ID already exists, `INSERT RELATION` returns an error unless you use `ON DUPLICATE KEY UPDATE`. See [Explicit edge record IDs](/docs/reference/query-language/statements/relate#handling-duplicate-edge-record-ids) for more details.

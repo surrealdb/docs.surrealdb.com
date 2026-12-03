@@ -53,7 +53,7 @@ new RecordId(table, id)
         <tr>
             <td><code>id</code> <label label="required" /></td>
             <td><code>Id</code></td>
-            <td>The record ID value (string, number, object, array, or RecordId).</td>
+            <td>The record ID value: a string, number, bigint, <code>Uuid</code>, array or plain object. Any other value throws an <code>InvalidRecordIdError</code>.</td>
         </tr>
     </tbody>
 </table>
@@ -77,8 +77,8 @@ const metric = new RecordId('metrics', {
 // Array IDs
 const compound = new RecordId('items', ['type-a', 123]);
 
-// Nested RecordId
-const nested = new RecordId('links', new RecordId('users', 'alice'));
+// UUID IDs
+const session = new RecordId('sessions', Uuid.v4());
 
 // Type-safe with generics
 const typedUser = new RecordId<'users', string>('users', 'john');
@@ -143,7 +143,6 @@ The table name component, returned as a `Table` instance.
 
 ```ts
 const userId = new RecordId('users', 'john');
-console.log(userId.table);      // Table { name: 'users' }
 console.log(userId.table.name); // 'users'
 ```
 
@@ -186,7 +185,11 @@ const productId = new RecordId('products', 42);
 console.log(productId.toString()); // 'products:42'
 
 const complex = new RecordId('items', { type: 'widget', id: 5 });
-console.log(complex.toString()); // 'items:{ type: "widget", id: 5 }'
+console.log(complex.toString()); // 'items:{ "type": s"widget", "id": 5 }'
+
+// Parts that are not plain identifiers are escaped
+const numeric = new RecordId('posts', '123');
+console.log(numeric.toString()); // 'posts:⟨123⟩'
 ```
 
 ---
@@ -320,7 +323,7 @@ const sessionId = new RecordId('sessions', {
 Use `StringRecordId` to pass a record ID string directly without parsing it into table and ID components. The string is sent as-is to SurrealDB.
 
 ```ts
-import { StringRecordId } from 'surrealdb';
+import { StringRecordId, r } from 'surrealdb';
 
 // Use a record ID string directly
 const userInput = 'users:john';
@@ -330,6 +333,9 @@ const user = await db.select(userId);
 // Use in queries
 const recordId = new StringRecordId('users:alice');
 const result = await db.select(recordId);
+
+// The r template tag creates a StringRecordId as well
+const tagged = r`users:john`;
 ```
 
 ### Working with relations
@@ -339,7 +345,7 @@ const result = await db.select(recordId);
 const from = new RecordId('users', 'john');
 const to = new RecordId('posts', '123');
 
-const edge = await db.relate(
+const edge = await db.relate<{ in: RecordId; out: RecordId; timestamp: DateTime }>(
     from,
     new Table('likes'),
     to,
@@ -369,13 +375,18 @@ await db.create(userId).content({
 
 ### Validation
 
+The constructor checks the type of the ID part, and throws an `InvalidRecordIdError` for anything other than a string, number, bigint, `Uuid`, array or plain object. It does not check the table name: a name that is not a plain identifier is escaped in the string form instead.
+
 ```ts
-// Table names are validated automatically
 try {
-    const invalid = new RecordId('invalid-table!', 'id');
+    // A RecordId cannot be the ID part of another RecordId
+    const invalid = new RecordId('links', new RecordId('users', 'alice'));
 } catch (error) {
-    console.error('Invalid table name');
+    console.error('Invalid ID part');
 }
+
+const escaped = new RecordId('invalid-table!', 'id');
+console.log(escaped.toString()); // '⟨invalid-table!⟩:id'
 ```
 
 ## RecordIdRange {#recordidrange}
@@ -502,11 +513,11 @@ function getUser(id: RecordId<'users', string>) {
 ### 2. Prefer RecordId over strings
 
 ```ts
-// Good: Type-safe with validation
+// Good: Table and ID are separate typed values
 const user = await db.select(new RecordId('users', 'john'));
 
-// Avoid: String-based (no validation)
-const user = await db.query('SELECT * FROM users:john').collect();
+// Avoid: Writing the record ID into the query text
+const viaQuery = await db.query('SELECT * FROM users:john').collect();
 ```
 
 ### 3. Use structured IDs for complex keys
@@ -525,12 +536,12 @@ const id = new RecordId('events', `john-${Date.now()}`);
 ### 4. Handle construction errors
 
 ```ts
-// Good: Safe construction
+// Good: Guard against an unsupported ID value
 try {
     const id = new RecordId(tableName, idValue);
     const record = await db.select(id);
 } catch (error) {
-    console.error('Invalid record ID format');
+    console.error('Could not build or select the record ID');
 }
 ```
 

@@ -25,18 +25,24 @@ A managed live query subscription that the SDK automatically creates and manages
 
 Configure the subscription to return only patches (diffs) instead of full records on updates.
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 livePromise.diff()
 ```
 
 **Returns:** `ManagedLivePromise<T>` - Chainable promise
 
+Each message then carries the changes as an array of JSON Patch operations in `value`, instead of the full record. A later `.fields()` or `.value()` call replaces this setting, because a live query has one selection.
+
 **Example:**
 ```ts
+import { Table } from 'surrealdb';
+
 const subscription = await db.live(new Table('users')).diff();
 
 for await (const update of subscription) {
-    console.log('Diff:', update.diff); // Only changed fields
+    if (update.action === 'UPDATE') {
+        console.log('Patch:', update.value); // [{ op: 'change', path: '/email', ... }]
+    }
 }
 ```
 
@@ -46,7 +52,7 @@ for await (const update of subscription) {
 
 Select only specific fields in the live updates.
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 livePromise.fields(...fields)
 ```
 
@@ -72,12 +78,14 @@ livePromise.fields(...fields)
 
 **Example:**
 ```ts
+import { Table } from 'surrealdb';
+
 const subscription = await db.live(new Table('users'))
     .fields('name', 'email', 'status');
 
 for await (const update of subscription) {
     // Only includes specified fields
-    console.log(update.result); // { name, email, status }
+    console.log(update.value); // { name, email, status }
 }
 ```
 
@@ -87,7 +95,7 @@ for await (const update of subscription) {
 
 Return only the value of a specific field in updates.
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 livePromise.value(field)
 ```
 
@@ -113,11 +121,13 @@ livePromise.value(field)
 
 **Example:**
 ```ts
-const subscription = await db.live(new Table('users'))
+import { Table } from 'surrealdb';
+
+const subscription = await db.live<{ name: string }>(new Table('users'))
     .value('name');
 
 for await (const update of subscription) {
-    console.log('Name changed:', update.result); // Just the name string
+    console.log('Name changed:', update.value); // Just the name
 }
 ```
 
@@ -127,7 +137,7 @@ for await (const update of subscription) {
 
 Filter live updates to only receive records matching the condition.
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 livePromise.where(expr)
 ```
 
@@ -144,7 +154,7 @@ livePromise.where(expr)
         <tr>
             <td><code>expr</code> <label label="required" /></td>
             <td><code>ExprLike</code></td>
-            <td>Condition expression to filter updates (string or <a href="/docs/reference/javascript/api/utilities/expr">Expression</a> object).</td>
+            <td>Condition built from the <a href="/docs/reference/javascript/api/utilities/expr">expression helpers</a> of the <code>surrealdb</code> package, such as <code>eq()</code>, <code>gt()</code> and <code>and()</code>. A string is not accepted.</td>
         </tr>
     </tbody>
 </table>
@@ -153,12 +163,14 @@ livePromise.where(expr)
 
 **Example:**
 ```ts
+import { Table, gte } from 'surrealdb';
+
 const subscription = await db.live(new Table('users'))
-    .where('age >= 18');
+    .where(gte('age', 18));
 
 for await (const update of subscription) {
     // Only receives updates for users with age >= 18
-    console.log(update.action, update.result);
+    console.log(update.action, update.value);
 }
 ```
 
@@ -168,7 +180,7 @@ for await (const update of subscription) {
 
 Fetch related records in live updates.
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 livePromise.fetch(...fields)
 ```
 
@@ -194,12 +206,16 @@ livePromise.fetch(...fields)
 
 **Example:**
 ```ts
-const subscription = await db.live(new Table('posts'))
-    .fetch('author', 'comments');
+import { Table } from 'surrealdb';
+
+type Post = { title: string; author: { name: string } };
+
+const subscription = await db.live<Post>(new Table('posts'))
+    .fetch('author');
 
 for await (const update of subscription) {
-    // author and comments are fully populated
-    console.log('Post by:', update.result.author.name);
+    // author holds the linked record instead of its record ID
+    console.log('Post by:', update.value?.author.name);
 }
 ```
 
@@ -209,7 +225,7 @@ for await (const update of subscription) {
 
 Compile the query into a BoundQuery.
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 livePromise.compile()
 ```
 
@@ -225,9 +241,24 @@ Once awaited, a `ManagedLivePromise` returns a `LiveSubscription` object:
 
 ```ts
 for await (const update of subscription) {
-    console.log(update.action); // 'CREATE' | 'UPDATE' | 'DELETE'
-    console.log(update.result); // The record data
+    console.log(update.action); // 'CREATE' | 'UPDATE' | 'DELETE' | 'KILLED'
+    console.log(update.recordId); // The ID of the changed record
+    console.log(update.value); // The record data
 }
+```
+
+A `KILLED` message has only `queryId` and `action`, with no `recordId` or `value`. It is the last message of a subscription, sent when the server ends the live query, for example when its table is removed.
+
+#### `.subscribe()`
+
+Register a callback that receives each message, as an alternative to iterating. It returns a function that stops the callback from receiving further messages. That function does not kill the live query, so call `.kill()` to end it.
+
+```ts
+const unsubscribe = subscription.subscribe((update) => {
+    console.log(update.action, update.value);
+});
+
+unsubscribe();
 ```
 
 #### `.kill()`
@@ -238,6 +269,15 @@ Kill the live query subscription.
 await subscription.kill();
 ```
 
+#### Properties
+
+| Property | Type | Description |
+| -------- | ---- | ----------- |
+| `id` | `Uuid` | The ID of the live query. A managed subscription gets a new ID when it restarts after a reconnect. |
+| `isManaged` | `boolean` | Whether the SDK restarts the subscription after a reconnect. |
+| `isAlive` | `boolean` | Whether the subscription is still alive. |
+| `resource` | `Table` | The table the subscription tracks. It is `undefined` for an unmanaged subscription. |
+
 ## `UnmanagedLivePromise` {#unmanagedlivepromise}
 
 An unmanaged subscription to an existing live query by its UUID.
@@ -247,13 +287,17 @@ An unmanaged subscription to an existing live query by its UUID.
 ### Usage
 
 ```ts
-const liveQueryId: Uuid = /* from somewhere */;
+import type { Uuid } from 'surrealdb';
+
+const [liveQueryId] = await db.query<[Uuid]>('LIVE SELECT * FROM users').collect();
 const subscription = await db.liveOf(liveQueryId);
 
 for await (const update of subscription) {
     console.log(update);
 }
 ```
+
+The SDK does not restart an unmanaged subscription after a reconnect.
 
 ## Complete examples
 
@@ -269,7 +313,7 @@ await db.connect('ws://localhost:8000');
 const subscription = await db.live(new Table('users'));
 
 for await (const update of subscription) {
-    console.log(`${update.action}:`, update.result);
+    console.log(`${update.action}:`, update.value);
 }
 
 // Clean up when done
@@ -279,17 +323,19 @@ await subscription.kill();
 ### Filtered live query
 
 ```ts
+import { Table, eq } from 'surrealdb';
+
 // Only receive updates for active users
 const subscription = await db.live(new Table('users'))
-    .where('status = "active"');
+    .where(eq('status', 'active'));
 
 for await (const update of subscription) {
     if (update.action === 'CREATE') {
-        console.log('New active user:', update.result);
+        console.log('New active user:', update.value);
     } else if (update.action === 'UPDATE') {
-        console.log('Active user updated:', update.result);
+        console.log('Active user updated:', update.value);
     } else if (update.action === 'DELETE') {
-        console.log('Active user deleted:', update.result);
+        console.log('Active user deleted:', update.value);
     }
 }
 ```
@@ -297,13 +343,15 @@ for await (const update of subscription) {
 ### Live query with specific fields
 
 ```ts
+import { Table, eq } from 'surrealdb';
+
 const subscription = await db.live(new Table('users'))
     .fields('name', 'email', 'status')
-    .where('role = "admin"');
+    .where(eq('role', 'admin'));
 
 for await (const update of subscription) {
     // Only receives name, email, status fields
-    console.log('Admin update:', update.result);
+    console.log('Admin update:', update.value);
 }
 
 await subscription.kill();
@@ -312,13 +360,15 @@ await subscription.kill();
 ### Diff-based updates
 
 ```ts
+import { Table } from 'surrealdb';
+
 // Get only changes, not full records
 const subscription = await db.live(new Table('users')).diff();
 
 for await (const update of subscription) {
     if (update.action === 'UPDATE') {
-        console.log('Changed fields:', update.diff);
-        // { email: 'new@example.com' } instead of full record
+        console.log('Changes:', update.value);
+        // [{ op: 'change', path: '/email', value: '...' }] instead of the full record
     }
 }
 ```
@@ -326,20 +376,30 @@ for await (const update of subscription) {
 ### Live query with relations
 
 ```ts
-const subscription = await db.live(new Table('posts'))
+import { Table, eq } from 'surrealdb';
+
+type Post = {
+    title: string;
+    author: { name: string };
+    comments: unknown[];
+};
+
+const subscription = await db.live<Post>(new Table('posts'))
     .fetch('author', 'comments')
-    .where('published = true');
+    .where(eq('published', true));
 
 for await (const update of subscription) {
-    // author is fully populated
-    console.log('Post by:', update.result.author.name);
-    console.log('Comments:', update.result.comments.length);
+    // author and comments hold the linked records
+    console.log('Post by:', update.value?.author.name);
+    console.log('Comments:', update.value?.comments.length);
 }
 ```
 
 ### Real-time dashboard
 
 ```ts
+import { Table } from 'surrealdb';
+
 async function monitorUsers(callback: (stats: any) => void) {
     const subscription = await db.live(new Table('users'));
     
@@ -365,13 +425,17 @@ monitorUsers((stats) => {
 
 ### Watch specific record
 
+A live query subscribes to a table, so filter on the `id` field to follow one record.
+
 ```ts
-// Subscribe to changes on a specific record
-const subscription = await db.live(new RecordId('users', 'john'));
+import { RecordId, Table, eq } from 'surrealdb';
+
+const subscription = await db.live(new Table('users'))
+    .where(eq('id', new RecordId('users', 'john')));
 
 for await (const update of subscription) {
     if (update.action === 'UPDATE') {
-        console.log('John was updated:', update.result);
+        console.log('John was updated:', update.value);
     } else if (update.action === 'DELETE') {
         console.log('John was deleted');
         break;
@@ -382,11 +446,13 @@ for await (const update of subscription) {
 ### Auto-reconnect live query
 
 ```ts
+import { Table, eq, type LiveSubscription } from 'surrealdb';
+
 let subscription: LiveSubscription | null = null;
 
 async function setupLiveQuery() {
     subscription = await db.live(new Table('users'))
-        .where('active = true');
+        .where(eq('active', true));
     
     for await (const update of subscription) {
         console.log('Update:', update);
@@ -408,6 +474,8 @@ await setupLiveQuery();
 ### Cleanup pattern
 
 ```ts
+import { Table, type LiveSubscription } from 'surrealdb';
+
 const subscriptions: LiveSubscription[] = [];
 
 // Create multiple subscriptions
@@ -431,6 +499,8 @@ await cleanup();
 ### Error handling
 
 ```ts
+import { Table, LiveSubscriptionError } from 'surrealdb';
+
 try {
     const subscription = await db.live(new Table('users'));
     
@@ -452,7 +522,7 @@ try {
 
 ## Update message structure
 
-Each update message conforms to the [`LiveMessage<T>`](/docs/reference/javascript/api/types#livemessage) interface with `action`, `result`, and optional `diff` properties.
+Each update message conforms to the [`LiveMessage<T>`](/docs/reference/javascript/api/types#livemessage) type. A `CREATE`, `UPDATE` or `DELETE` message has `queryId`, `action`, `recordId` and `value`. A `KILLED` message has only `queryId` and `action`, so check `action` before you read `value`. With `.diff()`, `value` holds the patch operations instead of the record.
 
 ### Processing updates
 
@@ -460,13 +530,16 @@ Each update message conforms to the [`LiveMessage<T>`](/docs/reference/javascrip
 for await (const update of subscription) {
     switch (update.action) {
         case 'CREATE':
-            await handleCreate(update.result);
+            await handleCreate(update.value);
             break;
         case 'UPDATE':
-            await handleUpdate(update.result, update.diff);
+            await handleUpdate(update.recordId, update.value);
             break;
         case 'DELETE':
-            await handleDelete(update.result);
+            await handleDelete(update.recordId);
+            break;
+        case 'KILLED':
+            console.log('The server ended the live query');
             break;
     }
 }
