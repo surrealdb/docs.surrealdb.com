@@ -63,10 +63,8 @@ const users = await db.select(new Table('users'))
     .fields('name', 'address.city', 'address.country');
 ```
 
-```ts title="Select with Aggregations"
-const stats = await db.select(new Table('orders'))
-    .fields('count()', 'sum(total)', 'avg(items)');
-```
+> [!NOTE]
+> Each entry is a field path, so `.fields()` cannot compute a function or an alias such as `count()` or `math::sum(total) AS revenue`. Use [`db.query()`](/docs/reference/javascript/api/core/surreal-queryable#query) with a `SELECT ... GROUP ALL` statement for aggregations, as in the [aggregation example](#aggregation) below.
 
 ---
 
@@ -132,7 +130,7 @@ selectPromise.where(expr)
         <tr>
             <td><code>expr</code> <label label="required" /></td>
             <td><code>ExprLike</code></td>
-            <td>The condition expression (string or <a href="/docs/reference/javascript/api/utilities/expr">Expression</a> object).</td>
+            <td>The condition, built with an <a href="/docs/reference/javascript/api/utilities/expr">expression function</a> such as <code>eq</code>, <code>gte</code>, <code>and</code> or <code>raw</code>. A plain string is not accepted.</td>
         </tr>
     </tbody>
 </table>
@@ -142,24 +140,34 @@ selectPromise.where(expr)
 
 #### Examples
 
-```ts title="String Condition"
+```ts title="Single condition"
+import { Table, gte } from 'surrealdb';
+
 const adults = await db.select(new Table('users'))
-    .where('age >= 18');
+    .where(gte('age', 18));
 ```
 
-```ts title="With Expression Builder"
-import { expr } from 'surrealdb';
+```ts title="Combined conditions"
+import { Table, DateTime, and, eq, gte } from 'surrealdb';
 
 const activeUsers = await db.select(new Table('users'))
-    .where(expr(({ and, eq, gte, field }) =>
-        and(
-            eq(field('status'), 'active'),
-            gte(field('last_login'), new DateTime('2024-01-01'))
-        )
+    .where(and(
+        eq('status', 'active'),
+        gte('last_login', new DateTime('2024-01-01'))
     ));
 ```
 
+```ts title="Raw SurrealQL condition"
+import { Table, raw } from 'surrealdb';
+
+const adults = await db.select(new Table('users'))
+    .where(raw('age >= 18'));
+```
+
 ```ts title="Parameterised condition"
+import { surql } from 'surrealdb';
+
+const minAge = 18;
 const users = await db.query(
     surql`SELECT * FROM users WHERE age >= ${minAge}`
 ).collect();
@@ -289,9 +297,11 @@ selectPromise.limit(limit)
 
 #### Example
 
-```ts title="Get Top 10"
+```ts title="Get top 10"
+import { Table, gt } from 'surrealdb';
+
 const topUsers = await db.select(new Table('users'))
-    .where('score > 0')
+    .where(gt('score', 0))
     .limit(10);
 ```
 
@@ -329,15 +339,17 @@ selectPromise.timeout(duration)
 #### Example
 
 ```ts
+import { Table, Duration } from 'surrealdb';
+
 const users = await db.select(new Table('users'))
-    .timeout(Duration.parse('5s'));
+    .timeout(new Duration('5s'));
 ```
 
 ---
 
 ### `.version()` {#version}
 
-Select records at a specific version/timestamp (time-travel queries).
+Select records at a specific version/timestamp (time-travel queries). This needs a storage engine that keeps versions, such as SurrealKV with versioning enabled. Other engines, including the in-memory engine, reject the query.
 
 ```ts title="Method Syntax"
 selectPromise.version(timestamp)
@@ -368,27 +380,28 @@ selectPromise.version(timestamp)
 
 ```ts title="Query Historical Data"
 const historicalUsers = await db.select(new Table('users'))
-    .version(DateTime.parse('2024-01-01T00:00:00Z'));
+    .version(new DateTime('2024-01-01T00:00:00Z'));
 ```
 
 ---
 
 ### `.json()` {#json}
 
-Return results as JSON strings instead of parsed objects.
+Return results as JSON-compatible values instead of SurrealDB types. Dates, record IDs and other SurrealDB values become plain strings and numbers, so they lose their type information.
 
 ```ts title="Method Syntax"
 selectPromise.json()
 ```
 
 #### Returns
-`SelectPromise<T, I, true>` - Promise returning JSON string
+`SelectPromise<T, I, true>` - Promise returning JSON-compatible results
 
 #### Example
 
 ```ts
-const jsonString = await db.select(new Table('users')).json();
-console.log(typeof jsonString); // 'string'
+const user = await db.select(new RecordId('users', 'john')).json();
+// The record ID is a string such as 'users:john'
+console.log(typeof user?.id); // 'string'
 ```
 
 ---
@@ -407,8 +420,10 @@ selectPromise.compile()
 #### Example
 
 ```ts
+import { Table, gte } from 'surrealdb';
+
 const query = db.select(new Table('users'))
-    .where('age >= 18')
+    .where(gte('age', 18))
     .compile();
 ```
 
@@ -416,19 +431,26 @@ const query = db.select(new Table('users'))
 
 ### `.stream()` {#stream}
 
-Stream results as they arrive instead of waiting for all results.
+Stream results as frames as they arrive instead of waiting for all results. Each record arrives in a value frame, and a done frame ends the stream. To iterate over the records alone, use `.rows()`, which takes the same place as `.stream()`.
 
 ```ts title="Method Syntax"
 selectPromise.stream()
 ```
 
 #### Returns
-`AsyncIterableIterator` - Async iterator for streaming results
+`AsyncIterable<Frame>` - Async iterable of frames
 
 #### Example
 
 ```ts
-for await (const user of db.select(new Table('users')).stream()) {
+for await (const frame of db.select(new Table('users')).stream()) {
+    if (frame.isValue()) {
+        console.log('Received user:', frame.value);
+    }
+}
+
+// The same records, without frames
+for await (const user of db.select(new Table('users')).rows()) {
     console.log('Received user:', user);
 }
 ```
@@ -453,8 +475,10 @@ const user = await db.select(new RecordId('users', 'john'));
 ### Filtered selection
 
 ```ts
+import { Table, and, eq, gte } from 'surrealdb';
+
 const activeAdults = await db.select(new Table('users'))
-    .where('age >= 18 AND status = "active"')
+    .where(and(gte('age', 18), eq('status', 'active')))
     .fields('name', 'email', 'age');
 ```
 
@@ -474,35 +498,43 @@ const page2 = await getPage(2, 20);
 ### Complex query with relations
 
 ```ts
+import { Table, eq } from 'surrealdb';
+
 const posts = await db.select(new Table('posts'))
-    .where('published = true')
+    .where(eq('published', true))
     .fields('title', 'content', 'author', 'created_at')
     .fetch('author', 'comments.author')
     .limit(10);
 
-// posts[0].author is now a full User object
-// posts[0].comments[0].author is also expanded
+// The author of each post is now a full user record
+// and so is the author of each comment
 ```
 
 ### Aggregation
 
-```ts
-import { expr, gte } from 'surrealdb';
+A select call returns records and cannot compute aggregates, so run the aggregation as a query.
 
-const stats = await db.select(new Table('orders'))
-    .where(expr(gte('created_at', DateTime.parse('2024-01-01'))))
-    .fields(
-        'count() as total_orders',
-        'sum(amount) as total_revenue',
-        'avg(amount) as avg_order',
-    );
+```ts
+import { DateTime, surql } from 'surrealdb';
+
+const since = new DateTime('2024-01-01');
+const [stats] = await db.query(surql`
+    SELECT
+        count() AS total_orders,
+        math::sum(amount) AS total_revenue,
+        math::mean(amount) AS avg_order
+    FROM orders
+    WHERE created_at >= ${since}
+    GROUP ALL
+`).collect<[{ total_orders: number; total_revenue: number; avg_order: number }[]]>();
+// stats[0] holds the three totals
 ```
 
 ### Streaming large results
 
 ```ts
 let count = 0;
-for await (const user of db.select(new Table('users')).stream()) {
+for await (const user of db.select(new Table('users')).rows()) {
     await processUser(user);
     count++;
     if (count % 100 === 0) {
@@ -516,13 +548,15 @@ for await (const user of db.select(new Table('users')).stream()) {
 All configuration methods return a new `SelectPromise`, allowing you to chain them in any order:
 
 ```ts
+import { Table, Duration, eq } from 'surrealdb';
+
 const result = await db.select(new Table('users'))
-    .where('status = "active"')
+    .where(eq('status', 'active'))
     .fields('name', 'email')
     .fetch('profile')
     .start(0)
     .limit(10)
-    .timeout(Duration.parse('5s'));
+    .timeout(new Duration('5s'));
 ```
 
 ## See also
