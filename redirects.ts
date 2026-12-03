@@ -830,6 +830,14 @@ function authDiscoveryRedirects(): Redirect[] {
  */
 function cloudAndDeploymentRedirects(): Redirect[] {
     const moves: [string, string, "exact" | "prefix"][] = [
+        // The operating system pages of the installation guide became tabs on
+        // its landing page, and the Studio Sandbox folded into the overview.
+        ["running/installation/linux", "running/installation", "exact"],
+        ["running/installation/macos", "running/installation", "exact"],
+        ["running/installation/windows", "running/installation", "exact"],
+        ["running/sandbox", "running/overview", "exact"],
+        // The Docker pages became a section with Compose and Sandboxes pages.
+        ["running/docker-sandboxes", "running/docker/sandboxes", "exact"],
         // Cloud operations → instance operations.
         [
             "build/deployment/surrealdb-cloud/operations/aws-privatelink",

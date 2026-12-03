@@ -706,9 +706,9 @@ worth knowing before a sweep. A section `index.mdx` is a landing page, not a
 stray. The five hub pages in the root `index` collection are hardcoded as
 top-nav hrefs in `nav.ts`, so folding one puts the label back to naming a page
 that does not exist. A folder's only `overview.mdx` is its landing page under
-another name. And a short page can be a deliberate peer in a set: `cloud` and
-`sandbox` are two of the ways to run SurrealDB, listed beside `docker` and
-`in-memory`, so folding them removes options from a comparison. What is left
+another name. And a short page can be a deliberate peer in a set: `cloud` is one of
+the ways to run SurrealDB, listed beside `docker` and `in-memory`, so folding
+it removes an option from a comparison. What is left
 after those is roughly a third of the flagged pages.
 
 Length on its own is not a reason to split. A reference index - every

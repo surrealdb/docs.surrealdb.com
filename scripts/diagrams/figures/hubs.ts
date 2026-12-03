@@ -36,12 +36,12 @@ const runningPaths: Figure = {
         s.push(text(2320, 70, "Most control", { size: 26, fill: t.muted, anchor: "end" }));
         s.push(arrow(320, 62, 2080, 62, t.line, 3));
         card(s, t, 80, 120, 620, 220, "Studio Sandbox", [
-            "In the browser, under a minute",
+            "In the browser",
             "Nothing to install",
             "Data is not kept",
         ]);
         card(s, t, 860, 120, 620, 220, "SurrealDB Cloud", [
-            "About 5 minutes, with an email",
+            "Sign in with an email",
             "Data is kept",
             "The instance is managed for you",
         ]);
@@ -53,7 +53,7 @@ const runningPaths: Figure = {
             680,
             220,
             "Install the surreal CLI",
-            ["About 10 minutes", "Run it locally or on your servers", "Full control, offline work"],
+            ["One command", "Run it locally or on your servers", "Full control, offline work"],
             "accent",
         );
         s.push(
