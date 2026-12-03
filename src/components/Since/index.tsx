@@ -1,6 +1,12 @@
 import { Badge, type BadgeProps } from "@mantine/core";
 import { isSinceRelevant, useMajorVersion } from "~/utils/major-version";
 
+/**
+ * The version of a change that has not been released. `bun run check:latest`
+ * allows it on the `latest-main` branch only, and the badge reads "Unreleased".
+ */
+const UNRELEASED_VERSION = "Latest";
+
 export interface SinceProps extends Omit<BadgeProps, "children"> {
     v: string;
     prefix?: string;
@@ -38,7 +44,9 @@ export function Since({ v, prefix, ...props }: SinceProps) {
             style={{ fontFamily: "var(--mantine-font-family-monospace)" }}
             {...props}
         >
-            {`${prefix !== undefined ? prefix : "Available since: "}${v}`}
+            {v === UNRELEASED_VERSION
+                ? "Unreleased"
+                : `${prefix !== undefined ? prefix : "Available since: "}${v}`}
         </Badge>
     );
 }
