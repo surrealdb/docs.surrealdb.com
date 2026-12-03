@@ -130,11 +130,22 @@ const rows = new Set<string>();
 /** Rows for settings of a version that no tag has yet, which wait for that tag. */
 const waiting: string[] = [];
 
-/** The version a row's `<Since>` badge names, such as `4.0.2` for `<Since v="v4.0.2" />`. */
-const sinceOf = (html: string) => html.match(/<Since v="v?(\d+\.\d+\.\d+)"/)?.[1];
+/**
+ * The version a row's `<Since>` badge names, such as `4.0.2` for `<Since v="v4.0.2" />`,
+ * or `Latest` for a setting that no release has yet.
+ */
+const sinceOf = (html: string) => {
+    const match = html.match(/<Since v="(?:v?(\d+\.\d+\.\d+)|(Latest))"/);
 
-/** Whether the version `a` is newer than the version `b`, each written as `4.0.2` or `v4.0.2`. */
+    return match?.[1] ?? match?.[2];
+};
+
+/**
+ * Whether the version `a` is newer than the version `b`, each written as `4.0.2` or `v4.0.2`.
+ * `Latest` is newer than every release.
+ */
 const isNewer = (a: string, b: string) => {
+    if (a === "Latest") return true;
     const parts = (v: string) => v.replace(/^v/, "").split(".").map(Number);
     const [pa, pb] = [parts(a), parts(b)];
     for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i];
