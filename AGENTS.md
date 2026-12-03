@@ -1084,6 +1084,17 @@ cover the same thing, so that most pages still switch to the home page. When a
 paired page moves, update its path there; `bun run check:links` fails on a
 pair that names no page.
 
+Previous and Next at the foot of a page follow one reading order over both
+products, built by `adjacentPages` in `src/utils/page-sequence.ts`. It lists the
+pages of each sidebar in sidebar order, section by section in the order of the
+top bar (Get started, Learn, Integrate, Operate, Reference, each section
+starting at its hub page), the database docs first and then Agent Memory. The
+last page of Agent Memory leads back to `/docs`, and the first page has no
+Previous. A link that crosses into another part says where it goes, such as
+`Next - Integrate`. A page that no sidebar lists, such as a hidden page, uses
+the neighbours in its own collection's sidebar. A new section joins the order
+through `SEGMENTS` in that file.
+
 ### Adding content
 
 1. Create a `.md` or `.mdx` file in the appropriate `src/content/<collection>/` folder.
