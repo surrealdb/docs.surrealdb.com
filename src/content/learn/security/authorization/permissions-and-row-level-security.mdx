@@ -1,14 +1,144 @@
 ---
-position: 2
-title: Permissions & row-level security
-description: "How SurrealDB's PERMISSIONS clause on tables and fields controls create, select, update, and delete, including per-record and field-level rules using $auth."
+position: 1
+title: Per-user data access
+description: "Build per-user access end to end: record users who sign up and sign in, an owner field that defaults to $auth.id, table PERMISSIONS for row-level security, and live queries that follow the same rules."
 ---
 
-# Permissions & row-level security
+# Per-user data access
+
+This page builds the access rules of a small todo app from sign-up to live updates. People sign up and sign in as record users, each todo stores the id of the person who created it, and the database lets a person read and change only their own todos. The sections after the example explain the `PERMISSIONS` clause that makes it work.
+
+## A worked example: each person sees only their own todos
+
+The example uses one database in which people sign up for themselves.
+
+### 1. Define users and sign-up
+
+A `user` table holds one record for each person. The `account` access method creates a user record when someone signs up and finds it again when they sign in, and a person can read, change and delete only their own user record.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE user SCHEMAFULL
+	PERMISSIONS FOR select, update, delete WHERE id = $auth.id;
+DEFINE FIELD name ON user TYPE string;
+DEFINE FIELD email ON user TYPE string ASSERT string::is_email($value);
+DEFINE FIELD password ON user TYPE string;
+DEFINE INDEX email ON user FIELDS email UNIQUE;
+
+DEFINE ACCESS account ON DATABASE TYPE RECORD
+	SIGNUP (
+		CREATE user CONTENT {
+			name: $name,
+			email: $email,
+			password: crypto::argon2::generate($password)
+		}
+	)
+	SIGNIN (
+		SELECT * FROM user WHERE email = $email
+			AND crypto::argon2::compare(password, $password)
+	)
+	DURATION FOR SESSION 12h;
+```
+
+The [users page](/docs/learn/security/authentication/users#record-users) explains each clause and shows sign-up and sign-in from the SDKs and over HTTP.
+
+### 2. Define todos that belong to their creator
+
+The `owner` field defaults to `$auth.id`, the id of the person who is signed in, so a client never has to send it. `READONLY` stops anyone from changing it later. The table's permissions compare `owner` with `$auth.id` for every operation.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE todo SCHEMAFULL
+	PERMISSIONS FOR select, create, update, delete WHERE owner = $auth.id;
+DEFINE FIELD title ON todo TYPE string;
+DEFINE FIELD done ON todo TYPE bool DEFAULT false;
+DEFINE FIELD owner ON todo TYPE record<user> DEFAULT $auth.id READONLY;
+```
+
+### 3. Sign up and use the database as that person
+
+A client signs up with the access method and then runs ordinary queries. Everything it runs afterwards is checked against the permissions above.
+
+```js
+await db.signup({
+	namespace: 'main',
+	database: 'main',
+	access: 'account',
+	variables: {
+		name: 'Ada',
+		email: 'ada@example.com',
+		password: 'hunter123',
+	},
+});
+
+await db.query("CREATE todo SET title = 'Buy milk'");
+const [todos] = await db.query('SELECT title, done FROM todo');
+```
+
+With two people signed up, Ada and Ben, the rules give these results:
+
+| Who | Statement | Result |
+| --- | --- | --- |
+| Ada | `CREATE todo SET title = 'Buy milk'` | Creates the todo, with `owner` set to Ada's user id |
+| Ada | `SELECT title, done FROM todo` | Ada's todos |
+| Ben | `SELECT title, done FROM todo` | An empty array, because Ada's todos fail the `select` rule |
+| Ben | `CREATE todo SET title = 'x', owner = <Ada's id>` | An empty array, because the new record fails the `create` rule |
+| Ben | `UPDATE todo SET done = true` | An empty array, because Ada's todos fail the `update` rule |
+| Ada | `UPDATE todo SET owner = user:other` | An error, because `owner` is `READONLY` |
+| Nobody signed in | `SELECT * FROM todo` | Refused with `403`, unless [guest access](/docs/learn/security/authorization/capabilities#guest-access) is enabled |
+
+A refused read or write returns an empty result and no error, so a client that expects an error for a forbidden record needs to check for the empty result instead.
+
+### 4. Follow changes live
+
+A [live query](/docs/learn/querying/real-time/live-queries) on `todo` follows the same `select` rule. A person is notified only of the todos they can select, so a todo that Ada creates reaches Ada's connections and not Ben's.
+
+```js
+const live = await db.live(new Table('todo'));
+live.subscribe((action, result) => {
+	console.log(action, result);
+});
+```
+
+## Permissions on tables and fields
 
 SurrealDB lets you declare permissions alongside your schema so access is enforced in the database, not only in application code. You attach a `PERMISSIONS` clause to [`DEFINE TABLE`](/docs/reference/query-language/statements/define/table) and [`DEFINE FIELD`](/docs/reference/query-language/statements/define/field) to describe which operations are allowed under which conditions.
 
-These clauses apply to [record users](/docs/learn/security/authentication/users#record-users) and to [guests](/docs/learn/security/authorization/capabilities#guest-access) when guest access is enabled. [System users](/docs/learn/security/authentication/users#system-users) are not restricted by table or field `PERMISSIONS`, using roles instead.
+These clauses apply to record users and to guests when guest access is enabled. [System users](/docs/learn/security/authentication/users#system-users) are not restricted by table or field `PERMISSIONS`, using roles instead.
 
 ## Defaults: `NONE` and `FULL`
 
@@ -21,26 +151,6 @@ Field permissions default the other way. A field without an explicit clause is s
 For each table, you set independent rules for **create**, **select**, **update**, and **delete**. Each clause is a SurrealQL expression that must succeed for that operation to proceed; if it fails, the affected records are skipped without an error. A refused write therefore returns an empty result, as described in [`DEFINE TABLE`](/docs/reference/query-language/statements/define/table#defining-permissions). **Field-level permissions** refine this: you can constrain **select**, **create**, and **update** on individual fields - useful for sensitive data that should not be readable or writable under the same rules as the rest of the record.
 
 What the wider industry calls **row-level security** is implemented here by writing expressions that depend on the authenticated context. The **`$auth`** variable holds the current identity and claims after sign-in, so you can compare it to fields on the record (for example `owner = $auth.id`) and ensure each user only sees or changes their own data.
-
-### Example: users read only their own records
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-*/
-DEFINE TABLE order SCHEMALESS
-	PERMISSIONS
-		FOR select
-			WHERE customer = $auth.id
-		FOR create
-			WHERE customer = $auth.id
-		FOR update, delete
-			WHERE customer = $auth.id
-;
-```
 
 ### Example: a field only administrators may update
 

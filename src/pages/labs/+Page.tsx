@@ -17,31 +17,21 @@ import { useData } from "vike-react/useData";
 import { FilterSidebar } from "~/components/FilterSidebar";
 import { LabCard } from "~/components/LabCard";
 import { Shell, ShellContent, ShellDrawer } from "~/components/Layout/shell";
-import { labFormats, labLanguages, labStages, labTopics } from "~/utils/labs";
+import {
+    labFilterKey,
+    labFormats,
+    labLanguages,
+    labStages,
+    labTopics,
+    parseLabFilters,
+} from "~/utils/labs";
 import type { LabsPageData } from "./+data";
 import classes from "./style.module.scss";
 
-type FilterGroup = "stage" | "format" | "language" | "topic";
-
-/** The `?filters=` key for a value, which can have spaces: "Source code" is `source-code`. */
-const filterKey = (value: string) => value.toLowerCase().replaceAll(" ", "-");
-
-const FILTER_LOOKUP: Record<string, { group: FilterGroup; value: string }> = {};
-
-const FILTER_VALUES: [FilterGroup, readonly string[]][] = [
-    ["stage", labStages],
-    ["format", labFormats],
-    ["language", labLanguages],
-    ["topic", labTopics],
-];
-
-for (const [group, values] of FILTER_VALUES) {
-    for (const value of values) {
-        FILTER_LOOKUP[filterKey(value)] = { group, value };
-    }
-}
+const filterKey = labFilterKey;
 
 function parseFiltersFromURL(): {
+    origin: string[];
     stage: string[];
     format: string[];
     language: string[];
@@ -49,6 +39,7 @@ function parseFiltersFromURL(): {
     items: string[];
 } {
     const result = {
+        origin: [] as string[],
         stage: [] as string[],
         format: [] as string[],
         language: [] as string[],
@@ -61,17 +52,7 @@ function parseFiltersFromURL(): {
     const params = new URLSearchParams(window.location.search);
     result.items = params.get("items")?.split(",").filter(Boolean) ?? [];
 
-    const raw = params.get("filters");
-    if (!raw) return result;
-
-    for (const segment of raw.split(",")) {
-        const match = FILTER_LOOKUP[segment.trim().toLowerCase()];
-        if (match) {
-            result[match.group].push(match.value);
-        }
-    }
-
-    return result;
+    return { ...result, ...parseLabFilters(params.get("filters")) };
 }
 
 export default function Page() {
@@ -81,6 +62,7 @@ export default function Page() {
     const initial = useMemo(() => parseFiltersFromURL(), []);
 
     const [search, setSearch] = useState("");
+    const [originFilter, setOriginFilter] = useState<string[]>(initial.origin);
     const [stageFilter, setStageFilter] = useState<string[]>(initial.stage);
     const [formatFilter, setFormatFilter] = useState<string[]>(initial.format);
     const [languageFilter, setLanguageFilter] = useState<string[]>(initial.language);
@@ -114,9 +96,13 @@ export default function Page() {
     );
 
     useEffect(() => {
-        const all = [...stageFilter, ...formatFilter, ...languageFilter, ...topicFilter].map(
-            filterKey,
-        );
+        const all = [
+            ...originFilter,
+            ...stageFilter,
+            ...formatFilter,
+            ...languageFilter,
+            ...topicFilter,
+        ].map(filterKey);
 
         const url = new URL(window.location.href);
 
@@ -133,7 +119,7 @@ export default function Page() {
         }
 
         window.history.replaceState(null, "", url.toString());
-    }, [stageFilter, formatFilter, languageFilter, topicFilter, selected]);
+    }, [originFilter, stageFilter, formatFilter, languageFilter, topicFilter, selected]);
 
     const filtered = useMemo(() => {
         const q = deferredSearch.trim().toLowerCase();
@@ -146,6 +132,10 @@ export default function Page() {
             }
 
             if (q && !searchText.get(item.slug)?.includes(q)) {
+                return false;
+            }
+
+            if (originFilter.length > 0 && !originFilter.includes(item.origin)) {
                 return false;
             }
 
@@ -176,6 +166,7 @@ export default function Page() {
         items,
         searchText,
         deferredSearch,
+        originFilter,
         stageFilter,
         formatFilter,
         languageFilter,
@@ -185,6 +176,8 @@ export default function Page() {
     ]);
 
     const filterProps = {
+        originFilter,
+        setOriginFilter,
         stageFilter,
         setStageFilter,
         formatFilter,

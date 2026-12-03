@@ -46,6 +46,7 @@ const items = posts
             date: p.publish_date.slice(0, 10),
             description: p.summary || undefined,
             url: `https://surrealdb.com/blog/${p.slug}`,
+            image: p.image_code ? `https://cdn.surrealdb.com/${p.image_code}.auto` : undefined,
             // A post in both categories is a tutorial first.
             stage: p.categories.includes("tutorials") ? "Learn" : "Explore",
             format: "Article",

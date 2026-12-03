@@ -1,10 +1,12 @@
 import { Box, type BoxProps, Checkbox, Stack } from "@mantine/core";
 import { memo } from "react";
 import { SIDEBAR_INSET, SidebarPane, SidebarSectionHeading } from "~/components/Layout/sidebar";
-import { labFormats, labLanguages, labStages, labTopics } from "~/utils/labs";
+import { labFormats, labLanguages, labOrigins, labStages, labTopics } from "~/utils/labs";
 import classes from "./style.module.scss";
 
 export interface FilterSidebarProps extends BoxProps {
+    originFilter: string[];
+    setOriginFilter: (v: string[]) => void;
     stageFilter: string[];
     setStageFilter: (v: string[]) => void;
     formatFilter: string[];
@@ -55,6 +57,8 @@ function FilterSection({ title, value, onChange, options }: FilterSectionProps) 
  */
 // Memoised: its props are state arrays and setters, which stay the same while the search box changes.
 export const FilterSidebar = memo(function FilterSidebar({
+    originFilter,
+    setOriginFilter,
     stageFilter,
     setStageFilter,
     formatFilter,
@@ -73,6 +77,12 @@ export const FilterSidebar = memo(function FilterSidebar({
                 aria-label="Lab filters"
                 px={SIDEBAR_INSET}
             >
+                <FilterSection
+                    title="Source"
+                    value={originFilter}
+                    onChange={setOriginFilter}
+                    options={labOrigins}
+                />
                 <FilterSection
                     title="Stage"
                     value={stageFilter}
