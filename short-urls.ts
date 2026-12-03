@@ -40,7 +40,7 @@ const curated: ShortUrl[] = [
     ["install", "/docs/running/installation"],
     ["installation", "/docs/running/installation"],
     ["docker", "/docs/running/docker"],
-    ["sandbox", "/docs/running/sandbox"],
+    ["sandbox", "/docs/running/overview"],
     ["studio", "/docs/reference/studio"],
     ["mcp", "/docs/integrate/ai-agents/mcp"],
 
