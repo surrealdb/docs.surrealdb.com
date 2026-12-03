@@ -19,6 +19,7 @@ import {
     sectionOfHub,
     soloCollectionOf,
 } from "./navigation";
+import { type AdjacentPages, adjacentPages } from "./page-sequence";
 import { categoryTrail, documentTitle } from "./page-title";
 import { getRelated, type RelatedItem } from "./related";
 import { sectionHubNavigation, sectionMenuPaths, withoutSectionHubs } from "./section-hubs";
@@ -27,6 +28,8 @@ export interface PageData {
     content: string;
     headings: DocHeading[];
     navigation: NavSection[];
+    /** The pages that Previous and Next at the foot of the page lead to. */
+    adjacent: AdjacentPages;
     /**
      * The sidebar of the whole section the page belongs to, one group for each
      * of its collections. Absent where a collection is a section of its own.
@@ -176,6 +179,7 @@ export function resolveDataFromCollection<K extends keyof CollectionMap>(
         content,
         headings,
         navigation,
+        adjacent: adjacentPages(context.urlPathname, navigation),
         sectionNavigation,
         hub: sectionHubOf(context.urlPathname),
         folders: folderCardsIn(entry.content),

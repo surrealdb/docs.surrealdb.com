@@ -21,6 +21,7 @@ bun run check:staleness # list pages whose content has not changed for 180 days
 bun run check:search-text # check that the search crawler extracts every page's text
 bun run check:sdk-snippets # check that the docs home page language tabs still match the quickstarts
 bun run check:sdk-parity # check that the SDK concept pages share their addresses
+bun run check:latest    # fail on a change marked Latest outside the latest-main branch
 ```
 
 Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
@@ -374,6 +375,19 @@ list." Where a sentence already gives the version ("From 3.3.0 a server started
 on it…", "…are new in SurrealDB 3.1"), it needs no badge as well. An inline
 mention such as "[`.expect()`](…) (from SurrealDB 3.1)" takes the same plain
 form, never a badge in brackets.
+
+**Changes that are not released yet.** A change documented before its release is
+marked `Latest` instead of a guessed version, because which release a change
+reaches is known only when that release is out: a patch release is built from a
+`releases/x.y` branch and holds the fixes backported there, not everything on
+`main`. The marker is `<Since v="Latest" />`, which renders as "Unreleased", or
+the words "From SurrealDB Latest" and "Before Latest" in a sentence, and it
+belongs on the long-running `latest-main` branch only. `bun run check:latest`
+fails on any other branch and lists the markers on that one, and `--list`
+prints them anywhere. After a release, run each marked change on the released
+binary, then replace `Latest` with the version it shipped in and send those
+changes in a pull request of their own. A change that did not ship keeps its
+marker.
 
 **Version tabs.** Where `<Tabs>` holds one tab per version, the newest version
 comes first, because the first tab is the one shown and the newest release is
@@ -890,7 +904,7 @@ bun run generate:cli-history
 
 `scripts/cli-history/generate.ts` reads every release tag of a local clone of surrealdb/surrealdb (`~/surrealdb`, or `SURREALDB_REPO`) with git only, takes release dates from `gh release list`, and writes `public/cli-history/data.json`, with its intermediate files in `generated/cli-history`. A run over all tags takes under a minute. Then update the version the page names as its latest, which appears in its `description`, its opening paragraph and its scope section. Check the diff of `data.json` before committing: a new tag should add a tag entry and extend or close ranges, and an unexpected swing in the counts the script prints usually means a source file moved and the extractor needs a new path.
 
-`bun run check:cli-reference`, which CI also runs, compares the pages with the newest stable release in `data.json`. Every `SURREAL_` variable in that release needs a row on the environment variables page, every row must name a variable some release has had, or carry a `<Since>` badge that names a version newer than that release, in which case the check lists it as waiting and looks at it once that version is tagged, a row for a variable the release no longer has must give a version in the row or in its section's opening, and a numeric default must match the source. Every flag must be mentioned on its command's page. A variable or flag that is not a setting for users, such as one read at compile time, one only debug builds read, or a hidden flag, goes in `INTERNAL` or `HIDDEN_FLAGS` in `scripts/check-cli-reference.ts` with the reason. Every other setting is documented: there is no list for settings still to write up, so after regenerating the data for a new release, run the check and write a row for each new setting it reports in the same change. Take the description and default from the setting's doc comment at that tag, and add a `<Since>` badge with the version it first appeared in.
+`bun run check:cli-reference`, which CI also runs, compares the pages with the newest stable release in `data.json`. Every `SURREAL_` variable in that release needs a row on the environment variables page, every row must name a variable some release has had, or carry a `<Since>` badge that names a version newer than that release, or `Latest`, in which case the check lists it as waiting and looks at it once that version is tagged, a row for a variable the release no longer has must give a version in the row or in its section's opening, and a numeric default must match the source. Every flag must be mentioned on its command's page. A variable or flag that is not a setting for users, such as one read at compile time, one only debug builds read, or a hidden flag, goes in `INTERNAL` or `HIDDEN_FLAGS` in `scripts/check-cli-reference.ts` with the reason. Every other setting is documented: there is no list for settings still to write up, so after regenerating the data for a new release, run the check and write a row for each new setting it reports in the same change. Take the description and default from the setting's doc comment at that tag, and add a `<Since>` badge with the version it first appeared in.
 
 When a page documents a setting as added, removed or changed in a version that is already tagged, check that the chart agrees. A setting that is documented on a branch for an unreleased version, such as `3.4` for 4.0, goes into the chart once that version is tagged.
 
@@ -1074,6 +1088,17 @@ under it, to the Agent Memory JavaScript SDK. Add a pair only where both pages
 cover the same thing, so that most pages still switch to the home page. When a
 paired page moves, update its path there; `bun run check:links` fails on a
 pair that names no page.
+
+Previous and Next at the foot of a page follow one reading order over both
+products, built by `adjacentPages` in `src/utils/page-sequence.ts`. It lists the
+pages of each sidebar in sidebar order, section by section in the order of the
+top bar (Get started, Learn, Integrate, Operate, Reference, each section
+starting at its hub page), the database docs first and then Agent Memory. The
+last page of Agent Memory leads back to `/docs`, and the first page has no
+Previous. A link that crosses into another part says where it goes, such as
+`Next - Integrate`. A page that no sidebar lists, such as a hidden page, uses
+the neighbours in its own collection's sidebar. A new section joins the order
+through `SEGMENTS` in that file.
 
 ### Adding content
 

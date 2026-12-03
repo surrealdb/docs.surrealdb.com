@@ -576,7 +576,7 @@ export function docsHref(path: string): string {
 }
 
 function normalize(href: string) {
-    return href.replace(/\/$/, "");
+    return href.replace(/\/$/, "") || "/";
 }
 
 function join(...parts: string[]) {

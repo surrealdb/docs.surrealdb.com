@@ -75,6 +75,7 @@ const curated: ShortUrl[] = [
     ["data-types", DATA_TYPES],
     ["operators", `${QL}/language-primitives/operators`],
     ["idioms", `${QL}/language-primitives/idioms`],
+    ["sql-users", `${QL}/for-sql-users`],
     ["parameters", `${QL}/language-primitives/parameters`],
     ["casting", `${QL}/language-primitives/casting`],
     ["api", "/docs/reference/protocols"],
