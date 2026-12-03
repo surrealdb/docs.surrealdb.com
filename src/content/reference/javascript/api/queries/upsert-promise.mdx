@@ -10,7 +10,7 @@ description: UpsertPromise provides chainable methods for configuring UPSERT ope
 The `UpsertPromise` class provides a chainable interface for configuring UPSERT operations (insert if not exists, replace if exists). It extends `Promise`, allowing you to `await` it directly or chain configuration methods.
 
 > [!WARNING]
-> UPSERT replaces the entire record if it exists. Use [`update().merge()`](/docs/reference/javascript/api/queries/update-promise#merge) for partial updates.
+> `.content()` and `.replace()` replace the entire record if it exists. Use `.merge()` to change some fields and keep the others.
 
 **Returned by:** [`SurrealQueryable.upsert()`](/docs/reference/javascript/api/core/surreal-queryable#upsert)
 
@@ -111,9 +111,9 @@ const user = await db.upsert(new RecordId('users', 'john'))
 
 ### `.replace()` {#replace}
 
-Replace specific fields.
+Replace the whole record with new data (insert if not exists, replace if exists). Fields that the data leaves out are removed, so the result is the same as [`.content()`](#content).
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 upsertPromise.replace(data)
 ```
 
@@ -130,7 +130,7 @@ upsertPromise.replace(data)
         <tr>
             <td><code>data</code> <label label="required" /></td>
             <td><code>Values&lt;I&gt;</code></td>
-            <td>Fields to replace.</td>
+            <td>The new data for the record (excluding id field).</td>
         </tr>
     </tbody>
 </table>
@@ -160,7 +160,7 @@ upsertPromise.patch(operations)
     <tbody>
         <tr>
             <td><code>operations</code> <label label="required" /></td>
-            <td><code>Values&lt;I&gt;</code></td>
+            <td><code>Patch[]</code></td>
             <td>JSON Patch operations.</td>
         </tr>
     </tbody>
@@ -173,9 +173,9 @@ upsertPromise.patch(operations)
 
 ### `.where()` {#where}
 
-Add a WHERE clause for conditional upsert.
+Add a WHERE clause for conditional upsert. The condition is an expression built with the helpers that the `surrealdb` package exports, such as `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `inside`, `matches`, `between`, `and`, `or`, `not` and `raw`. A string is not accepted.
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 upsertPromise.where(expr)
 ```
 
@@ -192,7 +192,7 @@ upsertPromise.where(expr)
         <tr>
             <td><code>expr</code> <label label="required" /></td>
             <td><code>ExprLike</code></td>
-            <td>The condition expression (string or <a href="/docs/reference/javascript/api/utilities/expr">Expression</a> object).</td>
+            <td>The condition, built from the <a href="/docs/reference/javascript/api/utilities/expr">expression</a> helpers.</td>
         </tr>
     </tbody>
 </table>
@@ -204,10 +204,10 @@ upsertPromise.where(expr)
 
 ### `.output()` {#output}
 
-Specify what to return.
+Specify what the statement returns. The option maps to the `RETURN` clause of the statement and takes one value. To return only some fields, run the statement with [`db.query()`](/docs/reference/javascript/api/core/surreal-queryable#query) and a `RETURN` clause instead.
 
-```ts title="Method Syntax"
-upsertPromise.output(fields)
+```ts title="Method syntax"
+upsertPromise.output(output)
 ```
 
 #### Parameters
@@ -221,9 +221,9 @@ upsertPromise.output(fields)
     </thead>
     <tbody>
         <tr>
-            <td><code>fields</code> <label label="required" /></td>
+            <td><code>output</code> <label label="required" /></td>
             <td><code>Output</code></td>
-            <td><code>"NONE"</code>, <code>"BEFORE"</code>, <code>"AFTER"</code>, <code>"DIFF"</code>, or field list.</td>
+            <td>One of <code>"none"</code>, <code>"null"</code>, <code>"diff"</code>, <code>"before"</code> or <code>"after"</code>. The values are lowercase.</td>
         </tr>
     </tbody>
 </table>
@@ -323,21 +323,52 @@ const query = db.upsert(new RecordId('users', 'john'))
 
 ### `.stream()` {#stream}
 
-Stream results as they arrive.
+Stream the result as frames, which carry each record as well as the end of the query. To iterate over the records alone, use [`.rows()`](#rows).
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 upsertPromise.stream()
 ```
 
 #### Returns
-`AsyncIterableIterator` - Async iterator
+`AsyncIterable<Frame<StreamedRow<T>, J>>` - Async iterable of frames. Call `frame.isValue()` to narrow a frame to one that has a `value`.
+
+---
+
+### `.rows()` {#rows}
+
+Stream the records of the result one at a time.
+
+```ts title="Method syntax"
+upsertPromise.rows(parse?)
+```
+
+#### Returns
+`RowStream<U>` - Async iterable of records. The optional `parse` function maps each record.
+
+#### Example
+
+```ts
+for await (const user of db.upsert<User>(new RecordId('users', 'john')).merge({ name: 'John' }).rows()) {
+    console.log('Upserted:', user.id);
+}
+```
 
 ## Complete examples
 
 ### Basic upsert
 
 ```ts
-import { Surreal, RecordId } from 'surrealdb';
+import { Surreal, RecordId, Table, DateTime, Duration, eq, surql } from 'surrealdb';
+
+interface User {
+    name: string;
+    email?: string;
+    role?: string;
+    status?: string;
+    verified?: boolean;
+    last_login?: DateTime;
+    login_count?: number;
+}
 
 const db = new Surreal();
 await db.connect('ws://localhost:8000');
@@ -364,31 +395,36 @@ const user = await db.upsert(new RecordId('users', 'john'))
 // If not: creates user with these fields
 ```
 
-### Bulk upsert
+### Upserting several records
+
+`upsert()` takes one record or one table for each call, and `.content()` takes one object. To upsert several records by id, make one call for each record.
 
 ```ts
-const users = await db.upsert(new Table('users'))
-    .content(userDataArray);
+const users = await Promise.all(
+    userDataArray.map((data) =>
+        db.upsert<User>(new RecordId('users', data.name)).content(data)
+    )
+);
 ```
 
 ### Track changes
 
 ```ts
-const result = await db.upsert(new RecordId('users', 'john'))
+const result = await db.upsert<User>(new RecordId('users', 'john'))
     .content(userData)
-    .output('DIFF');
+    .output('diff');
 
-if (result) {
-    console.log('Created or updated:', result);
-}
+console.log('Changes:', result);
+// A list of JSON Patch operations that describe the change
 ```
 
 ### Conditional upsert
 
 ```ts
-const user = await db.upsert(new RecordId('users', 'john'))
+const user = await db.upsert<User>(new RecordId('users', 'john'))
     .merge({ status: 'active' })
-    .where('verified = true');
+    .where(eq('verified', true));
+// Returns undefined when the condition is false
 ```
 
 ## UPSERT vs CREATE vs UPDATE
@@ -401,16 +437,13 @@ try {
     // Error if exists
 }
 
-// UPDATE: Fails if record doesn't exist
-try {
-    await db.update(recordId).merge(data);
-} catch (error) {
-    // Error if not found
-}
+// UPDATE: Does nothing if the record doesn't exist
+const updated = await db.update(recordId).merge(data);
+// updated is undefined when there is no such record
 
 // UPSERT: Works in both cases
 await db.upsert(recordId).content(data);
-// Always succeeds
+// Creates the record or replaces it
 ```
 
 ## Use cases
@@ -420,7 +453,7 @@ await db.upsert(recordId).content(data);
 ```ts
 // Update session or create new one
 async function updateSession(sessionId: string, data: SessionData) {
-    return db.upsert(new RecordId('sessions', sessionId))
+    return db.upsert<SessionData>(new RecordId('sessions', sessionId))
         .merge({
             ...data,
             last_activity: DateTime.now()
@@ -436,7 +469,7 @@ async function cacheSet(key: string, value: unknown) {
     return db.upsert(new RecordId('cache', key))
         .content({
             value,
-            expires_at: DateTime.now().plus(Duration.parse('1h'))
+            expires_at: DateTime.now().add(new Duration('1h'))
         });
 }
 ```
@@ -444,21 +477,19 @@ async function cacheSet(key: string, value: unknown) {
 ### Counter pattern
 
 ```ts
-// Increment counter or initialize
-const counter = await db.upsert(new RecordId('counters', 'page_views'))
-    .merge({
-        count: 1,
-        last_increment: DateTime.now()
-    });
+// Increment the counter, or create it with a count of 1
+const [counter] = await db.query(surql`
+    UPSERT counters:page_views SET count += 1, last_increment = time::now()
+`).collect<[{ id: RecordId; count: number }[]]>();
 ```
 
 ## Chaining pattern
 
 ```ts
-const result = await db.upsert(new RecordId('users', 'john'))
+const result = await db.upsert<User>(new RecordId('users', 'john'))
     .content(userData)
-    .output('AFTER')
-    .timeout(Duration.parse('5s'));
+    .output('after')
+    .timeout(new Duration('5s'));
 ```
 
 ## See also
