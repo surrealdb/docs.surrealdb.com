@@ -30,6 +30,10 @@ const runningPaths: Figure = {
     name: "hub-running-paths",
     width: 2400,
     height: 900,
+    verified: {
+        against: "the running overview page, which lists Docker Sandboxes",
+        on: "2026-11-30",
+    },
     draw(t: Theme) {
         const s: string[] = [markers([t.line])];
         s.push(text(80, 70, "Least set-up", { size: 26, fill: t.muted, anchor: "start" }));
@@ -71,9 +75,10 @@ const runningPaths: Figure = {
             ["On disk", ["one node, SurrealKV"]],
             ["Multi-node", ["a cluster of nodes"]],
             ["Docker", ["the same options", "in a container"]],
+            ["Docker Sandbox", ["a disposable database", "in a microVM"]],
         ];
         own.forEach(([title, lines], i) => {
-            card(s, t, 80 + i * 570, 480, 530, 200, title, lines, "panel");
+            card(s, t, 80 + i * 456, 480, 424, 200, title, lines, "panel");
         });
         s.push(
             text(80, 790, "Every option runs the same database and the same SurrealQL.", {
