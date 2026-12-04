@@ -59,7 +59,11 @@ new Table<"name", RecordType>(name)
 ```ts
 // Basic table reference
 const users = new Table('users');
+```
 
+A table reference can also carry the type of its records.
+
+```ts
 // Table reference with a record type
 interface User {
     id: RecordId;
@@ -223,12 +227,14 @@ const allPosts: Post[] = await db.select(posts);
 
 // Type checking in IDE
 allUsers[0].name; // ✓ TypeScript knows this exists
-allUsers[0].title; // ✗ TypeScript error: Property 'title' does not exist
+// allUsers[0].title is a TypeScript error: 'title' does not exist on type 'User'
 ```
 
 ### Select operations
 
 ```ts
+import { Table, eq } from 'surrealdb';
+
 const users = new Table<User>('users');
 
 // Select all records
@@ -236,7 +242,7 @@ const all = await db.select(users);
 
 // Select with filtering
 const active = await db.select(users)
-    .where('active = true');
+    .where(eq('active', true));
 
 // Select with pagination
 const page = await db.select(users)
@@ -266,38 +272,44 @@ const newUsers = await db.insert(users, [
 ### Update operations
 
 ```ts
+import { Table, RecordId, eq } from 'surrealdb';
+
 const users = new Table<User>('users');
 
-// Update all records in table
+// Update the matching records in the table
 const updated = await db.update(users)
     .merge({ verified: true })
-    .where('email_confirmed = true');
+    .where(eq('email_confirmed', true));
 
-// Update with content
-await db.update(users)
+// Replace the content of one record
+await db.update(new RecordId('users', 'john'))
     .content({
         name: 'New Name',
         email: 'new@example.com',
         age: 31
-    })
-    .where('id = users:john');
+    });
 ```
 
 ### Delete operations
 
+`db.delete()` has no `.where()`. It deletes every record of the table, or the record that it is given. To delete only the records that match a condition, run a `DELETE` statement with [`surql`](/docs/reference/javascript/api/utilities/surql).
+
 ```ts
+import { Table, DateTime, surql } from 'surrealdb';
+
 const users = new Table<User>('users');
 
-// Delete all inactive users
-const deleted = await db.delete(users)
-    .where('inactive = true');
+// Delete every record in the table, and return the deleted records
+const deleted = await db.delete(users).output('before');
 
-// Get deleted records
-const deletedWithData = await db.delete(users)
-    .output('BEFORE')
-    .where('created_at < $date', { 
-        date: DateTime.parse('2024-01-01') 
-    });
+// Delete the records that match a condition
+await db.query(surql`DELETE users WHERE inactive = true`);
+
+// Delete the records that match a condition, and return them
+const cutoff = new DateTime('2024-01-01T00:00:00Z');
+const [old] = await db.query(
+    surql<[User[]]>`DELETE users WHERE created_at < ${cutoff} RETURN BEFORE`
+);
 ```
 
 ### Multiple tables
@@ -331,13 +343,15 @@ const [allProducts, allOrders, allUsers] = await Promise.all([
 ### Query builder pattern
 
 ```ts
+import { Table, gte } from 'surrealdb';
+
 const users = new Table<User>('users');
 
 // Build complex queries
 const query = db.select(users)
     .fields('name', 'email', 'age')
-    .where('age >= $minAge', { minAge: 18 })
-    .order('name ASC')
+    .where(gte('age', 18))
+    .start(0)
     .limit(100);
 
 const results = await query;
@@ -353,11 +367,11 @@ const subscription = await db.live(users);
 
 for await (const update of subscription) {
     if (update.action === 'CREATE') {
-        console.log('New user:', update.result);
+        console.log('New user:', update.value);
     } else if (update.action === 'UPDATE') {
-        console.log('User updated:', update.result);
+        console.log('User updated:', update.value);
     } else if (update.action === 'DELETE') {
-        console.log('User deleted:', update.result);
+        console.log('User deleted:', update.value);
     }
 }
 
@@ -398,17 +412,12 @@ try {
 ```ts
 // Create reusable functions
 // `Table<string, T>` accepts any table, and picks up its record type
-async function getAllFromTable<T>(
-    db: Surreal,
-    table: Table<string, T>
-): Promise<T[]> {
+// The return type is inferred, and includes the `id` of each record
+async function getAllFromTable<T>(db: Surreal, table: Table<string, T>) {
     return db.select(table);
 }
 
-async function deleteAllFromTable<T>(
-    db: Surreal,
-    table: Table<string, T>
-): Promise<T[]> {
+async function deleteAllFromTable<T>(db: Surreal, table: Table<string, T>) {
     return db.delete(table);
 }
 
@@ -446,6 +455,8 @@ const user = await db.create(users).content({
 ### Repository pattern
 
 ```ts
+import { Surreal, Table, RecordId, eq } from 'surrealdb';
+
 class UserRepository {
     private table = new Table<User>('users');
     
@@ -456,15 +467,16 @@ class UserRepository {
     }
     
     async getById(id: RecordId): Promise<User | undefined> {
-        return this.db.select(id);
+        return this.db.select<User>(id);
     }
     
     async create(data: Omit<User, 'id'>): Promise<User> {
-        return this.db.create(this.table).content(data);
+        const [user] = await this.db.create(this.table).content(data);
+        return user;
     }
     
     async update(id: RecordId, data: Partial<User>): Promise<User> {
-        return this.db.update(id).merge(data);
+        return this.db.update<User>(id).merge(data);
     }
     
     async delete(id: RecordId): Promise<void> {
@@ -473,7 +485,7 @@ class UserRepository {
     
     async findByEmail(email: string): Promise<User[]> {
         return this.db.select(this.table)
-            .where('email = $email', { email });
+            .where(eq('email', email));
     }
 }
 

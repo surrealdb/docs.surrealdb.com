@@ -92,7 +92,7 @@ createPromise.patch(operations)
     <tbody>
         <tr>
             <td><code>operations</code> <label label="required" /></td>
-            <td><code>Values&lt;I&gt;</code></td>
+            <td><code>Patch[]</code></td>
             <td>JSON Patch operations to apply.</td>
         </tr>
     </tbody>
@@ -115,10 +115,10 @@ const user = await db.create(new Table('users'))
 
 ### `.output()` {#output}
 
-Specify which fields to return in the response.
+Specify what the statement returns. The option maps to the `RETURN` clause of the statement and takes one value. To return only some fields, run the statement with [`db.query()`](/docs/reference/javascript/api/core/surreal-queryable#query) and a `RETURN` clause instead.
 
-```ts title="Method Syntax"
-createPromise.output(fields)
+```ts title="Method syntax"
+createPromise.output(output)
 ```
 
 #### Parameters
@@ -132,9 +132,9 @@ createPromise.output(fields)
     </thead>
     <tbody>
         <tr>
-            <td><code>fields</code> <label label="required" /></td>
+            <td><code>output</code> <label label="required" /></td>
             <td><code>Output</code></td>
-            <td>Output specification: <code>"NONE"</code>, <code>"BEFORE"</code>, <code>"AFTER"</code>, <code>"DIFF"</code>, or field list.</td>
+            <td>One of <code>"none"</code>, <code>"null"</code>, <code>"diff"</code>, <code>"before"</code> or <code>"after"</code>. The values are lowercase.</td>
         </tr>
     </tbody>
 </table>
@@ -144,25 +144,25 @@ createPromise.output(fields)
 
 #### Examples
 
-```ts title="Return Specific Fields"
-const user = await db.create(new Table('users'))
+```ts title="Return the created record"
+const [user] = await db.create<User>(new Table('users'))
     .content(userData)
-    .output('id', 'name');
+    .output('after');
+// Returns the complete created record
+```
+
+```ts title="Return only some fields"
+const [summary] = await db.query(surql`
+    CREATE users CONTENT ${userData} RETURN id, name
+`).collect<[{ id: RecordId; name: string }[]]>();
 // Returns only id and name
 ```
 
-```ts title="Return Full Record"
-const user = await db.create(new Table('users'))
-    .content(userData)
-    .output('AFTER');
-// Returns complete created record
-```
-
-```ts title="Return Nothing"
+```ts title="Return nothing"
 await db.create(new Table('logs'))
     .content(logData)
-    .output('NONE');
-// Returns undefined, useful for fire-and-forget
+    .output('none');
+// Returns an empty array, useful for fire-and-forget
 ```
 
 ---
@@ -188,7 +188,7 @@ createPromise.timeout(duration)
         <tr>
             <td><code>duration</code> <label label="required" /></td>
             <td><code><a href="/docs/reference/javascript/api/values/duration">Duration</a></code></td>
-            <td>Maximum time to wait for operation completion.</td>
+            <td>Maximum time the server spends on the operation, enforced by the `TIMEOUT` clause.</td>
         </tr>
     </tbody>
 </table>
@@ -201,7 +201,7 @@ createPromise.timeout(duration)
 ```ts
 const user = await db.create(new Table('users'))
     .content(userData)
-    .timeout(Duration.parse('5s'));
+    .timeout(new Duration('5s'));
 ```
 
 ---
@@ -330,23 +330,43 @@ const query = db.create(new Table('users'))
 
 ### `.stream()` {#stream}
 
-Stream the operation result (useful when creating multiple records).
+Stream the operation result as frames, which carry each record as well as the end of the query. To iterate over the records alone, use [`.rows()`](#rows).
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 createPromise.stream()
 ```
 
 #### Returns
-`AsyncIterableIterator` - Async iterator
+`AsyncIterable<Frame<StreamedRow<T>, J>>` - Async iterable of frames. Call `frame.isValue()` to narrow a frame to one that has a `value`.
 
 #### Example
 
 ```ts
-const results = db.create(new Table('users'))
-    .content(multipleUsers);
-    
-for await (const user of results.stream()) {
-    console.log('Created:', user);
+for await (const frame of db.create<User>(new Table('users')).content(userData).stream()) {
+    if (frame.isValue()) {
+        console.log('Created:', frame.value);
+    }
+}
+```
+
+---
+
+### `.rows()` {#rows}
+
+Stream the records of the result one at a time.
+
+```ts title="Method syntax"
+createPromise.rows(parse?)
+```
+
+#### Returns
+`RowStream<U>` - Async iterable of records. The optional `parse` function maps each record.
+
+#### Example
+
+```ts
+for await (const user of db.create<User>(new Table('users')).content(userData).rows()) {
+    console.log('Created:', user.id);
 }
 ```
 
@@ -355,7 +375,13 @@ for await (const user of results.stream()) {
 ### Basic creation
 
 ```ts
-import { Surreal, RecordId, Table } from 'surrealdb';
+import { Surreal, RecordId, Table, DateTime, Duration, surql } from 'surrealdb';
+
+interface User {
+    name: string;
+    email: string;
+    role?: string;
+}
 
 const db = new Surreal();
 await db.connect('ws://localhost:8000');
@@ -380,18 +406,20 @@ const post = await db.create(new Table('posts'))
 ### Creation with output control
 
 ```ts
-// Only return the ID
-const { id } = await db.create(new Table('users'))
+// Return the created record
+const [user] = await db.create<User>(new Table('users'))
     .content(userData)
-    .output('id');
+    .output('after');
 
-// Return specific fields
-const summary = await db.create(new Table('users'))
-    .content(userData)
-    .output('id', 'name', 'created_at');
+// Return only a field list, with a query
+const [rows] = await db.query(surql`
+    CREATE users CONTENT ${userData} RETURN id, name
+`).collect<[{ id: RecordId; name: string }[]]>();
 ```
 
-### Bulk creation with streaming
+### Creating several records
+
+`create()` makes one record for each call. To create several records in one call, use [`insert()`](/docs/reference/javascript/api/queries/insert-promise), and iterate over the created records with `.rows()`.
 
 ```ts
 const users = [
@@ -400,7 +428,7 @@ const users = [
     { name: 'Carol', email: 'carol@example.com' }
 ];
 
-for await (const user of db.create(new Table('users')).content(users).stream()) {
+for await (const user of db.insert<User>(new Table('users'), users).rows()) {
     console.log(`Created user: ${user.name} with ID: ${user.id}`);
 }
 ```
@@ -439,7 +467,7 @@ try {
 ```ts
 const user = await db.create(new Table('users'))
     .content(complexUserData)
-    .timeout(Duration.parse('10s'));
+    .timeout(new Duration('10s'));
 ```
 
 ## Chaining pattern
@@ -449,8 +477,8 @@ All configuration methods return a new `CreatePromise`, allowing method chaining
 ```ts
 const result = await db.create(new Table('users'))
     .content(userData)
-    .output('id', 'name', 'email')
-    .timeout(Duration.parse('5s'));
+    .output('after')
+    .timeout(new Duration('5s'));
 ```
 
 ## See also

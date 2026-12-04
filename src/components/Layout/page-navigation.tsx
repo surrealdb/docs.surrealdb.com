@@ -1,27 +1,19 @@
 import { Anchor, Box, Flex, Text } from "@mantine/core";
 import { Icon, iconChevronLeft, iconChevronRight } from "@surrealdb/ui";
-import { useMemo } from "react";
-import { usePageContext } from "vike-react/usePageContext";
-import { docsHref, findLinkIndex, flattenNavigation, type NavSection } from "~/utils/navigation";
+import { docsHref } from "~/utils/navigation";
+import type { AdjacentPages } from "~/utils/page-sequence";
 import classes from "./style.module.scss";
 
 export interface PageNavigationProps {
-    navigation: NavSection[];
+    adjacent: AdjacentPages;
 }
 
-export function PageNavigation({ navigation }: PageNavigationProps) {
-    const { urlPathname } = usePageContext();
+/** The small label above a link: `Next`, or `Next - Integrate` where the page is in another part. */
+const caption = (direction: string, context?: string) =>
+    context ? `${direction} - ${context}` : direction;
 
-    const pages = useMemo(() => {
-        return flattenNavigation(navigation);
-    }, [navigation]);
-
-    const currentIndex = findLinkIndex(pages, urlPathname);
-
-    if (currentIndex === -1) return null;
-
-    const prev = currentIndex > 0 ? pages[currentIndex - 1] : null;
-    const next = currentIndex < pages.length - 1 ? pages[currentIndex + 1] : null;
+export function PageNavigation({ adjacent }: PageNavigationProps) {
+    const { prev, next } = adjacent;
 
     if (!prev && !next) return null;
 
@@ -50,7 +42,7 @@ export function PageNavigation({ navigation }: PageNavigationProps) {
                                 opacity={0.6}
                                 inherit
                             >
-                                Previous
+                                {caption("Previous", prev.context)}
                             </Text>
                             <Text
                                 fz="lg"
@@ -84,7 +76,7 @@ export function PageNavigation({ navigation }: PageNavigationProps) {
                                 opacity={0.6}
                                 inherit
                             >
-                                Next
+                                {caption("Next", next.context)}
                             </Text>
                             <Text
                                 fz="lg"

@@ -38,7 +38,7 @@ export const pageSchema = strictObject({
      * Ordering is by depth and then alphabetically by URL, which serves the
      * shallow pages well and then decides the rest by first letter - the
      * cutoff currently falls mid-alphabet at depth three, so
-     * `/running/installation/linux` loses to pages that happen to start with
+     * `/running/installation/beta` loses to pages that happen to start with
      * an earlier letter.
      *
      * A lower number is offered a description sooner; unset sorts after every

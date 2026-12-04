@@ -40,7 +40,7 @@ const curated: ShortUrl[] = [
     ["install", "/docs/running/installation"],
     ["installation", "/docs/running/installation"],
     ["docker", "/docs/running/docker"],
-    ["sandbox", "/docs/running/sandbox"],
+    ["sandbox", "/docs/running/overview"],
     ["studio", "/docs/reference/studio"],
     ["mcp", "/docs/integrate/ai-agents/mcp"],
 
@@ -75,6 +75,7 @@ const curated: ShortUrl[] = [
     ["data-types", DATA_TYPES],
     ["operators", `${QL}/language-primitives/operators`],
     ["idioms", `${QL}/language-primitives/idioms`],
+    ["sql-users", `${QL}/for-sql-users`],
     ["parameters", `${QL}/language-primitives/parameters`],
     ["casting", `${QL}/language-primitives/casting`],
     ["api", "/docs/reference/protocols"],

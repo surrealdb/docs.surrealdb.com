@@ -70,10 +70,10 @@ const users = await db.insert([
 
 ### `.output()` {#output}
 
-Specify which fields to return in the response.
+Specify what the statement returns. The option maps to the `RETURN` clause of the statement and takes one value. To return only some fields, run the statement with [`db.query()`](/docs/reference/javascript/api/core/surreal-queryable#query) and a `RETURN` clause instead.
 
-```ts title="Method Syntax"
-insertPromise.output(fields)
+```ts title="Method syntax"
+insertPromise.output(output)
 ```
 
 #### Parameters
@@ -87,9 +87,9 @@ insertPromise.output(fields)
     </thead>
     <tbody>
         <tr>
-            <td><code>fields</code> <label label="required" /></td>
+            <td><code>output</code> <label label="required" /></td>
             <td><code>Output</code></td>
-            <td><code>"NONE"</code>, <code>"AFTER"</code>, or specific field list.</td>
+            <td>One of <code>"none"</code>, <code>"null"</code>, <code>"diff"</code>, <code>"before"</code> or <code>"after"</code>. The values are lowercase.</td>
         </tr>
     </tbody>
 </table>
@@ -99,16 +99,17 @@ insertPromise.output(fields)
 
 #### Examples
 
-```ts title="Return Specific Fields"
-const users = await db.insert(userData)
-    .output('id', 'name');
+```ts title="Return only some fields"
+const [users] = await db.query(surql`
+    INSERT INTO users ${userData} RETURN id, name
+`).collect<[{ id: RecordId; name: string }[]]>();
 // Returns only id and name
 ```
 
-```ts title="Return Nothing"
-await db.insert(logData)
-    .output('NONE');
-// No return value, useful for performance
+```ts title="Return nothing"
+await db.insert(new Table('logs'), logData)
+    .output('none');
+// Returns an empty array, so the server sends no records back
 ```
 
 ---
@@ -209,7 +210,7 @@ insertPromise.retry(options?)
 #### Example
 
 ```ts
-await db.insert(new Table('users')).content(users).retry({ attempts: 3 });
+await db.insert(new Table('users'), users).retry({ attempts: 3 });
 ```
 
 ---
@@ -241,7 +242,7 @@ insertPromise.compile()
 #### Example
 
 ```ts
-const query = db.insert(records)
+const query = db.insert(new Table('users'), records)
     .compile();
 ```
 
@@ -249,21 +250,47 @@ const query = db.insert(records)
 
 ### `.stream()` {#stream}
 
-Stream results as records are inserted.
+Stream the result as frames, which carry each inserted record as well as the end of the query. To iterate over the records alone, use [`.rows()`](#rows).
 
-```ts title="Method Syntax"
+```ts title="Method syntax"
 insertPromise.stream()
 ```
 
 #### Returns
-`AsyncIterableIterator` - Async iterator
+`AsyncIterable<Frame<StreamedRow<T>, J>>` - Async iterable of frames. Call `frame.isValue()` to narrow a frame to one that has a `value`.
+
+---
+
+### `.rows()` {#rows}
+
+Stream the inserted records one at a time.
+
+```ts title="Method syntax"
+insertPromise.rows(parse?)
+```
+
+#### Returns
+`RowStream<U>` - Async iterable of records. The optional `parse` function maps each record.
+
+#### Example
+
+```ts
+for await (const user of db.insert<User>(new Table('users'), users).rows()) {
+    console.log('Inserted:', user.id);
+}
+```
 
 ## Complete examples
 
 ### Basic insertion
 
 ```ts
-import { Surreal, RecordId } from 'surrealdb';
+import { Surreal, RecordId, Table, DateTime, Duration, ResponseError, surql } from 'surrealdb';
+
+interface User {
+    name: string;
+    email?: string;
+}
 
 const db = new Surreal();
 await db.connect('ws://localhost:8000');
@@ -333,7 +360,7 @@ console.log(`Inserted ${users.length} new users`);
 const largeDataset = generateThousandsOfRecords();
 
 let count = 0;
-for await (const record of db.insert(largeDataset).stream()) {
+for await (const record of db.insert(new Table('records'), largeDataset).rows()) {
     count++;
     if (count % 100 === 0) {
         console.log(`Inserted ${count} records`);
@@ -360,20 +387,19 @@ const likes = await db.insert([
 ]).relation();
 ```
 
-### Optimised insertion
+### Skipping the returned records
 
 ```ts
-// Don't wait for return values
-await db.insert(logEntries)
-    .output('NONE');
-// Faster execution when you don't need the results
+// The server returns no records
+await db.insert(new Table('logs'), logEntries)
+    .output('none');
 ```
 
 ### Insert with timeout
 
 ```ts
-const users = await db.insert(largeDataset)
-    .timeout(Duration.parse('30s'));
+const users = await db.insert(new Table('records'), largeDataset)
+    .timeout(new Duration('30s'));
 ```
 
 ### Error handling
@@ -413,11 +439,11 @@ for (let i = 0; i < allUsers.length; i += BATCH_SIZE) {
 ### When to use INSERT vs CREATE
 
 ```ts
-// CREATE: For single records, with more configuration options
+// CREATE: for one record, with its content set by a chained method
 const user = await db.create(new RecordId('users', 'john'))
     .content(userData);
 
-// INSERT: For bulk operations, optimized for performance
+// INSERT: for several records in one call, with the data as an argument
 const users = await db.insert([
     { id: new RecordId('users', 'alice'), ...data1 },
     { id: new RecordId('users', 'bob'), ...data2 },
@@ -428,10 +454,10 @@ const users = await db.insert([
 ## Chaining pattern
 
 ```ts
-const result = await db.insert(records)
+const result = await db.insert(new Table('users'), records)
     .ignore()
-    .output('id', 'name')
-    .timeout(Duration.parse('10s'));
+    .output('after')
+    .timeout(new Duration('10s'));
 ```
 
 ## See also

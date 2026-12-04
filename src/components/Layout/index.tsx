@@ -131,7 +131,7 @@ export function DefaultLayout({
                                 contentPath={data.contentPath}
                                 lastModified={data.lastModified}
                             />
-                            <PageNavigation navigation={data.navigation} />
+                            <PageNavigation adjacent={data.adjacent} />
                         </Box>
                         {showToc && <PageAside headings={data.headings} />}
                     </Group>

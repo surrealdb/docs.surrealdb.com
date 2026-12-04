@@ -19,11 +19,13 @@ import { surql } from 'surrealdb';
 ## Function signature
 
 ```ts
-function surql(
+function surql<R extends unknown[] = unknown[]>(
     strings: TemplateStringsArray, 
     ...values: unknown[]
-): BoundQuery
+): BoundQuery<R>
 ```
+
+The type parameter `R` is the tuple of results that the statements return, as in ``surql<[User[]]>`SELECT * FROM user` ``. It defaults to `unknown[]`.
 
 ### Parameters
 <table>
@@ -43,13 +45,13 @@ function surql(
         <tr>
             <td><code>values</code> <label label="required" /></td>
             <td><code>unknown[]</code></td>
-            <td>Interpolated values (automatically bound as parameters).</td>
+            <td>Interpolated values. A <code>BoundQuery</code> or an expression such as <code>eq('active', true)</code> is inserted into the query with its own bindings, and any other value is bound as a parameter.</td>
         </tr>
     </tbody>
 </table>
 
 ### Returns
-`BoundQuery` - Parameterised query with automatic bindings
+`BoundQuery<R>` - Parameterised query with automatic bindings
 
 ## How it works
 
@@ -58,6 +60,8 @@ The `surql` template automatically:
 2. Generates unique parameter names
 3. Replaces values with parameter references
 4. Returns a `BoundQuery` with query string and bindings
+
+A value that is a `BoundQuery` or an expression is the exception: its query text is inserted as it is, and its bindings are merged into the result.
 
 ```ts
 const age = 18;
@@ -104,7 +108,7 @@ const [users] = await db.query(query).collect();
 import { RecordId, DateTime, Duration } from 'surrealdb';
 
 const userId = new RecordId('users', 'john');
-const cutoffDate = DateTime.now().minus(Duration.parse('30d'));
+const cutoffDate = DateTime.now().sub(new Duration('30d'));
 
 const query = surql`
     SELECT * FROM posts 
@@ -170,13 +174,15 @@ await db.query(query).collect();
 
 ### Combining with expressions
 
-```ts
-import { expr, eq, gte } from 'surrealdb';
+An expression can be interpolated as it is. Its operators are bound as parameters, like any other value.
 
-const condition = expr(and(
+```ts
+import { surql, eq, gte, and } from 'surrealdb';
+
+const condition = and(
     eq('verified', true),
     gte('age', 18)
-));
+);
 
 const tier = 'premium';
 const query = surql`
@@ -187,6 +193,8 @@ const query = surql`
 
 const [users] = await db.query(query).collect();
 ```
+
+[`expr()`](/docs/reference/javascript/api/utilities/expr) turns an expression into a `BoundQuery` that can be stored, inspected or appended to another query.
 
 ### Inserting arrays
 
@@ -203,9 +211,11 @@ await db.query(query).collect();
 ### Graph traversal
 
 ```ts
+import { RecordId, surql } from 'surrealdb';
+
 const userId = new RecordId('users', 'john');
 
-const query = surql`
+const query = surql<[{ following: unknown[]; followers: unknown[] }[]]>`
     SELECT 
         *,
         ->follows->users.* AS following,
@@ -213,7 +223,8 @@ const query = surql`
     FROM ${userId}
 `;
 
-const [result] = await db.query(query).collect();
+// Selecting from one record id returns an array with that record
+const [[result]] = await db.query(query).collect();
 console.log('Following:', result.following);
 console.log('Followers:', result.followers);
 ```
@@ -221,10 +232,12 @@ console.log('Followers:', result.followers);
 ### Conditional updates
 
 ```ts
-const status = 'inactive';
-const threshold = DateTime.now().minus(Duration.parse('90d'));
+import { DateTime, Duration, surql } from 'surrealdb';
 
-const query = surql`
+const status = 'inactive';
+const threshold = DateTime.now().sub(new Duration('90d'));
+
+const query = surql<[unknown[]]>`
     UPDATE users 
     SET status = ${status}
     WHERE active = false 
@@ -355,11 +368,12 @@ query.append(surql` ORDER BY created_at DESC LIMIT ${limit}`);
 ### 1. Identifier interpolation
 
 ```ts
-// Problem: Table names can't be parameterised
+// Problem: A string is bound as a value, so this selects from the string 'users'
 const tableName = 'users';
 const wrong = surql`SELECT * FROM ${tableName}`; // Creates $bind__1
 
 // Solution: Use Table class
+import { Table } from 'surrealdb';
 const table = new Table('users');
 const correct = surql`SELECT * FROM ${table}`;
 ```
@@ -372,7 +386,7 @@ const fieldName = 'age';
 const wrong = surql`SELECT * FROM users WHERE ${fieldName} > 18`;
 
 // Solution: Use raw SQL for field names (with validation)
-import { escapeIdent } from 'surrealdb';
+import { escapeIdent, raw } from 'surrealdb';
 const validated = escapeIdent(fieldName);
 const correct = surql`SELECT * FROM users WHERE ${raw(validated)} > 18`;
 ```

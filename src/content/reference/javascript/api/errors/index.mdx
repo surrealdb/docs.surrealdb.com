@@ -275,7 +275,8 @@ Thrown on query execution failures such as timeouts, cancellations, or skipped s
 - `isNotExecuted` (boolean) - True if the query was not executed (e.g. due to a prior error in the batch)
 - `isTimedOut` (boolean) - True if the query timed out
 - `isCancelled` (boolean) - True if the query was cancelled
-- `timeout` (`{ secs: number, nanos: number } | undefined`) - The timeout duration, if this is a timeout error
+- `isTransactionConflict` (boolean) - True if the query failed because a concurrent transaction wrote to the same data
+- `timeout` (`Duration | undefined`) - The timeout duration, if this is a timeout error
 
 **Example:**
 ```ts
@@ -284,7 +285,7 @@ try {
 } catch (error) {
     if (error instanceof QueryError) {
         if (error.isTimedOut) {
-            console.error('Query timed out after', error.timeout?.secs, 'seconds');
+            console.error('Query timed out after', error.timeout?.toString());
         } else if (error.isNotExecuted) {
             console.error('Query was not executed');
         }
@@ -378,7 +379,7 @@ Thrown when a duplicate resource is encountered (record, table, namespace, etc.)
 **Example:**
 ```ts
 try {
-    await db.create(new RecordId('users', 'john'), { name: 'John' });
+    await db.create(new RecordId('users', 'john')).content({ name: 'John' });
 } catch (error) {
     if (error instanceof AlreadyExistsError) {
         if (error.recordId) {
@@ -433,7 +434,9 @@ try {
 
 ### `AuthenticationError` {#authenticationerror}
 
-Thrown when authentication fails.
+Thrown when the SDK cannot authenticate a session by itself, such as when the automatic renewal of authentication fails, or when a credential passed to `.as()` is neither a token nor authentication details. Renewal failures are published on the `error` event.
+
+A call to `signin()` with wrong credentials is refused by the server, so it rejects with a [`NotAllowedError`](#notallowederror) whose `isInvalidAuth` getter is `true`.
 
 **Message:** `"Authentication did not succeed"`
 
@@ -442,35 +445,54 @@ Thrown when authentication fails.
 
 **Example:**
 ```ts
+db.subscribe('error', (error) => {
+    if (error instanceof AuthenticationError) {
+        console.error('Authentication failed:', error.cause);
+    }
+});
+
 try {
     await db.signin({
         username: 'user',
         password: 'wrongpassword'
     });
 } catch (error) {
-    if (error instanceof AuthenticationError) {
-        console.error('Authentication failed:', error.cause);
+    if (error instanceof NotAllowedError && error.isInvalidAuth) {
+        console.error('Invalid credentials');
     }
 }
 ```
 
 ---
 
+### `AuthResolverError` {#authresolvererror}
+
+Thrown when the `authentication` resolver given to `connect()` throws, or returns something that is not a token, authentication details or `null`.
+
+**Extends:** `AuthenticationError`
+
+The message does not repeat the cause, because the cause may contain credentials. Read the cause from the `cause` property.
+
+---
+
 ### `MissingNamespaceDatabaseError` {#missingnamespacedatabaseerror}
 
-Thrown when a namespace and/or database is required but not selected.
+Declared for the case where a namespace and/or database is required but not selected.
 
 **Message:** `"There is no namespace and/or database selected"`
+
+A call that needs a namespace or database before one is selected is answered by the server, so on a signed-in connection it rejects with a [`ValidationError`](#validationerror) instead.
 
 **Example:**
 ```ts
 const db = new Surreal();
 await db.connect('ws://localhost:8000');
+await db.signin({ username: 'root', password: 'secret' });
 
 try {
     await db.select(new Table('users')); // No namespace/database set
 } catch (error) {
-    if (error instanceof MissingNamespaceDatabaseError) {
+    if (error instanceof ValidationError) {
         await db.use({ namespace: 'main', database: 'main' });
     }
 }
@@ -664,7 +686,7 @@ try {
 
 ### `InvalidSessionError` {#invalidsessionerror}
 
-Thrown when attempting to use an invalid or disposed session.
+Thrown when closing a session that is not open on the connection. A query on a closed session is refused by the server instead, with a [`NotFoundError`](#notfounderror).
 
 **Properties:**
 - `session` (Session) - The invalid session identifier
@@ -675,7 +697,7 @@ const session = await db.newSession();
 await session.closeSession();
 
 try {
-    await session.select(new Table('users')); // Session closed
+    await session.closeSession(); // Session already closed
 } catch (error) {
     if (error instanceof InvalidSessionError) {
         console.error('Session is no longer valid');
@@ -683,16 +705,26 @@ try {
 }
 ```
 
+## Import errors
+
+### `ImportError` {#importerror}
+
+Thrown when an import ran but some of its statements did not apply. An import is not transactional: each statement is applied on its own, so every statement that is not reported was applied. Reported by SurrealDB 3.1 and later over HTTP and WebSocket connections.
+
+**Properties:**
+- `failures` (ServerError[]) - The statements that failed, as server errors, up to the first hundred
+- `failed` (number) - How many statements failed
+
 ## Value validation errors
 
 ### `InvalidRecordIdError` {#invalidrecordiderror}
 
-Thrown when a `RecordId` or `RecordIdRange` is constructed with invalid parts.
+Thrown when a `RecordId`, `RecordIdRange` or `StringRecordId` is constructed with invalid parts, such as an ID that is not a string, number, bigint, `Uuid`, array or object, or a `StringRecordId` that is not given a string.
 
 **Example:**
 ```ts
 try {
-    new RecordId('', 'id'); // Invalid table name
+    new RecordId('users', null as any); // Invalid ID part
 } catch (error) {
     if (error instanceof InvalidRecordIdError) {
         console.error('Invalid record ID:', error.message);
@@ -738,12 +770,12 @@ try {
 
 ### `InvalidTableError` {#invalidtableerror}
 
-Thrown when a `Table` or `StringRecordId` is constructed with an invalid value.
+Thrown when a `Table` is constructed with a value that is not a string.
 
 **Example:**
 ```ts
 try {
-    new Table(''); // Empty table name
+    new Table(123 as any); // Table name is not a string
 } catch (error) {
     if (error instanceof InvalidTableError) {
         console.error('Invalid table:', error.message);
@@ -779,7 +811,7 @@ try {
 } catch (error) {
     if (error instanceof ConnectionUnavailableError) {
         console.error('Cannot connect to database');
-    } else if (error instanceof AuthenticationError) {
+    } else if (error instanceof NotAllowedError && error.isInvalidAuth) {
         console.error('Invalid credentials');
     } else if (error instanceof UnsupportedVersionError) {
         console.error('Database version incompatible');
@@ -840,7 +872,7 @@ Handle specific error types for better error recovery:
 try {
     await operation();
 } catch (error) {
-    if (error instanceof AuthenticationError) {
+    if (error instanceof NotAllowedError && error.isInvalidAuth) {
         redirectToLogin();
     } else if (error instanceof ConnectionUnavailableError) {
         showConnectionError();
