@@ -26,7 +26,7 @@ For a `SurrealDS` resource named `<name>`, the operator creates:
 | StatefulSet, one per node | `surrealdb-<name>-shale-<id>` | Runs node `<id>` as pod `surrealdb-<name>-shale-<id>-0`, pinned to one zone. |
 | PersistentVolumeClaim, one per node | `data-surrealdb-<name>-shale-<id>-0` | Holds the node's commit log, mounted at `/var/lib/shale`. |
 | Service | `surrealdb-<name>` | The client endpoint on port 8000. It balances over the ready nodes. |
-| Headless Service | `surrealdb-<name>-shale-headless` | Lets the nodes find each other on ports 7400 (UDP) and 7401 (TCP). |
+| Headless Service | `surrealdb-<name>-shale-headless` | Lets the nodes find each other on ports 7400 (UDP) and 7401 (TCP). It also carries the client port 8000. |
 | ConfigMaps | `surrealdb-<name>-shale-config` and `surrealdb-<name>-shale-config-<id>` | The node configuration. |
 | PodDisruptionBudget | `surrealdb-<name>-shale` | Keeps all nodes but one available during a drain. |
 | HTTPRoute, one per route | `<name>-shale-<index>` | Optional. Publishes the client Service through a Gateway API Gateway. |
@@ -39,7 +39,7 @@ Node ids start at 1. Each node is its own StatefulSet with one replica, because 
 - **Zone labels on your Kubernetes nodes.** Each node that can run SurrealDS needs a `topology.kubernetes.io/zone` label. By default the operator gives each SurrealDS node a zone that no other SurrealDS node has, so a group of three needs three zones. To choose the zones yourself, see [`spec.shale.zones`](#shale-fields).
 - **A StorageClass with `volumeBindingMode: WaitForFirstConsumer`.** The operator creates each volume before its pod, and a class that binds at once can create the volume in a zone other than the pod's.
 - **An object store bucket** and credentials that can read, write, list and delete in it. See [What a deployment needs](/docs/operate/enterprise/product/surrealds#what-a-deployment-needs).
-- **A licence key.** See [Licensing](/docs/operate/enterprise/product/licensing).
+- **A licence key, or a licence file for nodes without internet access.** See [Licensing](/docs/operate/enterprise/product/licensing).
 - **`openssl`**, to make the TLS certificates.
 - **The [Surreal CLI](/docs/reference/cli/db)**, to connect when the group is running.
 - **Optional: Gateway API.** Only needed if you publish the group with [`spec.routes`](#publish-the-group-through-a-gateway).
@@ -76,7 +76,35 @@ kubectl -n surrealdb-operator-system get pods
 | `rustLog` | `info` | The operator's log level. |
 | `resources` | requests `10m` CPU and `64Mi` memory, limits `500m` CPU and `128Mi` memory | The operator container's resources. |
 | `image.repository`, `image.tag` | the published image | The operator image. An empty tag uses the chart's `appVersion`. |
+| `image.pullPolicy` | `IfNotPresent` | The pull policy of the operator image. |
 | `imagePullSecrets`, `nodeSelector`, `tolerations`, `affinity` | empty | Pod settings for the operator itself. |
+
+### Install from your own registry
+
+For a cluster without internet access, copy the chart and the images to a registry that the cluster can reach. You need these images:
+
+| Image | Copy from |
+| --- | --- |
+| The operator | `ghcr.io/surrealdb/surrealdb-operator:<app-version>`. The command `helm show chart surrealdb/surrealdb-operator` shows the chart's `appVersion`. |
+| SurrealDB Enterprise | `docker.io/surrealdb/surrealdb-enterprise:<version>`, the version that you set in `spec.image`. |
+
+On a machine with internet access, download the chart:
+
+```bash
+helm pull surrealdb/surrealdb-operator
+```
+
+Install the chart from the downloaded file, with the operator image from your registry:
+
+```bash
+helm install surrealdb-operator ./surrealdb-operator-<chart-version>.tgz \
+  -n surrealdb-operator-system --create-namespace \
+  --set image.repository=<your-registry>/surrealdb-operator
+```
+
+If your registry needs credentials, create the namespace and an image pull Secret in it first. Then add `--set 'imagePullSecrets[0].name=<your-pull-secret>'` to the command. A registry that can mirror Helm repositories can also mirror `https://helm.surrealdb.com`. In that case, use `helm repo add` with the URL of your mirror.
+
+For each group, set `spec.image` to your copy of the SurrealDB Enterprise image, and set `spec.imagePullSecrets` if your registry needs credentials. The nodes also need a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file), because a licence key needs access to the licence service. They also need an object store that they can reach: set `s3.endpoint` for a store in your own network.
 
 ### Upgrade the operator
 
@@ -145,12 +173,14 @@ Run it for three nodes, and store everything except the certificate authority's 
 
 ```bash
 bash surrealds-certs.sh ./surrealds-tls 3
-kubectl -n surrealds create secret generic surrealds-tls \
+kubectl -n surrealds create secret generic surrealds-tls --save-config \
   --from-file=ca.crt=surrealds-tls/ca.crt \
   --from-file=surrealds-tls/node-1.crt --from-file=surrealds-tls/node-1.key \
   --from-file=surrealds-tls/node-2.crt --from-file=surrealds-tls/node-2.key \
   --from-file=surrealds-tls/node-3.crt --from-file=surrealds-tls/node-3.key
 ```
+
+`--save-config` lets you update the Secret with `kubectl apply` when you [add nodes](#add-nodes).
 
 Keep `ca.key` outside the cluster in a safe place. You need it to make certificates for nodes that you add later.
 
@@ -166,11 +196,15 @@ kubectl -n surrealds create secret generic surrealds-root \
   --from-literal=password='<a-strong-password>'
 ```
 
-### 4. Store the licence key
+### 4. Store the licence
+
+Each node checks a licence key online, so the nodes need outbound HTTPS to `api.keygen.sh`. Store the key in a Secret:
 
 ```bash
 kubectl -n surrealds create secret generic surrealdb-license --from-literal=key='<your-licence-key>'
 ```
+
+For nodes without internet access, use a licence file instead. [Run offline with a licence file](/docs/operate/enterprise/product/licensing#configure-a-node) shows its Secret, and the `spec.licenseFile` field that replaces both licence variables in the next step.
 
 ### 5. Create the `SurrealDS` resource
 
@@ -183,7 +217,7 @@ metadata:
   name: surrealds
   namespace: surrealds
 spec:
-  image: surrealdb/surrealdb-enterprise:v4.0.0
+  image: surrealdb/surrealdb-enterprise:v4.0.2
   replicas: 3
   rootCredentials:
     secretRef:
@@ -256,7 +290,7 @@ kubectl -n surrealds port-forward svc/surrealdb-surrealds 8000:8000
 Then connect with the root credentials:
 
 ```bash
-surreal sql -e ws://127.0.0.1:8000 -u root -p '<a-strong-password>'
+surreal db sql -e ws://127.0.0.1:8000 -u root -p '<a-strong-password>'
 ```
 
 Applications in the cluster connect to `ws://surrealdb-surrealds.surrealds.svc.cluster.local:8000`.
@@ -281,7 +315,7 @@ Each route takes either `hostnames` or `matches`, not both. If the Gateway API i
 
 ### Change the configuration
 
-The operator applies a change to one node at a time, in node order, and continues to the next node only after the previous node is ready again. Changes that restart nodes this way include the image, `spec.env`, probes, `extraAnnotations`, and the contents of the TLS, object store credentials and root credentials Secrets. While nodes wait for their turn, the `StatefulSetReady` condition reports `RollingConfig`.
+The operator applies a change to one node at a time, in node order, and continues to the next node only after the previous node is ready again. Changes that restart nodes this way include the image, `spec.env`, probes, `extraAnnotations`, and the contents of the TLS, object store credentials, root credentials and licence file Secrets. While nodes wait for their turn, the `StatefulSetReady` condition reports `RollingConfig`.
 
 These fields cannot change after the group exists: `spec.shale.s3` (all of it), `spec.shale.scope`, `spec.shale.tlsSecretRef` and the zone of each node. A change to one of them sets `SpecValid=False`.
 
@@ -324,7 +358,7 @@ This deletes every resource the operator created for the group, including the Pe
 
 ## Status and troubleshooting
 
-The resource reports these conditions. All of them except `StorageResizeComplete` must be `True` for `Ready` to be `True`.
+The resource reports these conditions. `Ready` is `True` when every condition in the table is `True`, with two exceptions: `StorageResizeComplete` does not count, and `MembersJoined` holds `Ready` back only when it is `False`.
 
 | Condition | Reports |
 | --- | --- |
@@ -332,8 +366,10 @@ The resource reports these conditions. All of them except `StorageResizeComplete
 | `ZonesResolved` | Each node has a zone. `InsufficientZones` means there are fewer zones than nodes. |
 | `ConfigMapReady`, `HeadlessServiceReady`, `ServiceReady` | The configuration and the Services exist. |
 | `StatefulSetReady` | The nodes are running. `RollingConfig` means a change is being applied one node at a time. |
+| `MembersJoined` | Every node has joined the group. `Forming` means that the group has not formed yet. `NodeUnanswered` (status `Unknown`) means that the operator could not ask a node, for example because a network policy blocks it. |
 | `StorageReady` | The volumes are bound. |
 | `HTTPRouteReady` | The routes exist, or none are configured. |
+| `MigrationComplete` | Only with `spec.migrateFrom`: the copy of the source data has finished. |
 | `StorageResizeComplete` | A volume expansion has finished. |
 
 ```bash
@@ -348,7 +384,7 @@ Common causes of a group that does not become ready:
 - **A pod stays `Pending`.** No Kubernetes node in its zone has capacity, or its volume was created in another zone. Check the StorageClass binding mode.
 - **A node does not start.** Read its log. A licence problem stops the process with a message that names the cause. See [Licensing](/docs/operate/enterprise/product/licensing#what-happens-to-a-node).
 
-A node does not open its client port until it has recovered its log and joined the group, so the readiness probe fails with `connection refused` while a node starts. That is expected. The startup probe allows two minutes for this before the liveness probe starts. Each node also starts with `SURREAL_STARTUP_OPERATION_TIMEOUT=1200s`, so that SurrealDB waits for a long recovery.
+The readiness probe fails while a node starts, and that is expected. Before the node opens its client port, the probe fails with `connection refused`. While the node joins the group, `/health` answers with an HTTP error. The startup probe allows two minutes for this before the liveness probe starts. Each node also starts with `SURREAL_STARTUP_OPERATION_TIMEOUT=1200s`, so that SurrealDB waits for a long recovery.
 
 ## `SurrealDS` reference
 
@@ -361,8 +397,11 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 | `image` | Required | A SurrealDB Enterprise image, 4.0.0 or later. |
 | `replicas` | `3` | The number of nodes. `0` pauses the group. |
 | `imagePullPolicy`, `imagePullSecrets` | - | Passed to the pods. |
-| `serviceAccountName` | - | The pods' ServiceAccount. If not set, the operator creates `surrealdb-sa`. |
+| `serviceAccountName` | - | The pods' ServiceAccount. If not set, the operator creates `surrealdb-sa`. The operator also manages a ServiceAccount that you name here: it applies `serviceAccountAnnotations` to it, and deletes it when you delete the group. |
 | `serviceAccountAnnotations` | - | Annotations for the ServiceAccount, for example for workload identity. |
+| `licenseFile.secretRef.name` | - | A Secret that holds a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file), for nodes without internet access. Needs an image of 4.0.1 or later. The operator mounts the file read-only and sets `SURREAL_LICENSE_FILE`. |
+| `licenseFile.key` | `license.lic` | The key of the licence file in that Secret. |
+| `migrateFrom` | - | Fills a new group from another SurrealDB instance, or from an export of one in object storage. It can only be set when you create the resource, and it cannot change. |
 | `resources` | - | The node container's resources. Set a memory limit. |
 | `scheduling` | - | `nodeSelector`, `tolerations`, `affinity` and `topologySpreadConstraints` for the pods. Do not use the `topology.kubernetes.io/zone` key here: the operator sets it. |
 | `env` | - | Extra environment variables, as Kubernetes `EnvVar` entries, so `valueFrom` works. Variables that the operator sets itself are refused. |
@@ -390,6 +429,7 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 | `zones` | - | The zone of each node, in node order: the first entry is node 1. A zone can repeat. If not set, the operator reads zones from the Kubernetes nodes. |
 | `scope` | `1` | The scope number. Keep the default. |
 | `versioned` | `false` | Keep a window of old versions, so that `SELECT ... VERSION` works. It can change on a running group, and a node that turns it on answers only versions from about its restart onward. |
+| `upgradeStrategy` | `Rolling` | How a change of `spec.image` reaches a running group. `Rolling` and `Auto` change one node at a time. `Recreate` stops every node together, and starts them all on the new image. |
 | `progressDeadlineSeconds` | `600` | How long the operator waits for a changed node to become ready before it stops waiting for that node and continues with the next one. `StatefulSetReady` then reports the node as stalled. Set it longer than your nodes take to stop, start and recover. |
 
 ### Default probes
