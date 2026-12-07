@@ -134,7 +134,6 @@ export function Tabs({ syncKey, children }: TabsProps) {
             ref={rootRef}
             value={value}
             onChange={onChange}
-            variant="gradient"
             keepMounted
             keepMountedMode="display-none"
             data-docs-tabs

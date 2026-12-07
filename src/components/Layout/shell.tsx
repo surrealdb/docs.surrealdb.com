@@ -1,4 +1,5 @@
-import { Box, Container, Drawer, Group, Stack } from "@mantine/core";
+import { Box, Drawer } from "@mantine/core";
+import { DocsRail } from "./rail";
 import classes from "./style.module.scss";
 
 export interface ShellDrawerProps {
@@ -7,7 +8,7 @@ export interface ShellDrawerProps {
     children: React.ReactNode;
 }
 
-/** Mobile drawer for a shell's sidebar pane, shown below `lg`. */
+/** Mobile drawer for a shell's rail, shown below `lg`. */
 export function ShellDrawer({ opened, onClose, children }: ShellDrawerProps) {
     return (
         <Drawer
@@ -16,7 +17,6 @@ export function ShellDrawer({ opened, onClose, children }: ShellDrawerProps) {
             size="325px"
             hiddenFrom="lg"
             withCloseButton={false}
-            classNames={{ content: classes.drawerContent }}
         >
             {children}
         </Drawer>
@@ -24,61 +24,64 @@ export function ShellDrawer({ opened, onClose, children }: ShellDrawerProps) {
 }
 
 export interface ShellProps {
+    /** The rail's middle, shown beside the content from `lg` up. */
+    rail: React.ReactNode;
     children: React.ReactNode;
-    /** Hide the rail and give its column to the reading column, from `lg` up. */
+    /** Hide the rail and give its column to the content, from `lg` up. */
     sidebarCollapsed?: boolean;
 }
 
 /**
- * The sidebar-and-reading-column grid shared by the docs tree pages and the
- * labs index, so both put their rail in the exact same place. The rail child
- * must render a `nav` somewhere inside it (the stylesheet finds the column
- * through `:has(nav)`) and carries `visibleFrom="lg"` itself; the content
- * child wraps its page in `ShellContent`.
+ * The rail-and-content grid shared by the docs pages, the labs index and the
+ * error page, so all of them put the rail in the same place. The rail sits on
+ * the canvas; the content column holds the page's panels.
  */
-export function Shell({ children, sidebarCollapsed }: ShellProps) {
+export function Shell({ rail, children, sidebarCollapsed }: ShellProps) {
     return (
         <Box
             className={classes.shell}
             data-sidebar-collapsed={sidebarCollapsed || undefined}
         >
-            {children}
+            <DocsRail visibleFrom="lg">{rail}</DocsRail>
+            <Box className={classes.shellMain}>{children}</Box>
+        </Box>
+    );
+}
+
+export interface ShellPanelProps {
+    children: React.ReactNode;
+    /** Sets the panel's content in a narrower column, for running text. */
+    measure?: boolean;
+}
+
+/**
+ * The content panel: one surface inset from the window and rounded on every
+ * corner, on the canvas the rail and the page aside sit on.
+ */
+export function ShellPanel({ children, measure = false }: ShellPanelProps) {
+    return (
+        <Box className={classes.panel}>
+            <Box
+                className={classes.panelInner}
+                data-measure={measure || undefined}
+            >
+                {children}
+            </Box>
         </Box>
     );
 }
 
 export interface ShellContentProps {
     children: React.ReactNode;
-    /**
-     * Give the body the same inset on both edges. For pages without a page
-     * aside, which otherwise inherit the smaller right inset the docs keep
-     * for theirs.
-     */
-    symmetric?: boolean;
 }
 
-/** The reading surface beside the rail, capped and inset like the docs body. */
-export function ShellContent({ children, symmetric }: ShellContentProps) {
-    const containerClass = symmetric
-        ? `${classes.contentContainer} ${classes.contentContainerSymmetric}`
-        : classes.contentContainer;
-
+/** A page's content on one panel, without a page aside beside it. */
+export function ShellContent({ children }: ShellContentProps) {
     return (
-        <Stack gap={0}>
-            <Group
-                justify="center"
-                align="flex-start"
-                flex={1}
-            >
-                <Container
-                    size="md"
-                    flex={1}
-                    miw={0}
-                    className={containerClass}
-                >
-                    {children}
-                </Container>
-            </Group>
-        </Stack>
+        <Box className={classes.contentArea}>
+            <Box className={classes.contentColumn}>
+                <ShellPanel>{children}</ShellPanel>
+            </Box>
+        </Box>
     );
 }

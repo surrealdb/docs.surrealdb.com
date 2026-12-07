@@ -76,7 +76,7 @@ export function DemoEmbed({ title, pages, height = 640 }: DemoEmbedProps) {
                     <Tabs
                         value={current.src}
                         onChange={(value) => value && setActive(value)}
-                        variant="gradient"
+                        variant="pills"
                     >
                         <Tabs.List>
                             {pages.map((page) => (
@@ -99,7 +99,7 @@ export function DemoEmbed({ title, pages, height = 640 }: DemoEmbedProps) {
                 >
                     <Button
                         size="xs"
-                        variant="gradient"
+                        variant="filled"
                         leftSection={<Icon path={iconFullscreen} />}
                         onClick={toggleFullscreen}
                     >

@@ -145,7 +145,7 @@ export function Footer() {
                         The database and memory for every agent
                     </Text>
                     <Text
-                        c="slate"
+                        c="dimmed"
                         fz={{ base: 14, sm: 15 }}
                         mt="md"
                         maw={780}

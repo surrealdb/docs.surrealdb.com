@@ -1,5 +1,4 @@
-import { Box, Table, Text, VisuallyHidden } from "@mantine/core";
-import { Label } from "@surrealdb/ui";
+import { Badge, Box, Table, Text, VisuallyHidden } from "@mantine/core";
 import { type ReactNode, useId } from "react";
 import classes from "./style.module.scss";
 
@@ -154,11 +153,12 @@ function OptionRow({ option, columns }: OptionRowProps) {
                         </Box>
                     )}
                     {option.required === true && (
-                        <Label
-                            label="required"
+                        <Badge
                             size="xs"
                             className={classes.requiredLabel}
-                        />
+                        >
+                            required
+                        </Badge>
                     )}
                 </Box>
             </Table.Th>

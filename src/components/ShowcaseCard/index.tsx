@@ -63,7 +63,6 @@ export function ShowcaseCard({ title, description, href, image, alt, tags }: Sho
                             <Badge
                                 key={tag}
                                 variant="light"
-                                color="violet"
                                 size="sm"
                                 tt="none"
                             >

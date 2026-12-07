@@ -4,25 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import { Footer } from "~/components/Footer";
 import type { NavSection } from "~/utils/navigation";
-import { Header, MobileNav } from "./header";
+import { MobileHeader, MobileNav } from "./header";
 import { PageNavigationProvider } from "./mobile-menu";
-import { navLinksForPath } from "./nav";
 import { getProductFromPath } from "./products";
 import classes from "./style.module.scss";
 
 /**
- * The page frame: backdrop, header, mobile navigation and footer.
+ * The page frame: the canvas, the top bar and menu drawer that stand in for
+ * the rail below `lg`, and the footer.
  *
- * This sits in the root layout rather than in each page group's, and that
- * placement is the point. Every group has its own `+Layout.tsx` in its own
- * lazily loaded chunk, so moving between two groups - switching product, most
- * visibly - unmounts one layout and mounts another. Rebuilding the header as
- * part of that swap made the wordmark blink on every product switch, waiting on
- * a chunk that had nothing to do with it. Mounted once above the groups, the
- * header is untouched by the transition and the switch is just a repaint.
- *
- * Nothing here depends on a group: the header's links follow from the path, and
- * the footer is the same everywhere.
+ * This sits in the root layout rather than in each page group's, so the bar and
+ * the drawer outlive a move between groups. The rail itself belongs to each
+ * group's layout, which renders it on the server with the page's own tree.
  */
 export function PageFrame({ children }: { children: React.ReactNode }) {
     const [menuOpened, { toggle: toggleMenu, close: closeMenu }] = useDisclosure();
@@ -31,13 +24,14 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
     const { urlPathname } = usePageContext();
 
     const product = getProductFromPath(urlPathname);
-    const navLinks = navLinksForPath(urlPathname);
+    const accent = product === "agent-memory" ? "memory" : "database";
 
     // Mantine portals its drawers and menus to `document.body`, outside this
     // element, so the accent tokens have to be reachable from the root too.
     useEffect(() => {
         document.documentElement.dataset.product = product;
-    }, [product]);
+        document.documentElement.dataset.surrealAccent = accent;
+    }, [product, accent]);
 
     // The drawer used to be discarded along with the layout on every
     // navigation, which closed it as a side effect. It now outlives the page,
@@ -63,6 +57,7 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
         <Box
             className={classes.layout}
             data-product={product}
+            data-surreal-accent={accent}
         >
             {/* First tab stop on every page: keyboard and screen-reader users
                 jump past the header and the whole sidebar tree (WCAG 2.4.1). */}
@@ -72,8 +67,7 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
             >
                 Skip to content
             </Anchor>
-            <Header
-                navLinks={navLinks}
+            <MobileHeader
                 opened={menuOpened}
                 onToggle={toggleMenu}
             />
@@ -84,13 +78,10 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
                 hiddenFrom="lg"
                 title="Menu"
                 closeButtonProps={{ "aria-label": "Close menu" }}
-                classNames={{ content: classes.drawerContent, header: classes.drawerHeader }}
+                classNames={{ header: classes.drawerHeader }}
             >
                 <Box ref={menuRef}>
-                    <MobileNav
-                        navLinks={navLinks}
-                        pageNavigation={pageNavigation}
-                    />
+                    <MobileNav pageNavigation={pageNavigation} />
                 </Box>
             </Drawer>
             <PageNavigationProvider value={setPageNavigation}>{children}</PageNavigationProvider>

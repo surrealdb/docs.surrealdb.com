@@ -1,29 +1,33 @@
-import { Box, Container } from "@mantine/core";
-import classes from "./style.module.scss";
+import { Box, Stack } from "@mantine/core";
+import { RailModel, RailOverview } from "./rail";
+import { Shell, ShellContent } from "./shell";
 
 export interface FullWidthLayoutProps {
     children: React.ReactNode;
 }
 
 /**
- * A page with no documentation tree beside it - the labs index and the error
- * page. Header, backdrop and footer come from the frame around it, so this
- * paints the same reading surface the shell gives the docs and centres a
- * column matching the shell's overall content width.
+ * A page with no documentation tree - the error page. The rail offers the
+ * product switch and the sections, so a dead end still has a way out.
  */
 export function FullWidthLayout({ children }: FullWidthLayoutProps) {
     return (
-        <Box className={classes.fullShell}>
-            <Container
-                component="main"
-                id="main-content"
-                size={1300}
-                px={32}
-                w="100%"
-                flex={1}
-            >
-                {children}
-            </Container>
-        </Box>
+        <Shell
+            rail={
+                <Stack gap="xl">
+                    <RailModel />
+                    <RailOverview />
+                </Stack>
+            }
+        >
+            <ShellContent>
+                <Box
+                    component="main"
+                    id="main-content"
+                >
+                    {children}
+                </Box>
+            </ShellContent>
+        </Shell>
     );
 }

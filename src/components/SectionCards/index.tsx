@@ -67,6 +67,7 @@ export function SectionCards({ paths, pages, columns, children }: SectionCardsPr
                     description={card.description}
                     href={docsHref(card.path)}
                     icon={iconOf(card)}
+                    tile
                 />
             ))}
             {children}
