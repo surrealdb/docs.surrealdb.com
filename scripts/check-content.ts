@@ -124,6 +124,8 @@ const IDIOMS: [RegExp, string][] = [
 
 /** Words that are capitalised in a heading because they are names, not because of Title Case. */
 const NAMES = new Set([
+    "Google",
+    "Storage",
     "Agent",
     "Memory",
     "Cloud",
