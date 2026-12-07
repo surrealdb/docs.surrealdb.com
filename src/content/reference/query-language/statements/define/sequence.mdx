@@ -15,7 +15,7 @@ The key features of a sequence are as follows:
 * Batch allocation: Nodes request ranges of sequence values at once, reducing network chatter and coordination overhead.
 * Node ownership tagging: Every batch is tagged with the requesting node's UUID to prevent overlap between nodes.
 * Durable Persistence: Sequence metadata is stored in the underlying key-value store to survive restarts and network partitions.
-* Concurrent, thread-safe access: A DashMap caches active sequences, allowing lock-free reads on the hot path.
+* Concurrent, thread-safe access: each node caches the sequences it is serving, so consecutive values are handed out without returning to the store.
 * Exponential back-off with full jitter: When a batch-allocation attempt fails, the node retries with an exponential delay that includes full jitter to avoid thundering-herd effects across the cluster.
 * Automatic cleanup: Listens for namespace and database-removal events and purges the corresponding sequence state.
 
@@ -84,6 +84,15 @@ DEFINE SEQUENCE mySeq3 BATCH 1000 START 100 TIMEOUT 0ns;
 sequence::nextval('mySeq3');
 //- 'The query was not executed because it exceeded the timeout: 0ns'
 ```
+
+### Choosing a batch size
+
+`BATCH` is the number of values a node reserves at once, and it trades coordination against gaps:
+
+* A **large batch** serves most calls to `sequence::nextval()` from memory, with no coordination. If a node stops while it holds a reserved range, another node resumes past the unused tail, so the sequence skips those values. With `BATCH 1000` and nodes that come and go, gaps of up to 999 values are normal.
+* **`BATCH 1`** reserves one value at a time, so no value is left behind and the sequence has no gaps. The cost is a round trip to the store for every value, and on a cluster concurrent callers wait for each other.
+
+Values always increase and never repeat, whichever size is used. Use a large batch for surrogate keys and identifiers, where gaps do not matter and throughput does, as with the default `BATCH 1000`. Use `BATCH 1` where every value must be accounted for, such as invoice or document numbers that must be gapless.
 
 Sequences are never rolled back, even in a failed transaction. This differs from an approach like a single record with a manually incrementing value.
 
@@ -166,6 +175,69 @@ sequence::nextval('big');
 
 Every later call fails in the same way. Defining the sequence again with `OVERWRITE` and a lower `START` lets it issue values again, from the new `START`.
 
+## Resetting a sequence with `OVERWRITE`
+
+`DEFINE SEQUENCE ... OVERWRITE` replaces the configuration and also discards the position the sequence has reached, so counting starts again from `START`.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "1"
+
+[[test.results]]
+value = "2"
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "1"
+
+*/
+DEFINE SEQUENCE mySeq4 BATCH 10 START 1;
+sequence::nextval('mySeq4');
+//- 1
+sequence::nextval('mySeq4');
+//- 2
+
+DEFINE SEQUENCE OVERWRITE mySeq4 BATCH 10 START 1;
+sequence::nextval('mySeq4');
+//- 1
+```
+
+This makes `OVERWRITE` the way to move a sequence to a new position, by giving it a `START` above every value already in use.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "500"
+
+*/
+DEFINE SEQUENCE OVERWRITE mySeq4 BATCH 10 START 500;
+sequence::nextval('mySeq4');
+```
+
+```surql title="Output"
+500
+```
+
+An `OVERWRITE` with a `START` at or below a value the sequence has already issued hands that value out a second time. To pick a safe `START`, read the sequence's `resume` value, described in [Sequence position and exports](#sequence-position-and-exports).
+
+> [!IMPORTANT]
+> Read `resume` and reposition the sequence while nothing draws from it. `resume` is a bound on what has been issued at the moment it is read, so if the sequence is still in use, it is out of date by the time the `OVERWRITE` runs. Stop the writers, reposition the sequence, then let the writers back.
+
+<Since v="v3.2.5" />
+
+An `OVERWRITE` applies to a sequence that is already serving values. On earlier versions it takes effect only after the node restarts, so restart the instance after repositioning and confirm the next value with `sequence::nextval()` before writing again.
+
 ## Sequence position and exports
 
 <Since v="v3.2.5" />
@@ -231,3 +303,4 @@ An export writes each sequence with its `resume` value as `START`. After an impo
 ## See also
 
 * [Sequence functions](/docs/reference/query-language/functions/database-functions/sequence)
+* [`ALTER SEQUENCE`](/docs/reference/query-language/statements/alter/sequence)

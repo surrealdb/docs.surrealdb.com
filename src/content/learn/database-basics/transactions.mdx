@@ -19,6 +19,10 @@ A database can stop between two changes in the same way, because of an error, a 
 
 Until a transaction commits, no one else sees its changes. In the bank, that is a clerk who makes both entries before anyone can look at the books.
 
+A transaction also makes a database follow the rules of the physical world. You cannot hand someone a $100 bill without losing it as they gain it. A company cannot hire a person without that person being hired, and nobody can eat a cake without the cake being eaten. Each of these is one event with two sides. In a database the two sides are separate records, so a program can update one side and forget the other, which cannot happen to a real bill, a hire or a cake. A transaction brings the real-world rule back: both sides change, or neither does.
+
+<img src="~/assets/img/diagrams/light/transaction-two-sides-light.webp" darkSrc="~/assets/img/diagrams/transaction-two-sides.webp" alt="Three events that each have two sides. Handing over $100 takes 100 from your wallet and adds 100 to theirs. Hiring a person adds one employee to the company and sets the employer of the person. Eating a cake removes one cake and adds one eaten cake for you. In a database, each side is a separate record, so a program can update one side and forget the other. A transaction makes both sides change, or neither." />
+
 ## Writing a transaction
 
 In SurrealQL, every statement runs in a transaction of its own by default. To make several statements one transaction, put them between `BEGIN` and `COMMIT`.
@@ -204,6 +208,69 @@ SELECT id, balance FROM account;
 ]
 ```
 
+## When one statement is enough
+
+A change needs `BEGIN` and `COMMIT` only when it takes more than one statement. Every statement already runs in a transaction of its own, so a change that fits in one statement is safe without them.
+
+One way to shape data like that is to record each movement of money as a single record, instead of storing a balance that two updates have to change. A `transfer` edge from one account to another holds the amount, and the balance of an account is the total that arrived minus the total that left. Moving 30 from Alice to Bob is then one `RELATE` statement, and the money cannot leave one account without arriving in the other, because there is only one record to write.
+
+The example below starts the accounts from a `bank` account, moves 30 from Alice to Bob, and calculates both balances.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		balance: 70,
+		id: account:alice
+	},
+	{
+		balance: 50,
+		id: account:bob
+	}
+]'''
+
+*/
+CREATE account:bank, account:alice, account:bob;
+RELATE account:bank->transfer->account:alice SET amount = 100;
+RELATE account:bank->transfer->account:bob SET amount = 20;
+RELATE account:alice->transfer->account:bob SET amount = 30;
+
+SELECT
+	id,
+	math::sum(<-transfer.amount) - math::sum(->transfer.amount) AS balance
+FROM account:alice, account:bob;
+```
+
+```surql title="Output"
+[
+	{
+		balance: 70,
+		id: account:alice
+	},
+	{
+		balance: 50,
+		id: account:bob
+	}
+]
+```
+
+The balance is calculated each time it is read, so an account with a very long history is better served by a stored balance and a transaction, as in the transfers above.
+
 ## ACID
 
 Database documentation often describes transactions as **ACID**, a name made from the first letters of four guarantees:
@@ -219,7 +286,13 @@ Atomicity takes its name from the atom, which comes from a Greek word for someth
 
 SurrealDB transactions have all four guarantees. A database that runs in memory keeps its data only while it runs, so durability across a restart needs a database stored on disk.
 
-## Two transactions that change the same record
+ACID is one of the first things to check when comparing databases. A database can show impressive speed by giving up one of the four guarantees, most often durability, by confirming a commit before the data has reached the disk. Durability depends on `fsync`, the operating system call that forces data from memory onto the disk. Without it, a database can follow every other rule and still lose commits that it confirmed when the machine loses power. A SurrealKV database syncs each commit to disk before it confirms it, unless the `sync` parameter of its path says otherwise, as described under [the SurrealKV parameters](/docs/reference/cli/db/commands/start#supported-parameters-for-surrealkv).
+
+## Transactions that overlap
+
+Isolation keeps the uncommitted changes of one transaction away from the others. It does not promise that what a transaction read is still true when it commits, because another transaction may have changed it in between. SurrealDB checks this by default for the records that a transaction changes, and for the records that it only reads when you ask for it.
+
+### Two transactions that change the same record
 
 A database usually serves many clients at once, and two of them can change the same record at the same time. Suppose two transfers both read Alice's balance of 100 and both take 30 from it. If both saved their result, Alice would end with 70 instead of 40, and 30 would be lost.
 
@@ -227,7 +300,7 @@ SurrealDB prevents this. Each transaction works on a view of the data as it was 
 
 For a single statement outside `BEGIN` and `COMMIT`, the server runs it again for you. For a `BEGIN` ... `COMMIT` block, your application decides whether to run it again.
 
-## Two transactions that read the same record
+### Two transactions that read the same record
 
 The conflict check compares the records that two transactions change. A transaction can also make a decision based on a record that it only reads, and a record that is only read is not checked by default, because reading a record does not change it. When two transactions read the same data, make a decision based on it, and then each change a different record, both commit. This is called **write skew**.
 
@@ -310,8 +383,3 @@ SELECT id, on_call FROM doctor;
 When Ben's transaction takes him off call before Ana's commits, Ana's `COMMIT` now fails with a conflict. Her transaction runs again, reads that Ben is off call, and leaves her on call.
 
 The [transactions guide](/docs/learn/querying/concepts-and-guides/transactions) explains isolation in detail, including serializable isolation, which checks every record a transaction reads and also covers decisions based on a query, such as the total of every payment made from a budget.
-
-## Next steps
-
-- [Schemas and data types](/docs/learn/database-basics/schemas-and-types) explains how a database checks the data you give it.
-- The [transactions guide](/docs/learn/querying/concepts-and-guides/transactions) covers control flow inside transactions, isolation levels and locked reads.
