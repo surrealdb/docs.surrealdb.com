@@ -2,7 +2,6 @@ import { Anchor, Box, Drawer } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { useEffect, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
-import { Footer } from "~/components/Footer";
 import type { NavSection } from "~/utils/navigation";
 import { MobileHeader, MobileNav } from "./header";
 import { PageNavigationProvider } from "./mobile-menu";
@@ -85,7 +84,6 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
                 </Box>
             </Drawer>
             <PageNavigationProvider value={setPageNavigation}>{children}</PageNavigationProvider>
-            <Footer />
         </Box>
     );
 }

@@ -6,6 +6,7 @@ import { PageAside, PageAsideCollapse } from "~/components/PageAside";
 import { RelatedContent } from "~/components/RelatedContent";
 import type { PageData } from "~/utils/data";
 import { CopyPageMenu } from "../CopyPageMenu";
+import { Footer } from "../Footer";
 import { useMobilePageNavigation } from "./mobile-menu";
 import { PageNavigation } from "./page-navigation";
 import { Shell, ShellPanel } from "./shell";
@@ -57,6 +58,7 @@ export function DefaultLayout({
                                 {children}
                             </Box>
                         </ShellPanel>
+                        <Footer />
                     </Box>
                 </Box>
             ) : (
@@ -128,6 +130,11 @@ export function DefaultLayout({
                             />
                         </ShellPanel>
                         <PageNavigation adjacent={data.adjacent} />
+                        {/*
+                         * The footer sits in the content column, under the page, so
+                         * the rail and "On this page" stay pinned to the very end.
+                         */}
+                        <Footer />
                     </Box>
                     {showToc && <PageAside headings={data.headings} />}
                 </Box>

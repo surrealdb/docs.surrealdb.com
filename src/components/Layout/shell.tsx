@@ -1,4 +1,5 @@
 import { Box, Drawer } from "@mantine/core";
+import { Footer } from "~/components/Footer";
 import { DocsRail } from "./rail";
 import classes from "./style.module.scss";
 
@@ -63,12 +64,13 @@ export interface ShellContentProps {
     children: React.ReactNode;
 }
 
-/** A page's content on one panel, without a page aside beside it. */
+/** A page's content on one panel, without a page aside beside it, and the footer under it. */
 export function ShellContent({ children }: ShellContentProps) {
     return (
         <Box className={classes.contentArea}>
             <Box className={classes.contentColumn}>
                 <ShellPanel>{children}</ShellPanel>
+                <Footer />
             </Box>
         </Box>
     );
