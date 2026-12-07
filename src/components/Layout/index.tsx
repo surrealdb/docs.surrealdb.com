@@ -1,14 +1,15 @@
-import { Box, Breadcrumbs, Divider, Group, Text, Title } from "@mantine/core";
+import { Box, Divider, Group, Title } from "@mantine/core";
+import { Eyebrow } from "@surrealdb/ui";
+import { Fragment } from "react";
 import { PageContentActions } from "~/components/ContentActions";
 import { PageAside, PageAsideCollapse } from "~/components/PageAside";
 import { RelatedContent } from "~/components/RelatedContent";
-import { SidebarToggle } from "~/components/SidebarToggle";
-import { useSidebarCollapsed } from "~/components/SidebarToggle/use-sidebar-collapsed";
 import type { PageData } from "~/utils/data";
 import { CopyPageMenu } from "../CopyPageMenu";
+import { Footer } from "../Footer";
 import { useMobilePageNavigation } from "./mobile-menu";
 import { PageNavigation } from "./page-navigation";
-import { Shell, ShellContent } from "./shell";
+import { Shell, ShellPanel } from "./shell";
 import { Sidebar } from "./sidebar";
 import classes from "./style.module.scss";
 
@@ -17,6 +18,12 @@ export interface DefaultLayoutProps {
     children: React.ReactNode;
     showToc?: boolean;
     versionSelector?: React.ReactNode;
+    /**
+     * Draws the docs home, whose content brings its own heading and ways on.
+     * The page's title row, "On this page", the feedback block and Previous
+     * and Next are left out.
+     */
+    home?: boolean;
 }
 
 export function DefaultLayout({
@@ -24,104 +31,94 @@ export function DefaultLayout({
     data,
     showToc = true,
     versionSelector,
+    home = false,
 }: DefaultLayoutProps) {
-    // Below `lg` the sidebar is reached from the header's menu, which shows
-    // this page's part of the docs above the list of sections.
+    // Below `lg` the rail is reached from the top bar's menu, which shows this
+    // page's part of the docs below the sections.
     useMobilePageNavigation(data.navigation);
 
-    const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
-
     return (
-        <>
-            <Shell sidebarCollapsed={sidebarCollapsed}>
+        <Shell
+            rail={
                 <Sidebar
                     navigation={data.navigation}
                     groups={data.sectionNavigation}
-                    visibleFrom="lg"
                     versionSelector={versionSelector}
                 />
-                <ShellContent>
-                    <Group
-                        wrap="nowrap"
-                        align="start"
-                        gap={64}
-                        miw={0}
-                    >
-                        <Box
-                            flex={1}
-                            miw={0}
-                            maw={sidebarCollapsed ? undefined : 832}
-                            pos="relative"
-                            className={classes.contentColumn}
-                        >
-                            <SidebarToggle
-                                collapsed={sidebarCollapsed}
-                                onToggle={toggleSidebar}
-                            />
-                            <Group
-                                align="center"
-                                gap="sm"
+            }
+        >
+            {home ? (
+                <Box className={classes.contentArea}>
+                    <Box className={classes.contentColumn}>
+                        <ShellPanel>
+                            <Box
+                                component="main"
+                                id="main-content"
                             >
-                                <Box
-                                    flex={1}
-                                    miw={0}
-                                    className={classes.breadcrumbScroll}
-                                >
-                                    <Breadcrumbs
-                                        fz="sm"
-                                        id="top"
-                                        separator={
-                                            <Text
-                                                c="slate"
-                                                fw={600}
-                                            >
-                                                /
-                                            </Text>
-                                        }
+                                {children}
+                            </Box>
+                        </ShellPanel>
+                        <Footer />
+                    </Box>
+                </Box>
+            ) : (
+                <Box
+                    className={classes.contentArea}
+                    data-with-aside={showToc || undefined}
+                >
+                    <Box className={classes.contentColumn}>
+                        <ShellPanel>
+                            <Group
+                                id="top"
+                                align="flex-start"
+                                justify="space-between"
+                                wrap="nowrap"
+                                gap="md"
+                            >
+                                <Box miw={0}>
+                                    {data.breadcrumbs.length > 0 && (
+                                        <Eyebrow
+                                            className={classes.pageEyebrow}
+                                            size="xs"
+                                        >
+                                            {data.breadcrumbs.map((breadcrumb, index) => (
+                                                <Fragment key={breadcrumb}>
+                                                    {index > 0 && (
+                                                        <Box
+                                                            component="span"
+                                                            className={classes.pageEyebrowSeparator}
+                                                            aria-hidden
+                                                        >
+                                                            /
+                                                        </Box>
+                                                    )}
+                                                    {breadcrumb}
+                                                </Fragment>
+                                            ))}
+                                        </Eyebrow>
+                                    )}
+                                    <Title
+                                        order={1}
+                                        className={classes.pageTitle}
                                     >
-                                        {data.breadcrumbs.map((breadcrumb) => (
-                                            <Text
-                                                key={breadcrumb}
-                                                c="violet"
-                                                fz="md"
-                                                lh="unset"
-                                                fw={600}
-                                            >
-                                                {breadcrumb}
-                                            </Text>
-                                        ))}
-                                    </Breadcrumbs>
+                                        {data.title}
+                                    </Title>
                                 </Box>
-                            </Group>
-                            <Group id="top">
-                                <Title
-                                    order={1}
-                                    c="bright"
-                                    fw={500}
-                                    flex={1}
-                                >
-                                    {data.title}
-                                </Title>
                                 <CopyPageMenu />
                             </Group>
                             {/*
                              * The frontmatter description is deliberately not
-                             * rendered. It feeds `<meta name="description">`,
-                             * the search index and `llms.txt`, which all want
-                             * dense front-loaded terms, while the orienting
-                             * sentence a reader needs is the page's own opening
-                             * paragraph - which the docs voice already
-                             * requires. Rendering both gave every page two
-                             * openers, and on an eighth of them the
-                             * description restated the first H2 sitting
-                             * directly beneath it.
+                             * rendered. It feeds `<meta name="description">`, the
+                             * search index and `llms.txt`, which all want dense
+                             * front-loaded terms, while the orienting sentence a
+                             * reader needs is the page's own opening paragraph -
+                             * which the docs voice already requires.
                              */}
                             {showToc && <PageAsideCollapse headings={data.headings} />}
                             <Box
                                 mt="xl"
                                 component="main"
                                 id="main-content"
-                                flex={1}
                             >
                                 {children}
                             </Box>
@@ -131,12 +128,17 @@ export function DefaultLayout({
                                 contentPath={data.contentPath}
                                 lastModified={data.lastModified}
                             />
-                            <PageNavigation adjacent={data.adjacent} />
-                        </Box>
-                        {showToc && <PageAside headings={data.headings} />}
-                    </Group>
-                </ShellContent>
-            </Shell>
-        </>
+                        </ShellPanel>
+                        <PageNavigation adjacent={data.adjacent} />
+                        {/*
+                         * The footer sits in the content column, under the page, so
+                         * the rail and "On this page" stay pinned to the very end.
+                         */}
+                        <Footer />
+                    </Box>
+                    {showToc && <PageAside headings={data.headings} />}
+                </Box>
+            )}
+        </Shell>
     );
 }

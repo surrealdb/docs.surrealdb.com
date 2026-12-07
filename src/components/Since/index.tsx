@@ -37,8 +37,8 @@ export function Since({ v, prefix, ...props }: SinceProps) {
             component="span"
             variant="light"
             bd={0}
-            bg="rgba(from var(--docs-accent) r g b / 0.12)"
-            c="var(--docs-accent-text)"
+            bg="var(--surreal-accent-surface)"
+            c="var(--surreal-accent-text)"
             tt="uppercase"
             size="sm"
             style={{ fontFamily: "var(--mantine-font-family-monospace)" }}

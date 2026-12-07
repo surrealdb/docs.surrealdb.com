@@ -1,5 +1,4 @@
-import { Anchor, Box, Group, Stack, Text } from "@mantine/core";
-import { Icon, iconCheck } from "@surrealdb/ui";
+import { Anchor, Group, Text } from "@mantine/core";
 import { type MouseEvent, useState } from "react";
 import { navigate } from "vike/client/router";
 import { usePageContext } from "vike-react/usePageContext";
@@ -42,7 +41,6 @@ export function ProductWordmark({ current }: ProductWordmarkProps) {
         >
             <Text
                 fz="xl"
-                fw={500}
                 lh={1}
                 className={classes.productWordmarkLabel}
             >
@@ -101,7 +99,7 @@ export function ProductSwitcherSegmented({ current }: ProductSwitcherSegmentedPr
                         href={switchHref(id, current, urlPathname)}
                         onClick={(event) => handleSwitch(event, id)}
                         underline="never"
-                        fz={15}
+                        fz="sm"
                         fw={500}
                         className={classes.productSwitchItem}
                         data-active={active || undefined}
@@ -112,79 +110,5 @@ export function ProductSwitcherSegmented({ current }: ProductSwitcherSegmentedPr
                 );
             })}
         </Group>
-    );
-}
-
-export interface ProductListProps {
-    /** Product to mark as current. Omit where no product is in scope. */
-    current?: ProductId;
-    label?: string;
-}
-
-/**
- * Every product as a described card. Used by the mobile navigation and by
- * the error page, where it doubles as a way out of a dead end.
- */
-export function ProductList({ current, label = "Switch documentation" }: ProductListProps) {
-    const { urlPathname } = usePageContext();
-
-    return (
-        <Box
-            component="section"
-            aria-label={label}
-        >
-            <Stack gap="xs">
-                {PRODUCT_ORDER.map((id) => {
-                    const product = PRODUCTS[id];
-                    const active = id === current;
-
-                    return (
-                        <Anchor
-                            key={id}
-                            href={switchHref(id, current, urlPathname)}
-                            underline="never"
-                            className={classes.productListItem}
-                            data-active={active || undefined}
-                            aria-current={active ? "page" : undefined}
-                        >
-                            <Group
-                                wrap="nowrap"
-                                align="center"
-                                gap="md"
-                                p="sm"
-                            >
-                                <Stack
-                                    gap={2}
-                                    flex={1}
-                                    miw={0}
-                                >
-                                    <Text
-                                        fz="sm"
-                                        fw={600}
-                                        c="bright"
-                                    >
-                                        {product.label}
-                                    </Text>
-                                    <Text
-                                        fz="xs"
-                                        c="dimmed"
-                                        lineClamp={2}
-                                    >
-                                        {product.description}
-                                    </Text>
-                                </Stack>
-                                {active && (
-                                    <Icon
-                                        path={iconCheck}
-                                        size="sm"
-                                        aria-label="Current"
-                                    />
-                                )}
-                            </Group>
-                        </Anchor>
-                    );
-                })}
-            </Stack>
-        </Box>
     );
 }

@@ -196,16 +196,8 @@ export default function Page() {
             >
                 <FilterSidebar {...filterProps} />
             </ShellDrawer>
-            <Shell>
-                {/* The rail has no product switcher above its sections, so it
-                    starts higher than the body; the padding drops the first
-                    heading level with the top of the page title. */}
-                <FilterSidebar
-                    visibleFrom="lg"
-                    pt={40}
-                    {...filterProps}
-                />
-                <ShellContent symmetric>
+            <Shell rail={<FilterSidebar {...filterProps} />}>
+                <ShellContent>
                     <Box
                         component="main"
                         id="main-content"
@@ -259,17 +251,10 @@ export default function Page() {
                                     />
                                 }
                                 size="md"
-                                classNames={{ input: classes.searchInput }}
                                 value={search}
                                 onChange={(e) => setSearch(e.currentTarget.value)}
                             />
                             <Switch
-                                variant="surreal"
-                                color="var(--docs-accent)"
-                                classNames={{
-                                    track: classes.switchTrack,
-                                    thumb: classes.switchThumb,
-                                }}
                                 label="Select labs"
                                 checked={selecting}
                                 onChange={(e) => setSelecting(e.currentTarget.checked)}

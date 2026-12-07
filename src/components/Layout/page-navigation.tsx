@@ -1,5 +1,5 @@
 import { Anchor, Box, Flex, Text } from "@mantine/core";
-import { Icon, iconChevronLeft, iconChevronRight } from "@surrealdb/ui";
+import { Eyebrow, Icon, iconChevronLeft, iconChevronRight } from "@surrealdb/ui";
 import { docsHref } from "~/utils/navigation";
 import type { AdjacentPages } from "~/utils/page-sequence";
 import classes from "./style.module.scss";
@@ -18,10 +18,7 @@ export function PageNavigation({ adjacent }: PageNavigationProps) {
     if (!prev && !next) return null;
 
     return (
-        <Box
-            className={classes.pageNavigation}
-            mt="2xl"
-        >
+        <Box className={classes.pageNavigation}>
             {prev ? (
                 <Anchor
                     className={classes.pageNavigationLink}
@@ -37,17 +34,15 @@ export function PageNavigation({ adjacent }: PageNavigationProps) {
                             size="sm"
                         />
                         <Box lh="xs">
-                            <Text
-                                fz="xs"
-                                opacity={0.6}
-                                inherit
+                            <Eyebrow
+                                component="span"
+                                display="block"
+                                mb={4}
                             >
                                 {caption("Previous", prev.context)}
-                            </Text>
+                            </Eyebrow>
                             <Text
                                 fz="lg"
-                                fw={500}
-                                c="bright"
                                 inherit
                             >
                                 {prev.title}
@@ -71,17 +66,15 @@ export function PageNavigation({ adjacent }: PageNavigationProps) {
                         gap="md"
                     >
                         <Box lh="xs">
-                            <Text
-                                fz="xs"
-                                opacity={0.6}
-                                inherit
+                            <Eyebrow
+                                component="span"
+                                display="block"
+                                mb={4}
                             >
                                 {caption("Next", next.context)}
-                            </Text>
+                            </Eyebrow>
                             <Text
                                 fz="lg"
-                                fw={500}
-                                c="bright"
                                 inherit
                             >
                                 {next.title}

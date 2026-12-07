@@ -242,6 +242,19 @@ function agentPrompt(text: string): string {
     return `\n\nAgent prompt:\n\n\`\`\`text\n${text}\n\`\`\`\n\n`;
 }
 
+/** Renders the docs home's hero as its lede, its two ways in, and the setup prompt. */
+function homeHero(attrs: Record<string, string>): string {
+    const links = [
+        [attrs.primarylabel, attrs.primaryhref],
+        [attrs.secondarylabel, attrs.secondaryhref],
+    ]
+        .filter(([label, href]) => label && href)
+        .map(([label, href]) => `- [${label}](${href})`)
+        .join("\n");
+
+    return `\n\n${attrs.description ?? ""}\n\n${links}${agentPrompt(SETUP_PROMPT)}Setup steps for each agent: [Agent setup](/docs/agents)\n\n`;
+}
+
 /** Renders the agent picker as the list of setup pages it links to. */
 function agentPicker(): string {
     const items = AGENTS.map(
@@ -444,10 +457,29 @@ export function flattenMdxComponents(
     out = out.replace(tag("SurrealistMini"), (_match, raw: string) =>
         surrealistMini(parseAttrs(raw)),
     );
+    // The docs home. `HomeTiles` goes first: `tag("HomeTile")` would match it too.
+    out = out.replace(wrapper("HomeTiles"), "");
+    out = out.replace(tag("HomeHero"), (_match, raw: string) => homeHero(parseAttrs(raw)));
+    out = out.replace(tag("HomeRow"), (_match, raw: string) => {
+        const attrs = parseAttrs(raw);
+        return `\n\n## ${attrs.title ?? ""}\n\n${attrs.description ?? ""}\n\n`;
+    });
+    out = out.replace(/<\/HomeRow>/g, "");
+    out = out.replace(tag("HomeSection"), (_match, raw: string) => {
+        const attrs = parseAttrs(raw);
+        const heading = attrs.href ? `[${attrs.title}](${attrs.href})` : attrs.title;
+        return `\n\n### ${heading ?? ""}\n\n${attrs.description ?? ""}\n\n`;
+    });
+    out = out.replace(/<\/HomeSection>/g, "");
+    out = out.replace(tag("HomeTile"), (_match, raw: string) => iconBox(parseAttrs(raw)));
     out = out.replace(
-        tag("AgentBanner"),
+        tag("SdkTiles"),
+        () => `${sdkCards()}[All SDKs and community libraries](/docs/languages)\n\n`,
+    );
+    out = out.replace(
+        tag("AgentTiles"),
         () =>
-            `${agentPrompt(SETUP_PROMPT)}Setup steps for each agent: [Agent setup](/docs/agents)\n\n`,
+            `${agentPicker().trimEnd()}\n- [Any MCP client](/docs/integrate/ai-agents/mcp) - Any agent that speaks MCP can use the SurrealDB MCP server.\n\n[Agent setup guide](/docs/agents)\n\n`,
     );
     out = out.replace(tag("AgentPrompt"), (_match, raw: string) =>
         agentPrompt(parseAttrs(raw).text ?? SETUP_PROMPT),

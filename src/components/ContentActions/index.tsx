@@ -1,6 +1,6 @@
-import { Anchor, Box, Button, Group, Text } from "@mantine/core";
+import { Box, Button, Group, Stack, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
-import { Icon, iconBug, iconCheck, iconClose, iconEdit, Spacer, useStable } from "@surrealdb/ui";
+import { Icon, iconBug, iconEdit, useStable } from "@surrealdb/ui";
 import { useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import { GITHUB_BASE, GITHUB_ISSUES } from "~/components/PageAside";
@@ -38,43 +38,65 @@ export function PageContentActions({ contentPath, lastModified }: PageContentAct
 
     return (
         <>
-            <Group
-                gap="sm"
-                mt="xl"
-                align="flex-end"
-            >
-                <Box>
-                    <Text
-                        fz="sm"
-                        fw={600}
-                    >
-                        Was this page helpful?
-                    </Text>
+            <Stack gap="lg">
+                <Group
+                    gap="md"
+                    justify="space-between"
+                    align="center"
+                >
                     <Group
-                        mt="xs"
                         gap="sm"
+                        align="center"
                     >
+                        <Text
+                            fz="lg"
+                            mr="xs"
+                        >
+                            Was this page helpful?
+                        </Text>
                         <Button
+                            variant="light"
                             onClick={() => handleSentiment("helpful")}
-                            leftSection={<Icon path={iconCheck} />}
-                            size="xs"
+                            miw={72}
                         >
                             Yes
                         </Button>
                         <Button
+                            variant="light"
                             onClick={() => handleSentiment("not-helpful")}
-                            leftSection={<Icon path={iconClose} />}
-                            size="xs"
+                            miw={72}
                         >
                             No
                         </Button>
                     </Group>
-                </Box>
-                <Spacer />
+                    <Group gap="sm">
+                        <Button
+                            component="a"
+                            href={editUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            variant="light"
+                            leftSection={<Icon path={iconEdit} />}
+                        >
+                            Edit page
+                        </Button>
+                        <Button
+                            component="a"
+                            href={GITHUB_ISSUES}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            variant="light"
+                            leftSection={<Icon path={iconBug} />}
+                        >
+                            Report an issue
+                        </Button>
+                    </Group>
+                </Group>
                 {lastModified && (
                     <Text
                         fz="sm"
                         c="dimmed"
+                        ta="right"
                     >
                         Last updated{" "}
                         <Box
@@ -85,34 +107,7 @@ export function PageContentActions({ contentPath, lastModified }: PageContentAct
                         </Box>
                     </Text>
                 )}
-                <Anchor
-                    href={editUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    underline="never"
-                >
-                    <Button
-                        leftSection={<Icon path={iconEdit} />}
-                        size="xs"
-                    >
-                        Edit page
-                    </Button>
-                </Anchor>
-                <Anchor
-                    href={GITHUB_ISSUES}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    underline="never"
-                    c="red"
-                >
-                    <Button
-                        leftSection={<Icon path={iconBug} />}
-                        size="xs"
-                    >
-                        Report an issue
-                    </Button>
-                </Anchor>
-            </Group>
+            </Stack>
             <FeedbackModal
                 opened={opened}
                 sentiment={sentiment}

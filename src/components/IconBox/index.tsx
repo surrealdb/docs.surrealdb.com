@@ -20,6 +20,12 @@ interface IconBoxProps {
     status?: StatusString;
     href?: string;
     icon?: { light: string; dark: string } | string;
+    /**
+     * Draws the icon as a glyph in the product's colour, on a square tile of
+     * its own, rather than as the image's own colours. For pictos, never for
+     * brand logos.
+     */
+    tile?: boolean;
     children?: ReactNode;
 }
 
@@ -44,6 +50,7 @@ export function IconBox({
     status,
     href,
     icon,
+    tile = false,
     children,
 }: IconBoxProps) {
     const onlyIcon = icon && !title && !description && !status;
@@ -63,18 +70,27 @@ export function IconBox({
                 wrap="nowrap"
             >
                 <Group
-                    gap="md"
+                    gap="sm"
                     align="center"
                     wrap="nowrap"
                 >
-                    {unifiedSrc ? (
+                    {tile && resolvedLightSrc ? (
+                        <Box
+                            className={classes.tile}
+                            aria-hidden
+                        >
+                            <Box
+                                className={classes.tileGlyph}
+                                style={{ maskImage: `url("${resolvedLightSrc}")` }}
+                            />
+                        </Box>
+                    ) : unifiedSrc ? (
                         <Image
                             src={unifiedSrc}
                             alt={title ?? "Icon"}
                             w={20}
                             h={20}
                             fit="contain"
-                            className={classes.unifiedIcon}
                             data-only-icon={onlyIcon || undefined}
                         />
                     ) : (
@@ -86,7 +102,7 @@ export function IconBox({
                                     w={20}
                                     h={20}
                                     fit="contain"
-                                    className={classes.lightIcon}
+                                    darkHidden
                                     data-only-icon={onlyIcon || undefined}
                                 />
                             )}
@@ -97,7 +113,7 @@ export function IconBox({
                                     w={20}
                                     h={20}
                                     fit="contain"
-                                    className={classes.darkIcon}
+                                    lightHidden
                                     data-only-icon={onlyIcon || undefined}
                                 />
                             )}
@@ -107,9 +123,8 @@ export function IconBox({
                         <Stack gap={0}>
                             {title && (
                                 <Text
-                                    fw={500}
                                     fz="lg"
-                                    c="bright"
+                                    className={classes.title}
                                 >
                                     {title}
                                 </Text>
@@ -131,9 +146,10 @@ export function IconBox({
             </Group>
             {description && (
                 <Text
-                    mt="md"
+                    mt="sm"
+                    fz="sm"
                     className={classes.description}
-                    opacity={0.8}
+                    data-indented={tile || undefined}
                 >
                     {description}
                 </Text>
@@ -150,6 +166,7 @@ export function IconBox({
             className={classes.iconBox}
             data-only-icon={onlyIcon || undefined}
             data-has-href={!!href || undefined}
+            data-tile={tile || undefined}
         >
             {content}
         </Component>

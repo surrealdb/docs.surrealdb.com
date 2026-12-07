@@ -1,6 +1,6 @@
 import { Anchor, Box, Collapse, Flex, Stack, Text, UnstyledButton } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
-import { Icon, iconChevronDown, iconText } from "@surrealdb/ui";
+import { Eyebrow, Icon, iconChevronDown } from "@surrealdb/ui";
 import { useEffect, useState } from "react";
 import { TABS_CHANGE_EVENT } from "~/components/Tabs";
 import type { DocHeading } from "~/utils/markdown";
@@ -82,57 +82,36 @@ export function PageAside({ headings }: PageAsideProps) {
         <Stack
             component="aside"
             className={classes.root}
-            gap="lg"
-            px="md"
-            pb="md"
-            w={275}
-            mah="calc(100vh - var(--docs-header-height) - 48px)"
-            pos="sticky"
-            top="calc(var(--docs-header-height) + 24px)"
-            right="2rem"
+            gap="sm"
             aria-hidden={headings.length === 0}
-            visibleFrom="md"
+            visibleFrom="xl"
             hidden={headings.length === 0}
-            style={{ flexShrink: 0 }}
         >
             <Anchor
                 href="#top"
+                underline="never"
                 className={classes.tocHeading}
             >
-                <Flex
-                    align="center"
-                    gap={8}
+                <Eyebrow
+                    component="span"
+                    size="xs"
                 >
-                    <Icon
-                        path={iconText}
-                        size="sm"
-                        color="bright"
-                    />
-                    <Text
-                        c="bright"
-                        fw={700}
-                    >
-                        On this page
-                    </Text>
-                </Flex>
+                    On this page
+                </Eyebrow>
             </Anchor>
             <Box
                 component="ul"
                 className={classes.tocList}
-                flex={1}
-                style={{ overflowY: "auto" }}
             >
                 <Box
                     component="li"
                     className={classes.tocItem}
-                    data-active={activeIndex === null || undefined}
                 >
                     <Anchor
                         href="#top"
                         className={classes.tocLink}
                         underline="never"
                         data-active={activeIndex === null || undefined}
-                        style={{ paddingLeft: "20px" }}
                     >
                         {OVERVIEW_LABEL}
                     </Anchor>
@@ -142,7 +121,6 @@ export function PageAside({ headings }: PageAsideProps) {
                         component="li"
                         key={`toc-item-${heading.id}-${index}`}
                         className={classes.tocItem}
-                        data-active={activeIndex === index || undefined}
                     >
                         <Anchor
                             href={`#${heading.id}`}
@@ -150,7 +128,7 @@ export function PageAside({ headings }: PageAsideProps) {
                             underline="never"
                             data-active={activeIndex === index || undefined}
                             style={{
-                                paddingLeft: `${(heading.depth - minDepth) * 12 + 20}px`,
+                                paddingLeft: `${(heading.depth - minDepth) * 12}px`,
                             }}
                         >
                             {heading.text}
@@ -176,8 +154,8 @@ export function PageAsideCollapse({ headings }: PageAsideProps) {
 
     return (
         <Box
-            hiddenFrom="md"
-            mt="md"
+            hiddenFrom="xl"
+            mt="lg"
             className={classes.mobileToc}
         >
             <UnstyledButton
@@ -190,14 +168,9 @@ export function PageAsideCollapse({ headings }: PageAsideProps) {
                     align="center"
                     gap={8}
                 >
-                    <Icon
-                        path={iconText}
-                        size="sm"
-                        color="bright"
-                    />
                     <Text
-                        c="bright"
-                        fw={700}
+                        fz="sm"
+                        fw={500}
                         flex={1}
                     >
                         On this page
@@ -205,7 +178,6 @@ export function PageAsideCollapse({ headings }: PageAsideProps) {
                     <Icon
                         path={iconChevronDown}
                         size="sm"
-                        color="bright"
                         className={classes.mobileChevron}
                         data-open={opened || undefined}
                     />
@@ -236,7 +208,6 @@ export function PageAsideCollapse({ headings }: PageAsideProps) {
                                     history.replaceState(null, "", "#top");
                                 }, COLLAPSE_MS + 50);
                             }}
-                            style={{ paddingLeft: "20px" }}
                         >
                             {OVERVIEW_LABEL}
                         </Anchor>
@@ -262,7 +233,7 @@ export function PageAsideCollapse({ headings }: PageAsideProps) {
                                     }, COLLAPSE_MS + 50);
                                 }}
                                 style={{
-                                    paddingLeft: `${(heading.depth - minDepth) * 12 + 20}px`,
+                                    paddingLeft: `${(heading.depth - minDepth) * 12}px`,
                                 }}
                             >
                                 {heading.text}

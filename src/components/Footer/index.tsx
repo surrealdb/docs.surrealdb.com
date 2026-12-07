@@ -1,5 +1,6 @@
-import { Anchor, Box, Group, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Anchor, Box, Group, Stack, Text } from "@mantine/core";
 import {
+    Eyebrow,
     Icon,
     iconBrandDev,
     iconBrandDiscord,
@@ -119,6 +120,13 @@ const COMMUNITY = [
     { label: "Dev", href: "https://dev.to/surrealdb", icon: iconBrandDev },
 ];
 
+/**
+ * The foot of every page, in the content column under the page itself: the
+ * brand and the community links, the link columns, and the copyright line. It
+ * sits on the canvas below a hairline, so it reads as the end of the page
+ * rather than as another panel, and the rail and "On this page" stay pinned
+ * beside it.
+ */
 export function Footer() {
     return (
         <Box
@@ -127,104 +135,65 @@ export function Footer() {
             className={classes.root}
             data-cta-section="footer"
         >
-            <Box className={classes.inner}>
-                {/* Identity block. Holds its own column on wide viewports and
-                    stacks above the links when the grid collapses. */}
-                {/* Closing statement, carried over from the apex site: wordmark,
-                    masthead line, then the two supporting sentences. */}
+            <Box className={classes.top}>
                 <Box className={classes.identity}>
                     <SurrealDBLogo className={classes.logo} />
-                    <Text
-                        c="bright"
-                        fz={{ base: 19, sm: 21, md: 23 }}
-                        fw={400}
-                        lh={1.2}
-                        lts="-0.01em"
-                        maw={760}
-                    >
-                        The database and memory for every agent
-                    </Text>
-                    <Text
-                        c="slate"
-                        fz={{ base: 14, sm: 15 }}
-                        mt="md"
-                        maw={780}
-                        lh={1.5}
-                    >
-                        Graph, vector, document, and relational in one engine.
-                        <br />
-                        Agent Memory that connects and retrieves context wherever your data lives.
-                    </Text>
+                    <Text className={classes.tagline}>The database and memory for every agent</Text>
                 </Box>
-                <SimpleGrid
-                    cols={{ base: 2, sm: 4 }}
-                    spacing={32}
+                <Group
+                    gap={0}
                     component="nav"
-                    aria-label="SurrealDB footer links"
-                    className={classes.columns}
-                >
-                    {COLUMNS.map((column) => (
-                        <Stack
-                            key={column.heading}
-                            gap={8}
-                        >
-                            <Text
-                                component="h2"
-                                fz={12}
-                                fw={600}
-                                tt="uppercase"
-                                className={classes.heading}
-                            >
-                                {column.heading}
-                            </Text>
-                            {column.links.map((link) => (
-                                <FooterLink
-                                    key={link.label}
-                                    href={link.href}
-                                    data-cta={link.cta}
-                                >
-                                    {link.label}
-                                </FooterLink>
-                            ))}
-                        </Stack>
-                    ))}
-                </SimpleGrid>
-                <Stack
-                    gap={8}
+                    aria-label="SurrealDB community"
                     className={classes.community}
                 >
-                    <Text
-                        component="h2"
-                        fz={12}
-                        fw={600}
-                        tt="uppercase"
-                        className={classes.heading}
+                    {COMMUNITY.map((item) => (
+                        <Anchor
+                            key={item.label}
+                            href={item.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            underline="never"
+                            aria-label={item.label}
+                            title={item.label}
+                            className={classes.social}
+                        >
+                            <Icon
+                                path={item.icon}
+                                size="sm"
+                            />
+                        </Anchor>
+                    ))}
+                </Group>
+            </Box>
+            <Box
+                component="nav"
+                aria-label="SurrealDB footer links"
+                className={classes.columns}
+            >
+                {COLUMNS.map((column) => (
+                    <Stack
+                        key={column.heading}
+                        gap={6}
                     >
-                        Community
-                    </Text>
-                    <Group gap={8}>
-                        {COMMUNITY.map((item) => (
-                            <Anchor
-                                key={item.label}
-                                href={item.href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                underline="never"
-                                className={classes.socialChip}
+                        <Eyebrow
+                            component="h2"
+                            className={classes.heading}
+                        >
+                            {column.heading}
+                        </Eyebrow>
+                        {column.links.map((link) => (
+                            <FooterLink
+                                key={link.label}
+                                href={link.href}
+                                data-cta={link.cta}
                             >
-                                <Icon
-                                    path={item.icon}
-                                    size="sm"
-                                />
-                                {item.label}
-                            </Anchor>
+                                {link.label}
+                            </FooterLink>
                         ))}
-                    </Group>
-                </Stack>
+                    </Stack>
+                ))}
             </Box>
-            <Box className={classes.baseline}>
-                <Text fz={13}>&copy; SurrealDB 2026</Text>
-            </Box>
+            <Text className={classes.baseline}>&copy; SurrealDB 2026</Text>
         </Box>
     );
 }

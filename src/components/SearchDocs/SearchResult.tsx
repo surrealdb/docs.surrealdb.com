@@ -117,7 +117,7 @@ export function SearchResultCard({ result, query }: SearchResultProps) {
                 {hasHidden && (
                     <Text
                         fz="xs"
-                        c="surreal"
+                        c="var(--surreal-accent-text)"
                         className={classes.resultShowMore}
                         onClick={(e) => {
                             e.stopPropagation();

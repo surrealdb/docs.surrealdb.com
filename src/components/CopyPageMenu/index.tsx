@@ -15,7 +15,6 @@ import {
 import { useMemo, useState } from "react";
 import { SETUP_PROMPT } from "~/utils/agents";
 import { trackEvent, trackSetupPromptCopy } from "~/utils/analytics";
-import classes from "./style.module.scss";
 
 const LLM_PREFIXES = {
     chatGpt: "https://chatgpt.com/?hints=search&q=",
@@ -92,7 +91,6 @@ export function CopyPageMenu() {
 
     return (
         <Menu
-            shadow="md"
             width={280}
             withinPortal
             trigger="click-hover"
@@ -101,16 +99,14 @@ export function CopyPageMenu() {
             }}
         >
             <Menu.Target>
-                {/* The chevron sits in its own compartment behind a rule, as on
-                    the reference docs, rather than floating inside the label. */}
                 <Button
-                    size="xs"
-                    className={classes.copyButton}
+                    variant="light"
+                    flex="none"
                     leftSection={leftSection}
                     rightSection={
                         <Icon
                             path={iconChevronDown}
-                            size="xs"
+                            size="sm"
                         />
                     }
                 >
@@ -119,9 +115,8 @@ export function CopyPageMenu() {
             </Menu.Target>
             <Menu.Dropdown>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
+                        <ThemeIcon variant="light">
                             <Icon
                                 path={iconCopy}
                                 opacity={1}
@@ -147,9 +142,8 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
+                        <ThemeIcon variant="light">
                             <Icon
                                 path={iconText}
                                 opacity={1}
@@ -181,9 +175,8 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
+                        <ThemeIcon variant="light">
                             <Icon
                                 path={iconAI}
                                 opacity={1}
@@ -210,9 +203,8 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
+                        <ThemeIcon variant="light">
                             <Icon
                                 path={iconChatGPT}
                                 opacity={1}
@@ -246,9 +238,8 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
+                        <ThemeIcon variant="light">
                             <Icon
                                 path={iconClaude}
                                 opacity={1}
