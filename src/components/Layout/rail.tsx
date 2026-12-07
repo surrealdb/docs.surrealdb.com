@@ -113,7 +113,7 @@ export function RailModel() {
             <RailHeading>Model</RailHeading>
             <ProductSwitcherSegmented current={product} />
             {product === "surrealdb" && (
-                <Box mt="sm">
+                <Box mt="xs">
                     <VersionMenu />
                 </Box>
             )}
