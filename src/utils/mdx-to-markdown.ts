@@ -1,5 +1,8 @@
 import type { SdkVersionMap } from "~/lib/versions";
 import { AGENTS, SETUP_PROMPT } from "~/utils/agents";
+import { QUERY_METHODS } from "~/utils/query-methods";
+import { SDKS } from "~/utils/sdks";
+import { PICKER_QUESTIONS, PICKER_START, PICKER_STATEMENTS } from "~/utils/statement-picker";
 
 /**
  * Flattens the MDX components used across docs content into plain markdown.
@@ -247,6 +250,40 @@ function agentPicker(): string {
     return `\n\n${items.join("\n")}\n\n`;
 }
 
+/** Renders the ways to query as the list of pages they link to. */
+function queryMethods(): string {
+    const items = QUERY_METHODS.map(
+        (method) => `- [${method.name}](${method.href}) - ${method.description}`,
+    );
+    return `\n\n${items.join("\n")}\n\n`;
+}
+
+/** Renders the statement picker as the questions and the statements they lead to. */
+function statementPicker(): string {
+    const lines: string[] = [];
+    const walk = (id: string, depth: number) => {
+        const question = PICKER_QUESTIONS[id];
+        lines.push(`${"  ".repeat(depth)}- ${question.question}`);
+        for (const answer of question.answers) {
+            const pad = "  ".repeat(depth + 1);
+            if ("statement" in answer.next) {
+                const st = PICKER_STATEMENTS[answer.next.statement];
+                lines.push(`${pad}- ${answer.label}: use [${st.name}](${st.href})`);
+            } else {
+                lines.push(`${pad}- ${answer.label}`);
+                walk(answer.next.question, depth + 2);
+            }
+        }
+    };
+    walk(PICKER_START, 0);
+    return `\n\n${lines.join("\n")}\n\n`;
+}
+
+/** Renders the SDK cards as the list of quickstarts they link to. */
+function sdkCards(): string {
+    return `\n\n${SDKS.map((sdk) => `- [${sdk.name}](${sdk.href})`).join("\n")}\n\n`;
+}
+
 /** A card of a section hub page, as `<SectionCards>` draws it. */
 export interface SectionCard {
     title: string;
@@ -416,6 +453,9 @@ export function flattenMdxComponents(
         agentPrompt(parseAttrs(raw).text ?? SETUP_PROMPT),
     );
     out = out.replace(tag("AgentPicker"), agentPicker);
+    out = out.replace(tag("QueryMethods"), queryMethods);
+    out = out.replace(tag("SdkCards"), sdkCards);
+    out = out.replace(tag("StatementPicker"), statementPicker);
     out = out.replace(tag("Button"), (_match, raw: string) => {
         const attrs = parseAttrs(raw);
         return attrs.href ? `[${attrs.label ?? attrs.href}](${attrs.href})` : "";

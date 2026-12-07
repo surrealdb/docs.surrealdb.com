@@ -190,6 +190,7 @@ meaning has to be memorised, not about verbs that take a particle.
 Two rules the tables cannot express:
 
 - **Do not use a physical-action verb metaphorically.** Write "use X when…", not "reach for X when…".
+- **Do not give software wants or beliefs.** Write "a query uses a capability", "the API takes the month first" and "read security before an application that holds user data goes live", not "a query wants to use", "the API wants" or "anything that holds user data wants security". Technical verbs such as `rejects` and `expects` are fine, because they describe what the software checks.
 - **Do not trade one tic for another.** `worth X-ing` is what tends to appear once bare imperatives are removed, turning "Look at the values" into "The values are worth a look". Both are avoidable: "The values here are strings, a number, an array and a date."
 
 None of this asks for formal or robotic prose. Ordinary, concise English with
@@ -351,6 +352,25 @@ existing records.
 the most specialised, so a reader who stops early has read what they are most
 likely to need. The opening paragraph, `Requirements` and syntax stay at the
 top, and `See also` or related-pages lists stay at the end.
+
+A page that does not teach a concept, such as a hub, an index or an overview,
+has no difficulty to climb, so its sections go in order of how directly they
+answer the page's own question. The test for each heading is whether "this is
+part of <the page's title>" is true. A section for which it is false is about
+a different subject, such as the other products on a section hub: it goes last,
+under `## Related sections` on a hub, and under `## See also` on any other
+page. The same test catches an off-topic section in the middle of a guide or
+reference page, such as a "Coming from X" note ahead of the sections every
+reader needs. A section that gives the route for a reader with a task, such as
+where to start, is the page's task menu and stays directly under the opening
+paragraph. A decision at the end that recaps the sections above it, such as a
+table of when to use each mode, depends on them and stays after them. A choice
+between this page's route and another one, such as "When to use MCP or the SDK
+instead", is about a different subject and goes last.
+
+**Next steps.** A `## Next steps` section is for a different task that follows from the page: install, then connect, then sign in. A list of related reading is `## See also`, and a list of the page's own children is the task menu under the opening paragraph. A concept page needs neither at its foot, because Previous and Next and the sidebar already lead on, and a link the body already made is not repeated.
+
+**See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
 
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
@@ -719,6 +739,8 @@ fetches it once. Splitting it means guessing which of five pages holds
 thing, not when it passes a word count.
 
 **Long pages carry a task menu.** A page of 3,000 words or more of prose gets a short table that maps the tasks readers arrive with to the sections that answer them: one row for each task, with the task in the reader's words, the form or clause that does it, and a link to its section. Write the rows from the questions readers ask, not from the headings in order, because the page aside already lists the headings. Where the menu goes depends on what a reader came to do. On most pages it goes directly under the opening paragraph, before the first `##`, as on the `RELATE` page, because a reader who arrives with a task wants the route to it first. On a page that opens with an index to scan for a name, such as a list of functions or operators, the reader who knows the name should reach it at once, and one who has scrolled past the index is browsing, so the menu goes in a `## Common tasks` section directly after the index. A first section that is itself the menu, or an opening table of the page's own options as on the environment variables page, counts. Simulated readers lost the `DEFINE FIELD`, `RELATE` and HTTP protocol pages across four to six unrelated questions each, and found the section by name once they had been pointed at it. A page over 6,000 words also needs a reason to stay one page: a reference index that readers search within is one, a page that has stopped being about one thing is not. `bun run check:content` warns when a page that a change touches is over 3,000 words and has no task table before its second `##` or in a `## Common tasks` section.
+
+**A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
 
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
@@ -1111,7 +1133,8 @@ through `SEGMENTS` in that file.
    a page between two others, add one to the position of every sibling after
    it, `__category.json` folders included, instead of using a fraction such as
    `5.5`.
-4. Never name a file after the folder it sits in. `authentication/authentication`
+4. The title of a folder's landing page contains the folder's label in the menu, which is the `title` in its `__category.json`. The page title may extend the label so that it stands alone in a browser tab or a search result (`Python` and `Python SDK`, `Graph` and `Graph model`), but it may not replace it: a reader who opens `Database basics` and finds a page titled `What is a database` cannot tell the two belong together. A menu label may drop a word that its parent already supplies, and the page title keeps it.
+5. Never name a file after the folder it sits in. `authentication/authentication`
    says the same word twice in the URL and reads as a mistake; if the page is the
    folder's landing page it is `index`, and otherwise it is named after itself.
 
@@ -1200,9 +1223,13 @@ every component in that file.
 | `<SurrealistMini query="…" />`   | Runnable query embed of a live editor.                        |
 | `<DemoEmbed pages={[…]} />`      | A page from `public/` in a frame, such as a showcase demo.    |
 | `<Details summary="…">`         | A block, such as a long example, closed under a summary line. |
+| `<QueryMethods />`               | Cards for the ways to query SurrealDB, from `src/utils/query-methods.ts`. |
+| `<SdkCards />`                   | Cards for the ten SDKs, from `src/utils/sdks.ts`.             |
 
 `<CodeWithOutput>` is absent from that table on purpose: `wrapOutputPairs` inserts
 it around an output pair while parsing, and no page writes it by hand.
+
+**A list that appears on several pages is one element.** The ways to query SurrealDB and the SDKs are each written once, in `src/utils/query-methods.ts` and `src/utils/sdks.ts`, and a page shows them with `<QueryMethods />` or `<SdkCards />`. A new SDK or wire protocol is one entry there, and every page that shows the list gains it. The raw `.md` endpoints render each as a bullet list, and `COMPONENT_LINKS` in `search/scripts/links.ts` counts their links in the link graph. A page does not copy the list by hand.
 
 > [!IMPORTANT]
 > Braced attribute values are parsed as **JSON**, not JavaScript. Object keys and
