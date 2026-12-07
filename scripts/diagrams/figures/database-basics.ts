@@ -4,6 +4,7 @@
 import {
     arrow,
     type Figure,
+    line,
     link,
     MONO,
     markers,
@@ -245,4 +246,241 @@ const transactionCommitRollback: Figure = {
     },
 };
 
-export default [dataModelShapes, transactionCommitRollback];
+// The campsite query on the database basics page, one step at a time
+const campsiteQuery: Figure = {
+    name: "campsite-query",
+    width: 2400,
+    height: 940,
+    verified: {
+        against: "SurrealDB 4.0.2, running the campsite query on the database basics page",
+        on: "2026-12-07",
+    },
+    draw(t: Theme) {
+        const s: string[] = [markers([t.line, t.green])];
+        const rows = [
+            {
+                id: "camping_site:outback",
+                name: "Outback Camping",
+                facts: "distance: 49.7",
+                checks: [
+                    ["0 > 2", false],
+                    ["50 > 2", true],
+                    ["49.7 < 50", true],
+                ],
+            },
+            {
+                id: "camping_site:easy",
+                name: "Easy Camping",
+                facts: "distance: 10.1",
+                checks: [
+                    ["20 > 2", true],
+                    ["1 > 2", false],
+                    ["10.1 < 50", true],
+                ],
+            },
+            {
+                id: "camping_site:happy",
+                name: "Happy Trails",
+                facts: "distance: 30.0",
+                checks: [
+                    ["3 > 2", true],
+                    ["5 > 2", true],
+                    ["30.0 < 50", true],
+                ],
+            },
+        ] as const;
+        const top = 230;
+        const rowH = 170;
+        const gap = 28;
+        const heading = (x: number, w: number, step: string, code: string) => {
+            s.push(text(x, 90, step, { size: 26, fill: t.muted, anchor: "start" }));
+            s.push(
+                text(x, 140, code, {
+                    size: 28,
+                    fill: t.accent,
+                    weight: 700,
+                    anchor: "start",
+                    font: MONO,
+                }),
+            );
+            s.push(rect(x, 170, w, 4, { fill: t.line, r: 2 }));
+        };
+
+        // Step 1: FROM reads every record in the table
+        heading(60, 620, "Step 1", "FROM camping_site");
+        rows.forEach((r, i) => {
+            const y = top + i * (rowH + gap);
+            s.push(rect(60, y, 620, rowH, { fill: t.card }));
+            s.push(
+                text(88, y + 50, r.id, {
+                    size: 26,
+                    fill: t.accent,
+                    weight: 700,
+                    anchor: "start",
+                    font: MONO,
+                }),
+            );
+            s.push(
+                text(88, y + 96, `name: '${r.name}'`, {
+                    size: 24,
+                    fill: t.text,
+                    anchor: "start",
+                    font: MONO,
+                }),
+            );
+            s.push(
+                text(88, y + 134, r.facts, { size: 24, fill: t.text, anchor: "start", font: MONO }),
+            );
+            s.push(arrow(690, y + rowH / 2, 744, y + rowH / 2, t.line, 4));
+        });
+
+        // Step 2: WHERE checks every condition for each record
+        heading(750, 900, "Step 2", "WHERE bathrooms > 2 AND trails > 2 AND distance < 50");
+        rows.forEach((r, i) => {
+            const y = top + i * (rowH + gap);
+            const kept = r.checks.every(([, ok]) => ok);
+            const colour = kept ? t.green : t.red;
+            s.push(rect(750, y, 900, rowH, { fill: kept ? t.greenBg : t.redBg, stroke: colour }));
+            s.push(
+                text(
+                    780,
+                    y + 42,
+                    kept ? "every condition is true: kept" : "a condition is false: dropped",
+                    {
+                        size: 24,
+                        fill: colour,
+                        weight: 700,
+                        anchor: "start",
+                    },
+                ),
+            );
+            r.checks.forEach(([expr, ok], j) => {
+                const cx = 780 + j * 285;
+                s.push(rect(cx, y + 68, 270, 78, { fill: t.card, r: 14 }));
+                s.push(text(cx + 135, y + 98, expr, { size: 24, fill: t.text, font: MONO }));
+                s.push(
+                    text(cx + 135, y + 130, ok ? "true" : "false", {
+                        size: 24,
+                        fill: ok ? t.green : t.red,
+                        weight: 700,
+                        font: MONO,
+                    }),
+                );
+            });
+        });
+        ["bathrooms", "trails", "distance"].forEach((f, j) => {
+            s.push(text(780 + j * 285 + 135, 205, f, { size: 22, fill: t.muted, font: MONO }));
+        });
+
+        // Step 3: SELECT keeps the name of each record that was kept
+        heading(1720, 620, "Step 3", "SELECT name");
+        const ry = top + 2 * (rowH + gap);
+        s.push(arrow(1660, ry + rowH / 2, 1714, ry + rowH / 2, t.green, 4));
+        s.push(rect(1720, ry, 620, rowH, { fill: t.card, stroke: t.green }));
+        s.push(
+            text(1748, ry + 50, "result", {
+                size: 26,
+                fill: t.green,
+                weight: 700,
+                anchor: "start",
+                font: MONO,
+            }),
+        );
+        s.push(
+            text(1748, ry + 104, "[ { name: 'Happy Trails' } ]", {
+                size: 24,
+                fill: t.text,
+                anchor: "start",
+                font: MONO,
+            }),
+        );
+        s.push(
+            text(1720, top + 20, "The two dropped records", {
+                size: 24,
+                fill: t.muted,
+                anchor: "start",
+            }),
+        );
+        s.push(
+            text(1720, top + 54, "never reach SELECT.", {
+                size: 24,
+                fill: t.muted,
+                anchor: "start",
+            }),
+        );
+        s.push(
+            text(
+                60,
+                900,
+                "Each record is checked against every condition. Only a record for which all three are true is kept, and SELECT returns just its name.",
+                { size: 26, fill: t.muted, anchor: "start" },
+            ),
+        );
+        return svg(campsiteQuery, t, s.join(""));
+    },
+};
+
+// The real-life events on the transactions page: each has two sides that
+// change together
+const transactionTwoSides: Figure = {
+    name: "transaction-two-sides",
+    width: 2400,
+    height: 800,
+    verified: {
+        against: "the transactions page's own examples of an event with two sides",
+        on: "2026-12-07",
+    },
+    draw(t: Theme) {
+        const s: string[] = [];
+        const events = [
+            { title: "Handing over $100", a: ["You", "wallet: -100"], b: ["Them", "wallet: +100"] },
+            {
+                title: "Hiring a person",
+                a: ["Company", "employees: +1"],
+                b: ["Person", "employer: set"],
+            },
+            { title: "Eating a cake", a: ["Cake", "cakes: -1"], b: ["You", "eaten: +1"] },
+        ];
+        events.forEach((e, i) => {
+            const x = 60 + i * 800;
+            s.push(rect(x, 60, 680, 480, { fill: t.panel }));
+            s.push(text(x + 340, 124, e.title, { size: 36, fill: t.text, weight: 700 }));
+            [e.a, e.b].forEach(([who, change], k) => {
+                const cx = x + 40 + k * 320;
+                s.push(rect(cx, 170, 280, 150, { fill: t.card }));
+                s.push(text(cx + 140, 232, who, { size: 28, fill: t.accent, weight: 700 }));
+                s.push(text(cx + 140, 282, change, { size: 24, fill: t.text, font: MONO }));
+            });
+            s.push(line(x + 180, 320, x + 180, 352, t.line, 4));
+            s.push(line(x + 500, 320, x + 500, 352, t.line, 4));
+            s.push(line(x + 180, 352, x + 500, 352, t.line, 4));
+            s.push(
+                text(x + 340, 410, "one event, two sides", {
+                    size: 26,
+                    fill: t.accent,
+                    weight: 600,
+                }),
+            );
+            s.push(text(x + 340, 480, "both change together", { size: 24, fill: t.muted }));
+        });
+        s.push(
+            text(
+                60,
+                640,
+                "In a database, each side is a separate record, so a program can update one side and forget the other.",
+                { size: 28, fill: t.text, anchor: "start" },
+            ),
+        );
+        s.push(
+            text(60, 696, "A transaction makes both sides change, or neither.", {
+                size: 28,
+                fill: t.text,
+                weight: 700,
+                anchor: "start",
+            }),
+        );
+        return svg(transactionTwoSides, t, s.join(""));
+    },
+};
+
+export default [dataModelShapes, transactionCommitRollback, campsiteQuery, transactionTwoSides];
