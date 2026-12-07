@@ -1,0 +1,363 @@
+---
+position: 3
+title: AWS, Azure and Google Cloud
+description: "Prepare Amazon EKS, Azure Kubernetes Service or Google Kubernetes Engine for the SurrealDB operator: the object store and its credentials without stored keys, the StorageClass for the commit log, the zones, and the network access that a SurrealDS group needs on each cloud."
+---
+
+# Run the operator on AWS, Azure and Google Cloud
+
+<Since v="v4.0.0" />
+
+This page lists what to set up on Amazon EKS, Azure Kubernetes Service (AKS) or Google Kubernetes Engine (GKE) before you [deploy SurrealDS with the Kubernetes operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator). For each cloud, it gives the object store, the credentials for it, the StorageClass for the commit log volumes, the zones and the network access.
+
+| | Amazon EKS | Azure AKS | Google GKE |
+| --- | --- | --- | --- |
+| Object store | Amazon S3, with `s3.kind: s3` | Azure Blob Storage, with `s3.kind: azure` | Not supported. See [Object store on GKE](#object-store-on-gke). |
+| Credentials without a stored key | EKS Pod Identity, or IAM roles for service accounts | Microsoft Entra Workload ID | - |
+| Commit log volumes | Amazon EBS `gp3` | Azure Premium SSD | Persistent Disk or Hyperdisk |
+| Zones | Worker nodes in three Availability Zones | A node pool in zones `1`, `2` and `3` | A regional cluster |
+
+## On every cloud
+
+- **Keep the cluster and the object store in one region.** SurrealDS nodes read from and write to the object store all the time. A store in another region adds latency and data transfer costs.
+- **Use three zones.** Run Kubernetes nodes in at least three zones of the region, so that each node of a three-node group gets its own zone. EKS, AKS and GKE set the `topology.kubernetes.io/zone` label on their nodes.
+- **Use a StorageClass that waits for the pod.** A block volume on each of these clouds belongs to one zone, and a pod can use only a volume in its own zone. Each section below gives a StorageClass with `volumeBindingMode: WaitForFirstConsumer` and `allowVolumeExpansion: true`.
+- **Give each group its own ServiceAccount.** When the nodes get cloud credentials from a workload identity, set `spec.serviceAccountName` to a name that only this group uses, and bind the identity to that name. Groups that do not set a name share the ServiceAccount `surrealdb-sa` in their namespace.
+- **Set up the identity before you create the `SurrealDS` resource.** EKS and AKS add the credential settings to a pod when Kubernetes creates the pod.
+- **Set a CPU limit.** A node counts the cores of its CPU limit for the licence. Without a limit, it counts every core of the instance, and it does not start on an instance with more cores than the per-node limit of your licence. See [How a node counts its cores](/docs/operate/enterprise/product/licensing#how-a-node-counts-its-cores).
+- **Allow outbound HTTPS to `api.keygen.sh`** for a licence key. For nodes without outbound internet access, use a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file).
+- **Keep every object readable.** Do not add a lifecycle rule that deletes objects under the group's prefix, or that moves them to a tier that needs a restore before a read, such as S3 Glacier Deep Archive or the Azure archive tier.
+- **Use either CPU architecture.** The operator and SurrealDB Enterprise images are published for `linux/amd64` and `linux/arm64`, so the nodes can run on AWS Graviton, Azure Cobalt or Google Axion instances.
+
+### Reach the group from outside the cluster
+
+The client Service `surrealdb-<name>` is a `ClusterIP` Service, so only the cluster can reach it. To connect from other networks, publish it through a Gateway with [`spec.routes`](/docs/operate/enterprise/product/surrealds/kubernetes-operator#publish-the-group-through-a-gateway), or create a Service of type `LoadBalancer` that selects the group's pods:
+
+```yaml title="surrealds-lb.yaml"
+apiVersion: v1
+kind: Service
+metadata:
+  name: surrealds-lb
+  namespace: surrealds
+  annotations:
+    # Add the internal load balancer annotations for your cloud from the table below.
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: surrealdb
+    app.kubernetes.io/instance: surrealds
+    surreal.cloud/component: surrealds
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+```
+
+Set `app.kubernetes.io/instance` to the name of your `SurrealDS` resource. The load balancer sends traffic only to nodes that are ready, as the client Service does.
+
+Port 8000 does not encrypt traffic. Keep the load balancer internal to your network, or put a load balancer that terminates TLS in front of the group.
+
+| Cloud | Annotations for an internal load balancer |
+| --- | --- |
+| EKS, with the AWS Load Balancer Controller | `service.beta.kubernetes.io/aws-load-balancer-type: external`, `service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip` and `service.beta.kubernetes.io/aws-load-balancer-scheme: internal` |
+| AKS | `service.beta.kubernetes.io/azure-load-balancer-internal: "true"` |
+| GKE | `networking.gke.io/load-balancer-type: "Internal"` |
+
+## Amazon EKS
+
+### Create the bucket
+
+Create an S3 general purpose bucket in the region of the cluster. Amazon S3 supports the conditional writes that SurrealDS needs. Keep S3 Block Public Access on.
+
+The default bucket encryption, SSE-S3, needs no extra permissions. If the bucket encrypts with a customer managed AWS KMS key, also allow `kms:Decrypt` and `kms:GenerateDataKey` on that key in the policy below.
+
+### Create the IAM policy
+
+The SurrealDS nodes list, read, write and delete objects. Save this policy as `surrealds-s3-policy.json`, with your bucket name and the prefix that you set in `s3.prefix`:
+
+```json title="surrealds-s3-policy.json"
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::<your-bucket>"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::<your-bucket>/surrealds/*"
+    }
+  ]
+}
+```
+
+```bash
+aws iam create-policy --policy-name surrealds-s3 --policy-document file://surrealds-s3-policy.json
+```
+
+### Give the SurrealDS nodes an IAM role
+
+Use EKS Pod Identity or IAM roles for service accounts (IRSA). With either one, the nodes need no access keys, so leave out `credentialsSecretRef`. The examples use the namespace `surrealds` and the ServiceAccount `surrealds`.
+
+#### EKS Pod Identity
+
+The cluster needs the Amazon EKS Pod Identity Agent add-on. Save this trust policy as `pod-identity-trust.json`:
+
+```json title="pod-identity-trust.json"
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "pods.eks.amazonaws.com" },
+      "Action": ["sts:AssumeRole", "sts:TagSession"]
+    }
+  ]
+}
+```
+
+Create the role, and associate it with the group's ServiceAccount:
+
+```bash
+aws iam create-role --role-name surrealds --assume-role-policy-document file://pod-identity-trust.json
+aws iam attach-role-policy --role-name surrealds --policy-arn arn:aws:iam::<account-id>:policy/surrealds-s3
+aws eks create-pod-identity-association --cluster-name <cluster> \
+  --namespace surrealds --service-account surrealds \
+  --role-arn arn:aws:iam::<account-id>:role/surrealds
+```
+
+In the `SurrealDS` resource, name the ServiceAccount:
+
+```yaml
+spec:
+  serviceAccountName: surrealds
+  shale:
+    s3:
+      bucket: <your-bucket>
+      prefix: surrealds
+      region: <your-region>
+```
+
+#### IAM roles for service accounts
+
+The cluster needs an IAM OIDC provider. Find the cluster's provider name, which is its issuer URL without `https://`:
+
+```bash
+aws eks describe-cluster --name <cluster> --query 'cluster.identity.oidc.issuer' --output text | sed 's|https://||'
+```
+
+Save this trust policy as `irsa-trust.json`, with that provider name in place of `<oidc-provider>`:
+
+```json title="irsa-trust.json"
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Federated": "arn:aws:iam::<account-id>:oidc-provider/<oidc-provider>" },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "<oidc-provider>:sub": "system:serviceaccount:surrealds:surrealds",
+          "<oidc-provider>:aud": "sts.amazonaws.com"
+        }
+      }
+    }
+  ]
+}
+```
+
+```bash
+aws iam create-role --role-name surrealds --assume-role-policy-document file://irsa-trust.json
+aws iam attach-role-policy --role-name surrealds --policy-arn arn:aws:iam::<account-id>:policy/surrealds-s3
+```
+
+In the `SurrealDS` resource, name the ServiceAccount and annotate it with the role:
+
+```yaml
+spec:
+  serviceAccountName: surrealds
+  serviceAccountAnnotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::<account-id>:role/surrealds
+  shale:
+    s3:
+      bucket: <your-bucket>
+      prefix: surrealds
+      region: <your-region>
+```
+
+### Create the StorageClass
+
+The cluster needs the Amazon EBS CSI driver add-on, with its IAM permissions.
+
+```yaml title="surrealds-gp3.yaml"
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: surrealds-gp3
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+```
+
+In EKS Auto Mode, set `provisioner: ebs.csi.eks.amazonaws.com` instead. Set `spec.shale.volumeClaimTemplate.storageClassName` to `surrealds-gp3`.
+
+### Spread the worker nodes over zones
+
+Put the worker nodes in subnets in at least three Availability Zones. With the Cluster Autoscaler, use one managed node group for each zone. The autoscaler can then add a node in the zone that a pending pod and its volume need. Karpenter reads the zone of a pod's volume itself.
+
+### Network access
+
+- **Licence check.** Nodes in private subnets reach `api.keygen.sh` through a NAT gateway.
+- **Object store traffic.** Add a gateway VPC endpoint for Amazon S3 to the cluster's VPC. Traffic to S3 then does not go through the NAT gateway, which charges for each gigabyte that it processes.
+- **Clients.** For an internal Network Load Balancer, install the AWS Load Balancer Controller and use the annotations in [Reach the group from outside the cluster](#reach-the-group-from-outside-the-cluster).
+
+## Azure AKS
+
+### Create the storage account and container
+
+Create a general-purpose v2 storage account in the region of the cluster, with zone-redundant storage (ZRS). Locally redundant storage (LRS) keeps all copies of the data in one data centre, so a zone failure that the group survives can still stop its object store.
+
+```bash
+az storage account create -g <resource-group> -n <storage-account> -l <region> \
+  --sku Standard_ZRS --kind StorageV2 --allow-blob-public-access false
+az storage container-rm create -g <resource-group> --storage-account <storage-account> -n surrealds
+```
+
+Set `s3.bucket` to the container name and `s3.account` to the storage account name.
+
+### Give the SurrealDS nodes a workload identity
+
+Microsoft Entra Workload ID lets the SurrealDS nodes use a managed identity without a stored key. Turn it on for the cluster, and read the cluster's OIDC issuer:
+
+```bash
+az aks update -g <resource-group> -n <cluster> --enable-oidc-issuer --enable-workload-identity
+ISSUER=$(az aks show -g <resource-group> -n <cluster> --query oidcIssuerProfile.issuerUrl -o tsv)
+```
+
+Create a managed identity, trust the group's ServiceAccount, and give the identity access to the container:
+
+```bash
+az identity create -g <resource-group> -n surrealds
+CLIENT_ID=$(az identity show -g <resource-group> -n surrealds --query clientId -o tsv)
+PRINCIPAL_ID=$(az identity show -g <resource-group> -n surrealds --query principalId -o tsv)
+az identity federated-credential create -g <resource-group> --identity-name surrealds -n surrealds \
+  --issuer "$ISSUER" --subject system:serviceaccount:surrealds:surrealds \
+  --audience api://AzureADTokenExchange
+ACCOUNT_ID=$(az storage account show -g <resource-group> -n <storage-account> --query id -o tsv)
+az role assignment create --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
+  --role "Storage Blob Data Contributor" \
+  --scope "$ACCOUNT_ID/blobServices/default/containers/surrealds"
+echo "$CLIENT_ID"
+```
+
+A new role assignment can take a few minutes to take effect. In the `SurrealDS` resource, label the pods, name the ServiceAccount, and annotate it with the identity's client ID. Leave out `credentialsSecretRef`.
+
+```yaml
+spec:
+  serviceAccountName: surrealds
+  extraPodLabels:
+    azure.workload.identity/use: "true"
+  serviceAccountAnnotations:
+    azure.workload.identity/client-id: <client-id>
+  shale:
+    s3:
+      kind: azure
+      bucket: surrealds
+      prefix: surrealds
+      account: <storage-account>
+```
+
+### Create the StorageClass
+
+```yaml title="surrealds-premium.yaml"
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: surrealds-premium
+provisioner: disk.csi.azure.com
+parameters:
+  skuName: Premium_LRS
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+```
+
+Premium SSD attaches only to VM sizes that support premium storage. These sizes have an `s` in their name, such as `Standard_D8s_v5`. Set `spec.shale.volumeClaimTemplate.storageClassName` to `surrealds-premium`.
+
+### Spread the node pool over zones
+
+Create the node pool in availability zones. You can set the zones of a node pool only when you create it, and not every Azure region has availability zones.
+
+```bash
+az aks nodepool add -g <resource-group> --cluster-name <cluster> -n surrealds \
+  --zones 1 2 3 --node-count 3 --node-vm-size Standard_D8s_v5
+```
+
+The nodes get zone labels such as `<region>-1`. With the cluster autoscaler, one node pool for each zone lets the autoscaler add a node in the zone that a pending pod and its volume need.
+
+### Network access
+
+- **Licence check.** If an Azure Firewall or a network virtual appliance controls outbound traffic, allow `api.keygen.sh` on port 443.
+- **Object store traffic.** To keep traffic to the storage account on your virtual network, add a private endpoint for the account's `blob` service.
+- **Clients.** For an internal load balancer, use the annotation in [Reach the group from outside the cluster](#reach-the-group-from-outside-the-cluster).
+
+## Google GKE
+
+### Object store on GKE
+
+The operator's object store kinds are `s3` and `azure`. It cannot use Google Cloud Storage as the object store. To run a group on GKE, use an S3-compatible store that supports conditional writes with the `If-Match` and `If-None-Match` headers. Set its URL in `s3.endpoint`, and put its keys in the credentials Secret. [Contact SurrealDB](https://surrealdb.com/contact) to plan a deployment on GKE.
+
+### Create the StorageClass
+
+The Compute Engine Persistent Disk CSI driver is on by default in GKE.
+
+```yaml title="surrealds-pd.yaml"
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: surrealds-pd
+provisioner: pd.csi.storage.gke.io
+parameters:
+  type: pd-balanced
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+```
+
+Use `type: pd-ssd` for more operations per second for each gigabyte. Some machine series, such as C4 and N4, attach only Hyperdisk volumes. For those, use `type: hyperdisk-balanced`. Set `spec.shale.volumeClaimTemplate.storageClassName` to the name of your class.
+
+### Spread the nodes over zones
+
+Create a regional cluster. Its node pools put nodes in each zone of the cluster. In a regional cluster, `--num-nodes` is the number of nodes in each zone, so this command creates three nodes:
+
+```bash
+gcloud container clusters create <cluster> --region <region> \
+  --num-nodes 1 --machine-type n2-standard-8
+```
+
+A zonal cluster with `--node-locations` in three zones also works.
+
+### Network access
+
+- **Licence check.** Nodes without external IP addresses reach `api.keygen.sh` through Cloud NAT.
+- **Clients.** For an internal passthrough Network Load Balancer, use the annotation in [Reach the group from outside the cluster](#reach-the-group-from-outside-the-cluster).
+- **Gateway timeouts.** If you publish the group with `spec.routes` through a GKE Gateway, the load balancer closes each WebSocket connection when the backend service timeout ends, whether the connection is idle or not. The default timeout is 30 seconds. Raise it with a `GCPBackendPolicy` for the client Service:
+
+```yaml title="surrealds-backend-policy.yaml"
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: surrealds
+  namespace: surrealds
+spec:
+  default:
+    timeoutSec: 3600
+  targetRef:
+    group: ""
+    kind: Service
+    name: surrealdb-surrealds
+```
