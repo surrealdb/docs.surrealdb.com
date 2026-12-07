@@ -1,7 +1,7 @@
-import { Anchor, Box, Group, Tabs, Tooltip, UnstyledButton } from "@mantine/core";
+import { Anchor, Box, Code, Group, Tabs, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { Icon, iconArrowRight, iconCheck, iconCopy } from "@surrealdb/ui";
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { AgentBrand } from "~/components/AgentBrand";
 import { AGENTS, SETUP_PROMPT, SKILLS_COMMAND } from "~/utils/agents";
 import { trackEvent, trackSetupPromptCopy } from "~/utils/analytics";
@@ -13,33 +13,55 @@ const COPIED_TIMEOUT = 2000;
 /** Matches the URLs in the prompt, so they can be drawn in the accent colour. */
 const URL_PATTERN = /(https?:\/\/[^\s)]+[^\s).,])/g;
 
-/** The agents whose marks the card's foot shows, as a hint of the full list. */
-const FOOT_AGENTS = AGENTS.slice(0, 5);
-
-interface CardTab {
-    value: "prompt" | "skills";
-    label: string;
+/** One thing the card can show: the prompt, the skills command, or an agent's setup. */
+interface CardEntry {
+    value: string;
     text: string;
+    /** Wraps the text to the card. Code scrolls instead. */
+    prose?: boolean;
+    /** A line under the text, with backticks around inline code. */
+    caption?: string;
     cta: string;
+    /** The foot's link while this entry is on screen. */
+    link: { href: string; label: string };
 }
 
-const TABS: CardTab[] = [
+const GENERAL_LINK = { href: "/docs/agents", label: "Setup for each agent" };
+
+/** The two entries named by the tabs at the top of the card. */
+const TAB_ENTRIES: (CardEntry & { label: string })[] = [
     {
         value: "prompt",
         label: "Agent prompt",
         text: SETUP_PROMPT,
+        prose: true,
         cta: "docs_home_agent_prompt_copy",
+        link: GENERAL_LINK,
     },
     {
         value: "skills",
         label: "Agent skills",
         text: SKILLS_COMMAND,
+        caption: "Installs SurrealDB's Agent Skills into any agent that reads skills.",
         cta: "docs_home_agent_skills_copy",
+        link: GENERAL_LINK,
     },
 ];
 
+/** One entry per agent, chosen by its mark at the foot of the card. */
+const AGENT_ENTRIES: (CardEntry & { name: string })[] = AGENTS.map((agent) => ({
+    value: agent.id,
+    name: agent.name,
+    text: agent.setup.code,
+    caption: agent.setup.where,
+    cta: "docs_home_agent_config_copy",
+    link: { href: `/docs/agents/${agent.id}`, label: `Full ${agent.name} setup` },
+}));
+
+const ENTRIES: CardEntry[] = [...TAB_ENTRIES, ...AGENT_ENTRIES];
+
 /** Draws `text` with each URL in the accent colour. */
-function withUrls(text: string) {
+function withUrls(text: string): ReactNode {
     return text.split(URL_PATTERN).map((part, index) =>
         index % 2 === 1 ? (
             <span
@@ -54,33 +76,53 @@ function withUrls(text: string) {
     );
 }
 
-function reportCopy(tab: CardTab) {
-    if (tab.value === "prompt") {
+/** Draws `text` with each backticked span as inline code. */
+function withCode(text: string): ReactNode {
+    return text
+        .split("`")
+        .map((part, index) =>
+            index % 2 === 1 ? (
+                <Code key={index}>{part}</Code>
+            ) : (
+                <Fragment key={index}>{part}</Fragment>
+            ),
+        );
+}
+
+function reportCopy(entry: CardEntry) {
+    if (entry.value === "prompt") {
         trackSetupPromptCopy();
         return;
     }
 
-    trackEvent("install_copy", { method: "agent_skills", page: window.location.pathname });
+    trackEvent("install_copy", {
+        method: entry.value === "skills" ? "agent_skills" : `mcp_config_${entry.value}`,
+        page: window.location.pathname,
+    });
 }
 
 /**
  * The setup prompt beside the home page's title: the shortest route into
  * SurrealDB, which works in any coding agent. A second tab holds the Agent
- * Skills install command, and the foot links to each agent's own steps.
+ * Skills install command, and each agent's mark at the foot switches the card
+ * to that agent's own configuration, for a reader who would rather set it up
+ * without a prompt.
  */
 export function HomeAgentCard() {
-    const [value, setValue] = useState<CardTab["value"]>("prompt");
+    const [value, setValue] = useState("prompt");
     const clipboard = useClipboard({ timeout: COPIED_TIMEOUT });
-    const active = TABS.find((tab) => tab.value === value) ?? TABS[0];
+    const active = ENTRIES.find((entry) => entry.value === value) ?? ENTRIES[0];
+
+    function select(next: string) {
+        setValue(next);
+        clipboard.reset();
+    }
 
     return (
         <Box className={classes.agent}>
             <Tabs
                 value={active.value}
-                onChange={(next) => {
-                    setValue(next as CardTab["value"]);
-                    clipboard.reset();
-                }}
+                onChange={(next) => next && select(next)}
                 classNames={{ list: classes.agentList, tab: classes.agentTab }}
             >
                 <Group
@@ -89,12 +131,12 @@ export function HomeAgentCard() {
                     wrap="nowrap"
                 >
                     <Tabs.List>
-                        {TABS.map((tab) => (
+                        {TAB_ENTRIES.map((entry) => (
                             <Tabs.Tab
-                                key={tab.value}
-                                value={tab.value}
+                                key={entry.value}
+                                value={entry.value}
                             >
-                                {tab.label}
+                                {entry.label}
                             </Tabs.Tab>
                         ))}
                     </Tabs.List>
@@ -120,17 +162,21 @@ export function HomeAgentCard() {
                         </UnstyledButton>
                     </Tooltip>
                 </Group>
-                {TABS.map((tab) => (
+                {ENTRIES.map((entry) => (
                     <Tabs.Panel
-                        key={tab.value}
-                        value={tab.value}
+                        key={entry.value}
+                        value={entry.value}
                     >
                         <Box
                             component="pre"
                             className={classes.agentText}
+                            data-prose={entry.prose || undefined}
                         >
-                            {withUrls(tab.text)}
+                            {entry.prose ? withUrls(entry.text) : entry.text}
                         </Box>
+                        {entry.caption && (
+                            <Text className={classes.agentCaption}>{withCode(entry.caption)}</Text>
+                        )}
                     </Tabs.Panel>
                 ))}
             </Tabs>
@@ -138,26 +184,36 @@ export function HomeAgentCard() {
                 className={classes.agentFoot}
                 justify="space-between"
                 wrap="nowrap"
+                gap="sm"
             >
                 <Group
-                    gap={6}
+                    gap={2}
                     wrap="nowrap"
-                    aria-hidden
+                    role="group"
+                    aria-label="Set up a specific agent"
                 >
-                    {FOOT_AGENTS.map((agent) => (
-                        <AgentBrand
-                            key={agent.id}
-                            agent={agent.id}
-                            size={16}
-                        />
+                    {AGENT_ENTRIES.map((entry) => (
+                        <UnstyledButton
+                            key={entry.value}
+                            className={classes.agentMark}
+                            aria-label={entry.name}
+                            aria-pressed={entry.value === active.value}
+                            title={entry.name}
+                            onClick={() => select(entry.value)}
+                        >
+                            <AgentBrand
+                                agent={entry.value}
+                                size={16}
+                            />
+                        </UnstyledButton>
                     ))}
                 </Group>
                 <Anchor
-                    href="/docs/agents"
+                    href={active.link.href}
                     underline="never"
                     className={classes.moreLink}
                 >
-                    Setup for each agent
+                    {active.link.label}
                     <Icon
                         path={iconArrowRight}
                         size="sm"
