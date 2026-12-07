@@ -1126,7 +1126,8 @@ through `SEGMENTS` in that file.
    a page between two others, add one to the position of every sibling after
    it, `__category.json` folders included, instead of using a fraction such as
    `5.5`.
-4. Never name a file after the folder it sits in. `authentication/authentication`
+4. The title of a folder's landing page contains the folder's label in the menu, which is the `title` in its `__category.json`. The page title may extend the label so that it stands alone in a browser tab or a search result (`Python` and `Python SDK`, `Graph` and `Graph model`), but it may not replace it: a reader who opens `Database basics` and finds a page titled `What is a database` cannot tell the two belong together. A menu label may drop a word that its parent already supplies, and the page title keeps it.
+5. Never name a file after the folder it sits in. `authentication/authentication`
    says the same word twice in the URL and reads as a mistake; if the page is the
    folder's landing page it is `index`, and otherwise it is named after itself.
 
