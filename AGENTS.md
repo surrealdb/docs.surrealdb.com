@@ -21,6 +21,12 @@ bun run check:staleness # list pages whose content has not changed for 180 days
 bun run check:search-text # check that the search crawler extracts every page's text
 bun run check:sdk-snippets # check that the docs home page language tabs still match the quickstarts
 bun run check:sdk-parity # check that the SDK concept pages share their addresses
+bun run check:latest    # fail on a change marked Latest outside the latest-main branch
+bun run check:js-snippets # type-check the JavaScript SDK examples against the SDK's types
+bun run check:python-snippets # type-check the Python SDK examples against the SDK
+bun run check:go-snippets # compile the Go SDK examples against the SDK
+bun run check:rust-snippets # type-check the Rust SDK examples against the SDK
+bun run check:php-snippets # analyse the PHP SDK examples against the SDK
 ```
 
 Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
@@ -184,6 +190,7 @@ meaning has to be memorised, not about verbs that take a particle.
 Two rules the tables cannot express:
 
 - **Do not use a physical-action verb metaphorically.** Write "use X when…", not "reach for X when…".
+- **Do not give software wants or beliefs.** Write "a query uses a capability", "the API takes the month first" and "read security before an application that holds user data goes live", not "a query wants to use", "the API wants" or "anything that holds user data wants security". Technical verbs such as `rejects` and `expects` are fine, because they describe what the software checks.
 - **Do not trade one tic for another.** `worth X-ing` is what tends to appear once bare imperatives are removed, turning "Look at the values" into "The values are worth a look". Both are avoidable: "The values here are strings, a number, an array and a date."
 
 None of this asks for formal or robotic prose. Ordinary, concise English with
@@ -346,6 +353,25 @@ the most specialised, so a reader who stops early has read what they are most
 likely to need. The opening paragraph, `Requirements` and syntax stay at the
 top, and `See also` or related-pages lists stay at the end.
 
+A page that does not teach a concept, such as a hub, an index or an overview,
+has no difficulty to climb, so its sections go in order of how directly they
+answer the page's own question. The test for each heading is whether "this is
+part of <the page's title>" is true. A section for which it is false is about
+a different subject, such as the other products on a section hub: it goes last,
+under `## Related sections` on a hub, and under `## See also` on any other
+page. The same test catches an off-topic section in the middle of a guide or
+reference page, such as a "Coming from X" note ahead of the sections every
+reader needs. A section that gives the route for a reader with a task, such as
+where to start, is the page's task menu and stays directly under the opening
+paragraph. A decision at the end that recaps the sections above it, such as a
+table of when to use each mode, depends on them and stays after them. A choice
+between this page's route and another one, such as "When to use MCP or the SDK
+instead", is about a different subject and goes last.
+
+**Next steps.** A `## Next steps` section is for a different task that follows from the page: install, then connect, then sign in. A list of related reading is `## See also`, and a list of the page's own children is the task menu under the opening paragraph. A concept page needs neither at its foot, because Previous and Next and the sidebar already lead on, and a link the body already made is not repeated.
+
+**See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
+
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
 are on a version that has it. A new feature that is now the recommended way to
@@ -374,6 +400,19 @@ list." Where a sentence already gives the version ("From 3.3.0 a server started
 on it…", "…are new in SurrealDB 3.1"), it needs no badge as well. An inline
 mention such as "[`.expect()`](…) (from SurrealDB 3.1)" takes the same plain
 form, never a badge in brackets.
+
+**Changes that are not released yet.** A change documented before its release is
+marked `Latest` instead of a guessed version, because which release a change
+reaches is known only when that release is out: a patch release is built from a
+`releases/x.y` branch and holds the fixes backported there, not everything on
+`main`. The marker is `<Since v="Latest" />`, which renders as "Unreleased", or
+the words "From SurrealDB Latest" and "Before Latest" in a sentence, and it
+belongs on the long-running `latest-main` branch only. `bun run check:latest`
+fails on any other branch and lists the markers on that one, and `--list`
+prints them anywhere. After a release, run each marked change on the released
+binary, then replace `Latest` with the version it shipped in and send those
+changes in a pull request of their own. A change that did not ship keeps its
+marker.
 
 **Version tabs.** Where `<Tabs>` holds one tab per version, the newest version
 comes first, because the first tab is the one shown and the newest release is
@@ -687,9 +726,9 @@ worth knowing before a sweep. A section `index.mdx` is a landing page, not a
 stray. The five hub pages in the root `index` collection are hardcoded as
 top-nav hrefs in `nav.ts`, so folding one puts the label back to naming a page
 that does not exist. A folder's only `overview.mdx` is its landing page under
-another name. And a short page can be a deliberate peer in a set: `cloud` and
-`sandbox` are two of the ways to run SurrealDB, listed beside `docker` and
-`in-memory`, so folding them removes options from a comparison. What is left
+another name. And a short page can be a deliberate peer in a set: `cloud` is one of
+the ways to run SurrealDB, listed beside `docker` and `in-memory`, so folding
+it removes an option from a comparison. What is left
 after those is roughly a third of the flagged pages.
 
 Length on its own is not a reason to split. A reference index - every
@@ -698,6 +737,10 @@ one page on purpose: a reader scanning it can search within it, and an agent
 fetches it once. Splitting it means guessing which of five pages holds
 `SURREAL_HTTP_MAX_SQL_BODY_SIZE`. Split when a page has stopped being about one
 thing, not when it passes a word count.
+
+**Long pages carry a task menu.** A page of 3,000 words or more of prose gets a short table that maps the tasks readers arrive with to the sections that answer them: one row for each task, with the task in the reader's words, the form or clause that does it, and a link to its section. Write the rows from the questions readers ask, not from the headings in order, because the page aside already lists the headings. Where the menu goes depends on what a reader came to do. On most pages it goes directly under the opening paragraph, before the first `##`, as on the `RELATE` page, because a reader who arrives with a task wants the route to it first. On a page that opens with an index to scan for a name, such as a list of functions or operators, the reader who knows the name should reach it at once, and one who has scrolled past the index is browsing, so the menu goes in a `## Common tasks` section directly after the index. A first section that is itself the menu, or an opening table of the page's own options as on the environment variables page, counts. Simulated readers lost the `DEFINE FIELD`, `RELATE` and HTTP protocol pages across four to six unrelated questions each, and found the section by name once they had been pointed at it. A page over 6,000 words also needs a reason to stay one page: a reference index that readers search within is one, a page that has stopped being about one thing is not. `bun run check:content` warns when a page that a change touches is over 3,000 words and has no task table before its second `##` or in a `## Common tasks` section.
+
+**A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
 
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
@@ -888,7 +931,7 @@ bun run generate:cli-history
 
 `scripts/cli-history/generate.ts` reads every release tag of a local clone of surrealdb/surrealdb (`~/surrealdb`, or `SURREALDB_REPO`) with git only, takes release dates from `gh release list`, and writes `public/cli-history/data.json`, with its intermediate files in `generated/cli-history`. A run over all tags takes under a minute. Then update the version the page names as its latest, which appears in its `description`, its opening paragraph and its scope section. Check the diff of `data.json` before committing: a new tag should add a tag entry and extend or close ranges, and an unexpected swing in the counts the script prints usually means a source file moved and the extractor needs a new path.
 
-`bun run check:cli-reference`, which CI also runs, compares the pages with the newest stable release in `data.json`. Every `SURREAL_` variable in that release needs a row on the environment variables page, every row must name a variable some release has had, or carry a `<Since>` badge that names a version newer than that release, in which case the check lists it as waiting and looks at it once that version is tagged, a row for a variable the release no longer has must give a version in the row or in its section's opening, and a numeric default must match the source. Every flag must be mentioned on its command's page. A variable or flag that is not a setting for users, such as one read at compile time, one only debug builds read, or a hidden flag, goes in `INTERNAL` or `HIDDEN_FLAGS` in `scripts/check-cli-reference.ts` with the reason. Every other setting is documented: there is no list for settings still to write up, so after regenerating the data for a new release, run the check and write a row for each new setting it reports in the same change. Take the description and default from the setting's doc comment at that tag, and add a `<Since>` badge with the version it first appeared in.
+`bun run check:cli-reference`, which CI also runs, compares the pages with the newest stable release in `data.json`. Every `SURREAL_` variable in that release needs a row on the environment variables page, every row must name a variable some release has had, or carry a `<Since>` badge that names a version newer than that release, or `Latest`, in which case the check lists it as waiting and looks at it once that version is tagged, a row for a variable the release no longer has must give a version in the row or in its section's opening, and a numeric default must match the source. Every flag must be mentioned on its command's page. A variable or flag that is not a setting for users, such as one read at compile time, one only debug builds read, or a hidden flag, goes in `INTERNAL` or `HIDDEN_FLAGS` in `scripts/check-cli-reference.ts` with the reason. Every other setting is documented: there is no list for settings still to write up, so after regenerating the data for a new release, run the check and write a row for each new setting it reports in the same change. Take the description and default from the setting's doc comment at that tag, and add a `<Since>` badge with the version it first appeared in.
 
 When a page documents a setting as added, removed or changed in a version that is already tagged, check that the chart agrees. A setting that is documented on a branch for an unreleased version, such as `3.4` for 4.0, goes into the chart once that version is tagged.
 
@@ -1068,6 +1111,17 @@ cover the same thing, so that most pages still switch to the home page. When a
 paired page moves, update its path there; `bun run check:links` fails on a
 pair that names no page.
 
+Previous and Next at the foot of a page follow one reading order over both
+products, built by `adjacentPages` in `src/utils/page-sequence.ts`. It lists the
+pages of each sidebar in sidebar order, section by section in the order of the
+top bar (Get started, Learn, Integrate, Operate, Reference, each section
+starting at its hub page), the database docs first and then Agent Memory. The
+last page of Agent Memory leads back to `/docs`, and the first page has no
+Previous. A link that crosses into another part says where it goes, such as
+`Next - Integrate`. A page that no sidebar lists, such as a hidden page, uses
+the neighbours in its own collection's sidebar. A new section joins the order
+through `SEGMENTS` in that file.
+
 ### Adding content
 
 1. Create a `.md` or `.mdx` file in the appropriate `src/content/<collection>/` folder.
@@ -1079,7 +1133,8 @@ pair that names no page.
    a page between two others, add one to the position of every sibling after
    it, `__category.json` folders included, instead of using a fraction such as
    `5.5`.
-4. Never name a file after the folder it sits in. `authentication/authentication`
+4. The title of a folder's landing page contains the folder's label in the menu, which is the `title` in its `__category.json`. The page title may extend the label so that it stands alone in a browser tab or a search result (`Python` and `Python SDK`, `Graph` and `Graph model`), but it may not replace it: a reader who opens `Database basics` and finds a page titled `What is a database` cannot tell the two belong together. A menu label may drop a word that its parent already supplies, and the page title keeps it.
+5. Never name a file after the folder it sits in. `authentication/authentication`
    says the same word twice in the URL and reads as a mistake; if the page is the
    folder's landing page it is `index`, and otherwise it is named after itself.
 
@@ -1168,9 +1223,13 @@ every component in that file.
 | `<SurrealistMini query="…" />`   | Runnable query embed of a live editor.                        |
 | `<DemoEmbed pages={[…]} />`      | A page from `public/` in a frame, such as a showcase demo.    |
 | `<Details summary="…">`         | A block, such as a long example, closed under a summary line. |
+| `<QueryMethods />`               | Cards for the ways to query SurrealDB, from `src/utils/query-methods.ts`. |
+| `<SdkCards />`                   | Cards for the ten SDKs, from `src/utils/sdks.ts`.             |
 
 `<CodeWithOutput>` is absent from that table on purpose: `wrapOutputPairs` inserts
 it around an output pair while parsing, and no page writes it by hand.
+
+**A list that appears on several pages is one element.** The ways to query SurrealDB and the SDKs are each written once, in `src/utils/query-methods.ts` and `src/utils/sdks.ts`, and a page shows them with `<QueryMethods />` or `<SdkCards />`. A new SDK or wire protocol is one entry there, and every page that shows the list gains it. The raw `.md` endpoints render each as a bullet list, and `COMPONENT_LINKS` in `search/scripts/links.ts` counts their links in the link graph. A page does not copy the list by hand.
 
 > [!IMPORTANT]
 > Braced attribute values are parsed as **JSON**, not JavaScript. Object keys and
@@ -1362,6 +1421,22 @@ SELECT * FROM person;
 The result is written twice, once for the reader and once for the runner, and `bun run check:doc-tests` keeps the two in step. It fails when a test block has no config, and when a config expects a different value from the one its page shows. It compares values without regard to layout, so a value laid out over several lines in an `Output` fence matches the same value on one line in the config, and a generated record key matches any other. A config can also check a result in a way the page cannot show, such as `match = "$result.len() = 3"` for a result whose order varies, and the script leaves those alone.
 
 For a new example, write the example and its `Output` fence or `//-` lines, then run `bun run check:doc-tests --fix`, which writes a config from them. When an example changes, change its result in both places. When the script reports a disagreement on an example you did not touch, run the example: either the page or the config is out of date, and only running it tells you which. A block whose code calls `eval::` needs `[env.capabilities]` with `allow-eval-query = true`, which `--fix` adds.
+
+#### TypeScript and JavaScript examples
+
+The examples on the JavaScript SDK pages are checked as well. `bun run check:js-snippets` compiles each `ts`, `tsx`, `js` and `javascript` block as a module of its own against the types of the `docs-js-sdk` dependency, an alias of the release that the SDK pages call the latest. A block may use `db` without declaring it, and only the errors that point at the API are reported: a missing export or property, an argument of the wrong type, and the wrong number of arguments. CI runs it as a warning on the blocks that a change touches, and `--all` checks every block. A block that cannot compile on its own, such as one that is meant to be broken, takes `notest` in its info string (```` ```ts notest ````). When the SDK has a new release, bump `docs-js-sdk` and run the check with `--all`.
+
+#### Python examples
+
+The examples on the Python SDK pages are checked as well. `bun run check:python-snippets` places each `python` block inside an `async def`, so that a top-level `await` is valid, gives it a `db` that is a WebSocket connection of the SDK, and type-checks all of them with Pyright against the version pinned in `scripts/python-snippets/requirements.txt`. It reports a method, attribute or `from surrealdb import` name that the SDK does not have, an argument of the wrong type, a call with the wrong arguments, and Python that does not parse. It does not report a query result that has not been narrowed, a value that may be `None`, or a name that a fragment never defined. CI runs it as a warning on the blocks that a change touches, and `--all` checks every block. A signature such as `db.relate(from_, edge, to, data=...)` is not an example, so it takes `notest` in its info string (```` ```python title="Syntax" notest ````), as does a block that cannot run on its own, such as old code in a migration guide. When the SDK has a new release, change the pin and run the check with `--all`.
+
+#### Go and Rust examples
+
+The examples on the Go and Rust SDK pages are checked as well, with the compiler of each language. `bun run check:go-snippets` builds each `go` block as a package against the release pinned in `scripts/go-snippets/go.mod`, and `bun run check:rust-snippets` runs `cargo check` on each `rust` block against the release pinned in `scripts/rust-snippets/Cargo.toml`. A fragment that has no `package` line or no `fn main` is wrapped so that its statements and `await` are valid, and only the errors that point at the API are reported: a name, method or field the SDK does not have, the wrong number of arguments, or code that does not parse. A name that a fragment never declared is not reported. CI does not run them, because each needs a toolchain that the other checks do not. With `--remind` each only warns that a change touched an example on its pages or the SDK version it is pinned to, and the warning names the command to run locally. Run the one that matches the pages you changed and, after a change of the pinned version, run it with `--all`. They warn and never fail, and they report only the blocks that the change touched. A signature goes in a block titled `Syntax`, which is skipped, and a block that cannot compile on its own, such as old code in a migration guide, takes `notest` in its info string (```` ```rust notest ````). The first Rust run builds the SDK, which takes a few minutes. When an SDK has a new release, change the pin and run the check with `--all`.
+
+#### PHP examples
+
+The examples on the PHP SDK pages are checked as well. `bun run check:php-snippets` runs PHPStan on each `php` block against the release pinned in `scripts/php-snippets/composer.json`, in the `composer:2` Docker image. Each block is placed inside a function that takes a `Surreal $db`, and the `use` lines of the page's other blocks are added, because the examples have no opening tag and their imports may sit in another block. Only the errors that point at the API are reported: a class of the SDK that does not exist, a method, property or constant that a class does not have, an argument that is unknown or of the wrong type, the wrong number of arguments, and PHP that does not parse. An undefined variable, a placeholder class such as `MySerializer`, and a generic type that the SDK does not declare as covariant are not reported. CI does not run it, because it needs Docker. With `--remind` it only warns that a change touched an example on those pages or the pinned SDK version, and the warning names the command to run locally. Run it after you change an example and, after a change of the pinned version, with `--all`. It warns and never fails, and it reports only the blocks that the change touched. A signature goes in a block titled `Syntax`, `Constructor`, `Factories`, `Methods` or `Properties`, which is skipped, and a block that cannot run on its own, such as v1 code in a migration guide, takes `notest` in its info string (```` ```php notest ````). When the SDK has a new release, change the pin, run `composer update` in `scripts/php-snippets`, and run the check with `--all`.
 
 ### `<DemoEmbed>`
 

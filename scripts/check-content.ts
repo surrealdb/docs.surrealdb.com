@@ -31,6 +31,8 @@
  *   `surrealdb-version` group whose labels the version menu cannot match.
  * - **link-once**: a link repeated in the prose of a short page, or of one
  *   section of a long page.
+ * - **menu**: a page of 3,000 words or more with no task table, either before
+ *   its second `##` heading or in a `## Common tasks` section.
  *
  * Text in code fences, inline code and link targets is not read for the prose
  * rules. By default only lines the branch added or changed are checked, so
@@ -526,6 +528,9 @@ const RAW_HTML = /<iframe\b/i;
 /** Pages shorter than this link a target once. Longer pages may link it again in a later section. */
 const LONG_PAGE_WORDS = 1700;
 
+/** A page this long opens with a menu of the tasks readers arrive with. */
+const MENU_PAGE_WORDS = 3000;
+
 /** The text of a tag that starts on line `from`, up to its closing `>` or `limit` lines. */
 function tagText(lines: Line[], from: number, limit = 40): string {
     let text = "";
@@ -696,6 +701,52 @@ function checkComponents(file: string, lines: Line[]) {
     }
 }
 
+/**
+ * A long page needs a task menu: a table, or a card grid, before its second `##`
+ * heading, so a first section that is itself the menu passes, as does a page
+ * whose opening is a table of options. A page that opens with an index readers
+ * scan for a name, such as a list of functions, puts the menu in a `## Common
+ * tasks` section after the index, and a table in that section counts wherever it
+ * sits. The warning is for the page, so it is reported at the first heading and
+ * shows whenever the change touches the page at all.
+ */
+function checkMenu(file: string, lines: Line[]) {
+    const prose = lines.filter((l) => l.kind === "prose");
+    const words = prose.reduce((n, l) => n + mask(l.text).split(/\s+/).filter(Boolean).length, 0);
+    if (words < MENU_PAGE_WORDS) return;
+    const headings = prose.filter((l) => /^##\s/.test(l.text));
+    const first = headings[0];
+    if (!first) return;
+    const before = prose.filter((l) => l.number < (headings[1]?.number ?? Infinity));
+    const tasks = headings.findIndex((l) => /^##\s+Common tasks\s*$/i.test(l.text));
+    if (tasks >= 0) {
+        const end = headings[tasks + 1]?.number ?? Infinity;
+        if (
+            prose.some(
+                (l) => l.number > headings[tasks].number && l.number < end && /^\s*\|/.test(l.text),
+            )
+        )
+            return;
+    }
+    if (
+        before.some(
+            (l) =>
+                /^\s*\|/.test(l.text) ||
+                /^\s*<(?:Boxes|OptionsTable|SectionCards|FolderCards)\b/.test(l.text),
+        )
+    )
+        return;
+    const lines_ = changed.get(file);
+    if (lines_ === "all" || (lines_ instanceof Set && lines_.size > 0)) {
+        findings.push({
+            file,
+            line: first.number,
+            rule: "menu",
+            text: `This page has ${words.toLocaleString("en-GB")} words and opens with no menu. Add a table under the opening paragraph that maps the tasks readers arrive with to the sections that answer them.`,
+        });
+    }
+}
+
 function checkTabs(file: string, group: { line: number; sync: string; labels: string[] }) {
     if (group.sync === "surrealdb-version") {
         const known = MAJOR_VERSIONS.map((v) => v.label);
@@ -735,6 +786,7 @@ for (const file of files) {
     checkWrapping(file, lines);
     checkFence(file, lines);
     checkComponents(file, lines);
+    checkMenu(file, lines);
 }
 
 findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);

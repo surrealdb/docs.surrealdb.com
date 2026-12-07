@@ -148,7 +148,7 @@ SurrealQL types map to JavaScript types as follows:
 		<tr>
 			<td><code>duration</code></td>
 			<td><a href="/docs/reference/javascript/api/values/duration"><code>Duration</code></a></td>
-			<td><code>Duration.parse('1h30m')</code></td>
+			<td><code>new Duration('1h30m')</code></td>
 		</tr>
 		<tr>
 			<td><code>decimal</code></td>
@@ -168,7 +168,7 @@ SurrealQL types map to JavaScript types as follows:
 		<tr>
 			<td><code>range</code></td>
 			<td><a href="/docs/reference/javascript/api/values/range"><code>Range</code></a></td>
-			<td><code>new Range(1, 10)</code></td>
+			<td><code>new Range(new BoundIncluded(1), new BoundExcluded(10))</code></td>
 		</tr>
 		<tr>
 			<td><code>file</code></td>
@@ -187,7 +187,7 @@ The figure below shows how some of these values travel as CBOR, which the SDK de
 A [`RecordId`](/docs/reference/javascript/api/values/record-id) is a table name plus an ID. A [`Table`](/docs/reference/javascript/api/values/table) is a table reference on its own. From v2 onward, query methods expect a `Table` instance for table names, not a bare string, so table names are not confused with record IDs.
 
 ```ts
-import { RecordId, Table } from 'surrealdb';
+import { RecordId, StringRecordId, Table } from 'surrealdb';
 
 const userId = new RecordId('users', 'john');
 const user = await db.select(userId);
@@ -195,8 +195,12 @@ const user = await db.select(userId);
 const usersTable = new Table('users');
 const allUsers = await db.select(usersTable);
 
-const parsed = RecordId.parse('users:john');
+// A record ID written as a string, which the server parses
+const fromString = new StringRecordId('users:john');
+const same = await db.select(fromString);
 ```
+
+A `StringRecordId` holds the text of a record ID and does not check it, so an invalid string is reported by the server when the query runs.
 
 The ID component of a `RecordId` can be a `string`, `number`, `bigint`, `Uuid`, array, or object. The `Table` class also supports a type parameter for type-safe query results.
 
@@ -213,14 +217,16 @@ A [`DateTime`](/docs/reference/javascript/api/values/datetime) is a timestamp wi
 import { DateTime, Duration } from 'surrealdb';
 
 const now = DateTime.now();
-const parsed = DateTime.parse('2024-01-15T12:00:00.123456789Z');
+const parsed = new DateTime('2024-01-15T12:00:00.123456789Z');
 const jsDate = now.toDate();
-const iso = now.toString();
+const iso = now.toISOString();
 
-const duration = Duration.parse('1h30m45s');
-const ms = duration.toMilliseconds();
-const seconds = duration.toSeconds();
+const duration = new Duration('1h30m45s');
+const ms = duration.milliseconds; // 5445000n
+const seconds = duration.seconds; // 5445n
 ```
+
+The unit properties of a `Duration`, such as `hours`, `minutes` and `seconds`, give the whole duration expressed in that unit, as a `bigint`.
 
 ## Decimal
 
@@ -231,11 +237,11 @@ import { Decimal } from 'surrealdb';
 
 const price = new Decimal('19.99');
 const display = price.toString();
-const number = price.toNumber();
+const number = Number(price.toString());
 ```
 
 > [!NOTE]
-> Converting a `Decimal` to a `number` with `.toNumber()` may lose precision. Use `.toString()` when precision matters.
+> A `Decimal` has no `toNumber()` method. Converting it with `Number(price.toString())` may lose precision, so keep the `Decimal` or use `.toString()` when precision matters.
 
 ## Uuid
 
@@ -246,7 +252,7 @@ import { Uuid } from 'surrealdb';
 
 const random = Uuid.v4();
 const timeOrdered = Uuid.v7();
-const parsed = Uuid.parse('550e8400-e29b-41d4-a716-446655440000');
+const parsed = new Uuid('550e8400-e29b-41d4-a716-446655440000');
 ```
 
 ## Range
@@ -254,11 +260,11 @@ const parsed = Uuid.parse('550e8400-e29b-41d4-a716-446655440000');
 A [`Range`](/docs/reference/javascript/api/values/range) is a bounded or open-ended span of values. In SurrealQL you use ranges to slice record IDs or filter numbers and times. `RecordIdRange` is the variant for a table ID range.
 
 ```ts
-import { Range, RecordIdRange } from 'surrealdb';
+import { BoundExcluded, BoundIncluded, Range, RecordIdRange } from 'surrealdb';
 
-const numericRange = new Range(1, 10);
+const numericRange = new Range(new BoundIncluded(1), new BoundExcluded(10));
 
-const idRange = new RecordIdRange('users', { begin: 'a', end: 'f' });
+const idRange = new RecordIdRange('users', new BoundIncluded('a'), new BoundExcluded('f'));
 const slice = await db.select(idRange);
 ```
 
@@ -267,12 +273,10 @@ const slice = await db.select(idRange);
 A `FileRef` points at a file stored in SurrealDB. You see one when working with [file uploads](/docs/reference/query-language/language-primitives/data-types/files); it carries bucket and key metadata.
 
 ```ts
-const [record] = await db.query('SELECT avatar FROM user:john');
+const [record] = await db.query<[{ avatar: FileRef }]>('RETURN { avatar: f"bucket:/avatar.png" }').collect();
 
-if (record.avatar instanceof FileRef) {
-    console.log(record.avatar.bucket);
-    console.log(record.avatar.key);
-}
+console.log(record.avatar.bucket); // 'bucket'
+console.log(record.avatar.key); // '/avatar.png'
 ```
 
 ## Geometry types
@@ -291,13 +295,13 @@ const line = new GeometryLine([
 
 ## Parsing from strings
 
-Most classes accept the same string forms as SurrealQL. Invalid input throws.
+`DateTime`, `Duration`, `Decimal` and `Uuid` have constructors that accept the same string forms as SurrealQL, and an invalid string throws. The classes have no `parse` method.
 
 ```ts
-const recordId = RecordId.parse('users:john');
-const datetime = DateTime.parse('2024-01-15T12:00:00Z');
-const duration = Duration.parse('1h30m45s');
-const uuid = Uuid.parse('550e8400-e29b-41d4-a716-446655440000');
+const datetime = new DateTime('2024-01-15T12:00:00Z');
+const duration = new Duration('1h30m45s');
+const decimal = new Decimal('19.99');
+const uuid = new Uuid('550e8400-e29b-41d4-a716-446655440000');
 ```
 
 ## Using native dates
@@ -321,7 +325,7 @@ import { s, d, r, u } from 'surrealdb';
 
 const string = s`I am a string`;
 const date = d`2024-05-06T17:44:57.085Z`;
-const record = r`person:tobie`;
+const record = r`person:tobie`; // a StringRecordId
 const uuid = u`92b84bde-39c8-4b4b-92f7-626096d6c4d9`;
 ```
 
@@ -349,13 +353,13 @@ await db.query('SELECT * FROM users:john');
 
 ```ts
 try {
-    const uuid = Uuid.parse(userInput);
+    const uuid = new Uuid(userInput);
 } catch (error) {
     console.error('Invalid UUID format');
 }
 ```
 
-## Learn more
+## See also
 
 - [Data types API reference](/docs/reference/javascript/api/values) for the full list of value class documentation
 - [Codecs](/docs/reference/javascript/concepts/codecs) for serialising and deserialising value types

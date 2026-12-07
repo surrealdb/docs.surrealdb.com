@@ -26,6 +26,7 @@ export function Head() {
     const pageContext = usePageContext();
     const { urlPathname } = pageContext;
     const canonicalUrl = buildCanonicalUrl(urlPathname);
+    const isLabs = urlPathname === "/labs";
 
     // The docs root has no path segment to suffix, so its markdown lives at
     // `/docs/index.md` - matching how the apex site addresses its homepage.
@@ -57,6 +58,14 @@ export function Head() {
                 name="robots"
                 content="index, follow"
             />
+            {isLabs && (
+                <link
+                    rel="alternate"
+                    type="application/rss+xml"
+                    href="/docs/labs/feed.xml"
+                    title="SurrealDB Labs"
+                />
+            )}
             <link
                 rel="canonical"
                 href={canonicalUrl}

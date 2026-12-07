@@ -35,7 +35,7 @@ Live queries allow your application to receive real-time notifications whenever 
 		</tr>
 		<tr>
 			<td scope="row" data-label="Method"><a href="/docs/reference/javascript/api/queries/live-promise"> <code> live.kill() </code></a></td>
-			<td scope="row" data-label="Description">Stops the live query and unsubscribes all listeners</td>
+			<td scope="row" data-label="Description">Stops the live query and ends its iteration and callbacks</td>
 		</tr>
 	</tbody>
 </table>
@@ -50,32 +50,34 @@ import { Table } from 'surrealdb';
 const live = await db.live(new Table('users'));
 ```
 
-Much like the `.select()` method, you can chain multiple methods to configure the live query before executing it. This includes enabling diff results, selecting specific fields, and filtering the records to listen to.
+Much like the `.select()` method, you can chain multiple methods to configure the live query before executing it. This includes selecting specific fields and filtering the records to listen to with the [expression helpers](/docs/reference/javascript/api/utilities/expr) of the `surrealdb` package. `.diff()` returns patches instead of records, and `.value()` returns one field. A live query has one selection, so the last of `.fields()`, `.diff()` and `.value()` applies.
 
 ```ts
-import { gt } from 'surrealdb';
+import { Table, gt } from 'surrealdb';
 
 const live = await db.live(new Table('users'))
-    .diff()
     .fields('name', 'email', 'age')
     .where(gt('age', 18));
 ```
 
 ### Listening with a callback
 
-Use `.subscribe()` on the returned live query to register a callback. The callback receives the action, the result record, and the record ID.
+Use `.subscribe()` on the returned live query to register a callback. The callback receives each message, which has the `action`, the `recordId` and the record as `value`. It returns a function that stops the callback from receiving more messages, and the live query keeps running until you kill it.
 
 ```ts
-live.subscribe((action, result, record) => {
-    switch (action) {
+const unsubscribe = live.subscribe((message) => {
+    switch (message.action) {
         case 'CREATE':
-            console.log('New user:', result);
+            console.log('New user:', message.value);
             break;
         case 'UPDATE':
-            console.log('Updated user:', record, result);
+            console.log('Updated user:', message.recordId, message.value);
             break;
         case 'DELETE':
-            console.log('Deleted user:', record);
+            console.log('Deleted user:', message.recordId);
+            break;
+        case 'KILLED':
+            console.log('The server ended the live query');
             break;
     }
 });
@@ -83,7 +85,7 @@ live.subscribe((action, result, record) => {
 
 ### Iterating messages with async iteration
 
-Live queries also support the `for await...of` pattern, which yields each message as an object with `action` and `value` properties.
+Live queries also support the `for await...of` pattern, which yields each message as an object with `queryId`, `action`, `recordId` and `value` properties. A `KILLED` message has only `queryId` and `action`.
 
 ```ts
 for await (const { action, value } of live) {
@@ -96,11 +98,13 @@ for await (const { action, value } of live) {
 If you need to start a live query using SurrealQL (for example, with a custom `WHERE` clause), you can execute a `LIVE SELECT` statement and then subscribe to it using `.liveOf()`. Unmanaged queries are not automatically restarted on reconnect.
 
 ```ts
-const [id] = await db.query('LIVE SELECT * FROM users WHERE active = true');
-const live = db.liveOf(id);
+import type { Uuid } from 'surrealdb';
 
-live.subscribe((action, result, record) => {
-    console.log(action, result);
+const [id] = await db.query<[Uuid]>('LIVE SELECT * FROM users WHERE active = true').collect();
+const live = await db.liveOf(id);
+
+live.subscribe((message) => {
+    console.log(message.action, message.value);
 });
 ```
 
@@ -113,12 +117,13 @@ Every live query message has an action that indicates what happened to the recor
 | `CREATE` | A new record was created that matches the subscription |
 | `UPDATE` | An existing record within the subscription was modified |
 | `DELETE` | A record within the subscription was deleted |
+| `KILLED` | The server ended the live query, for example because its table was removed. The message has no record and is the last one |
 
 To receive only some actions, filter on the server rather than in the handler. A live query started from SurrealQL, as in [Creating an unmanaged live query](#creating-an-unmanaged-live-query), can filter on `$event`, so `LIVE SELECT * FROM users WHERE $event = 'CREATE'` sends create notifications only. [Filtering with WHERE](/docs/learn/querying/real-time/live-queries#filtering-with-where) lists the other parameters a filter can use.
 
 ## Stopping a live query
 
-Call `.kill()` to stop a live query and unsubscribe all listeners. This releases resources on both the client and the server.
+Call `.kill()` to stop a live query and end its iteration and callbacks. This releases resources on both the client and the server.
 
 ```ts
 await live.kill();
@@ -139,14 +144,14 @@ The figure below shows where live queries come in the order in which the SDK res
 Live queries require a WebSocket-based engine. Before creating a live query, you can verify that the current connection supports them.
 
 ```ts
-import { Features } from 'surrealdb';
+import { Features, Table } from 'surrealdb';
 
 if (db.isFeatureSupported(Features.LiveQueries)) {
     const live = await db.live(new Table('users'));
 }
 ```
 
-## Learn more
+## See also
 
 - [Live query API reference](/docs/reference/javascript/api/queries/live-promise) for detailed method signatures
 - [Connecting to SurrealDB](/docs/reference/javascript/concepts/connecting-to-surrealdb) for WebSocket connection setup

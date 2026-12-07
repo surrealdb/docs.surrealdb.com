@@ -115,7 +115,7 @@ export function DefaultLayout({
                             lastModified={data.lastModified}
                         />
                     </ShellPanel>
-                    <PageNavigation navigation={data.navigation} />
+                    <PageNavigation adjacent={data.adjacent} />
                 </Box>
                 {showToc && <PageAside headings={data.headings} />}
             </Box>

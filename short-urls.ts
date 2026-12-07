@@ -40,7 +40,7 @@ const curated: ShortUrl[] = [
     ["install", "/docs/running/installation"],
     ["installation", "/docs/running/installation"],
     ["docker", "/docs/running/docker"],
-    ["sandbox", "/docs/running/sandbox"],
+    ["sandbox", "/docs/running/overview"],
     ["studio", "/docs/reference/studio"],
     ["mcp", "/docs/integrate/ai-agents/mcp"],
 
@@ -75,6 +75,7 @@ const curated: ShortUrl[] = [
     ["data-types", DATA_TYPES],
     ["operators", `${QL}/language-primitives/operators`],
     ["idioms", `${QL}/language-primitives/idioms`],
+    ["sql-users", `${QL}/for-sql-users`],
     ["parameters", `${QL}/language-primitives/parameters`],
     ["casting", `${QL}/language-primitives/casting`],
     ["api", "/docs/reference/protocols"],
@@ -243,6 +244,7 @@ const functionFamilies = [
     "parse",
     "rand",
     "record",
+    "schema",
     "search",
     "sequence",
     "session",
@@ -282,7 +284,7 @@ const dataTypes = [
 
 /** Taken by a word above, so the family keeps only its qualified form. */
 const TAKEN_CLAUSES = new Set(["explain", "start"]);
-const TAKEN_FUNCTIONS = new Set(["api", "http", "bytes", "sleep", "search", "not"]);
+const TAKEN_FUNCTIONS = new Set(["api", "http", "bytes", "sleep", "search", "not", "schema"]);
 const BARE_COMMANDS = new Set(["start", "sql", "import", "export", "validate", "isready"]);
 
 const reference: ShortUrl[] = [

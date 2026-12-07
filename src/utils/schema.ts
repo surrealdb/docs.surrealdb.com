@@ -38,7 +38,7 @@ export const pageSchema = strictObject({
      * Ordering is by depth and then alphabetically by URL, which serves the
      * shallow pages well and then decides the rest by first letter - the
      * cutoff currently falls mid-alphabet at depth three, so
-     * `/running/installation/linux` loses to pages that happen to start with
+     * `/running/installation/beta` loses to pages that happen to start with
      * an earlier letter.
      *
      * A lower number is offered a description sooner; unset sorts after every
@@ -88,6 +88,8 @@ export const labSchema = strictObject({
     date: iso.date(),
     description: string().optional(),
     url: string().optional(),
+    /** Cover image URL. Only the RSS feed uses it; the listing shows no images. */
+    image: string().optional(),
     stage: _enum(labStages),
     format: _enum(labFormats),
     author: literal("surrealdb").or(

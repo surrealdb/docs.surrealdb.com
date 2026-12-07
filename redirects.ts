@@ -830,6 +830,14 @@ function authDiscoveryRedirects(): Redirect[] {
  */
 function cloudAndDeploymentRedirects(): Redirect[] {
     const moves: [string, string, "exact" | "prefix"][] = [
+        // The operating system pages of the installation guide became tabs on
+        // its landing page, and the Studio Sandbox folded into the overview.
+        ["running/installation/linux", "running/installation", "exact"],
+        ["running/installation/macos", "running/installation", "exact"],
+        ["running/installation/windows", "running/installation", "exact"],
+        ["running/sandbox", "running/overview", "exact"],
+        // The Docker pages became a section with Compose and Sandboxes pages.
+        ["running/docker-sandboxes", "running/docker/sandboxes", "exact"],
         // Cloud operations → instance operations.
         [
             "build/deployment/surrealdb-cloud/operations/aws-privatelink",
@@ -1341,6 +1349,19 @@ function shortPageFoldRedirects(): Redirect[] {
             destination: "/integrate/integrations/ai-frameworks/overview",
             statusCode: 301,
         },
+        // Storage engines is a section of Deployment models, so that one page answers
+        // where the data lives. The `build/` rule precedes the section rule that
+        // would otherwise take it through two hops.
+        {
+            source: "/build/embedding/storage-engines",
+            destination: "/operate/self-hosted/deployment-models#storage-engines",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/embedding/storage-engines",
+            destination: "/operate/self-hosted/deployment-models#storage-engines",
+            statusCode: 301,
+        },
     ];
 }
 
@@ -1787,7 +1808,7 @@ const baseRedirects: Redirect[] = [
     },
     {
         source: "/docs/learn/querying/graphql/via-surrealist",
-        destination: "/docs/learn/querying/graphql/via-studio",
+        destination: "/docs/learn/querying/graphql/overview",
         statusCode: 301,
     },
     {
@@ -1797,12 +1818,22 @@ const baseRedirects: Redirect[] = [
     },
     {
         source: "/learn/querying/graphql/via-surrealist",
-        destination: "/learn/querying/graphql/via-studio",
+        destination: "/learn/querying/graphql/overview",
         statusCode: 301,
     },
     {
         source: "/learn/querying/surrealql/executing-queries/via-surrealist",
         destination: "/learn/querying/surrealql/executing-queries/via-studio",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/graphql/via-studio",
+        destination: "/docs/learn/querying/graphql/overview",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/surrealql/writing-surrealql",
+        destination: "/docs/learn/querying/surrealql/executing-queries",
         statusCode: 301,
     },
     ...enterpriseConsolidationRedirects(),
