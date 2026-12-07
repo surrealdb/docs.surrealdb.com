@@ -4,7 +4,6 @@ import { Fragment } from "react";
 import { PageContentActions } from "~/components/ContentActions";
 import { PageAside, PageAsideCollapse } from "~/components/PageAside";
 import { RelatedContent } from "~/components/RelatedContent";
-import { SidebarToggle } from "~/components/SidebarToggle";
 import { useSidebarCollapsed } from "~/components/SidebarToggle/use-sidebar-collapsed";
 import type { PageData } from "~/utils/data";
 import { CopyPageMenu } from "../CopyPageMenu";
@@ -36,6 +35,7 @@ export function DefaultLayout({
     return (
         <Shell
             sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={toggleSidebar}
             rail={
                 <Sidebar
                     navigation={data.navigation}
@@ -50,10 +50,6 @@ export function DefaultLayout({
             >
                 <Box className={classes.contentColumn}>
                     <ShellPanel measure={!sidebarCollapsed}>
-                        <SidebarToggle
-                            collapsed={sidebarCollapsed}
-                            onToggle={toggleSidebar}
-                        />
                         <Group
                             id="top"
                             align="flex-start"

@@ -210,8 +210,13 @@ export function RailFoot({ signInCta, placement, withSearch = true }: RailFootPr
     );
 }
 
+export interface RailBrandProps {
+    /** A control at the end of the row, such as the button that hides the rail. */
+    action?: React.ReactNode;
+}
+
 /** The SurrealDB wordmark, a divider and the product's "Docs" wordmark. */
-export function RailBrand() {
+export function RailBrand({ action }: RailBrandProps) {
     const { urlPathname } = usePageContext();
     const product = getProductFromPath(urlPathname);
 
@@ -233,6 +238,7 @@ export function RailBrand() {
                 aria-hidden
             />
             <ProductWordmark current={product} />
+            {action && <Box ml="auto">{action}</Box>}
         </Group>
     );
 }
@@ -240,6 +246,8 @@ export function RailBrand() {
 export interface DocsRailProps extends BoxProps {
     /** The rail's middle: the model switch, the sections and the topics. */
     children: React.ReactNode;
+    /** A control at the end of the brand row. */
+    brandAction?: React.ReactNode;
 }
 
 /**
@@ -247,13 +255,13 @@ export interface DocsRailProps extends BoxProps {
  * panel: the brand at the top, the page's navigation in the middle, which
  * scrolls on its own, and search, the colour scheme and sign-in at the foot.
  */
-export function DocsRail({ children, ...props }: DocsRailProps) {
+export function DocsRail({ children, brandAction, ...props }: DocsRailProps) {
     return (
         <Box
             className={classes.rail}
             {...props}
         >
-            <RailBrand />
+            <RailBrand action={brandAction} />
             <Box
                 className={classes.railScroll}
                 data-sidebar-scroll

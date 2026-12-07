@@ -1,4 +1,5 @@
 import { Box, Drawer } from "@mantine/core";
+import { SidebarToggle } from "~/components/SidebarToggle";
 import { DocsRail } from "./rail";
 import classes from "./style.module.scss";
 
@@ -29,6 +30,8 @@ export interface ShellProps {
     children: React.ReactNode;
     /** Hide the rail and give its column to the content, from `lg` up. */
     sidebarCollapsed?: boolean;
+    /** Shows the button that hides and shows the rail, which calls this. */
+    onToggleSidebar?: () => void;
 }
 
 /**
@@ -36,14 +39,36 @@ export interface ShellProps {
  * error page, so all of them put the rail in the same place. The rail sits on
  * the canvas; the content column holds the page's panels.
  */
-export function Shell({ rail, children, sidebarCollapsed }: ShellProps) {
+export function Shell({ rail, children, sidebarCollapsed = false, onToggleSidebar }: ShellProps) {
+    const toggle = onToggleSidebar && (
+        <SidebarToggle
+            collapsed={sidebarCollapsed}
+            onToggle={onToggleSidebar}
+        />
+    );
+
     return (
         <Box
             className={classes.shell}
             data-sidebar-collapsed={sidebarCollapsed || undefined}
         >
-            <DocsRail visibleFrom="lg">{rail}</DocsRail>
-            <Box className={classes.shellMain}>{children}</Box>
+            <DocsRail
+                visibleFrom="lg"
+                brandAction={toggle}
+            >
+                {rail}
+            </DocsRail>
+            <Box className={classes.shellMain}>
+                {toggle && sidebarCollapsed && (
+                    <Box
+                        className={classes.shellToggle}
+                        visibleFrom="lg"
+                    >
+                        {toggle}
+                    </Box>
+                )}
+                {children}
+            </Box>
         </Box>
     );
 }
