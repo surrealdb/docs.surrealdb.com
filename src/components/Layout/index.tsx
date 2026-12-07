@@ -17,6 +17,12 @@ export interface DefaultLayoutProps {
     children: React.ReactNode;
     showToc?: boolean;
     versionSelector?: React.ReactNode;
+    /**
+     * Draws the docs home, whose content brings its own heading and ways on.
+     * The page's title row, "On this page", the feedback block and Previous
+     * and Next are left out.
+     */
+    home?: boolean;
 }
 
 export function DefaultLayout({
@@ -24,6 +30,7 @@ export function DefaultLayout({
     data,
     showToc = true,
     versionSelector,
+    home = false,
 }: DefaultLayoutProps) {
     // Below `lg` the rail is reached from the top bar's menu, which shows this
     // page's part of the docs below the sections.
@@ -39,77 +46,92 @@ export function DefaultLayout({
                 />
             }
         >
-            <Box
-                className={classes.contentArea}
-                data-with-aside={showToc || undefined}
-            >
-                <Box className={classes.contentColumn}>
-                    <ShellPanel>
-                        <Group
-                            id="top"
-                            align="flex-start"
-                            justify="space-between"
-                            wrap="nowrap"
-                            gap="md"
-                        >
-                            <Box miw={0}>
-                                {data.breadcrumbs.length > 0 && (
-                                    <Eyebrow
-                                        className={classes.pageEyebrow}
-                                        size="xs"
-                                    >
-                                        {data.breadcrumbs.map((breadcrumb, index) => (
-                                            <Fragment key={breadcrumb}>
-                                                {index > 0 && (
-                                                    <Box
-                                                        component="span"
-                                                        className={classes.pageEyebrowSeparator}
-                                                        aria-hidden
-                                                    >
-                                                        /
-                                                    </Box>
-                                                )}
-                                                {breadcrumb}
-                                            </Fragment>
-                                        ))}
-                                    </Eyebrow>
-                                )}
-                                <Title
-                                    order={1}
-                                    className={classes.pageTitle}
-                                >
-                                    {data.title}
-                                </Title>
+            {home ? (
+                <Box className={classes.contentArea}>
+                    <Box className={classes.contentColumn}>
+                        <ShellPanel>
+                            <Box
+                                component="main"
+                                id="main-content"
+                            >
+                                {children}
                             </Box>
-                            <CopyPageMenu />
-                        </Group>
-                        {/*
-                         * The frontmatter description is deliberately not
-                         * rendered. It feeds `<meta name="description">`, the
-                         * search index and `llms.txt`, which all want dense
-                         * front-loaded terms, while the orienting sentence a
-                         * reader needs is the page's own opening paragraph -
-                         * which the docs voice already requires.
-                         */}
-                        {showToc && <PageAsideCollapse headings={data.headings} />}
-                        <Box
-                            mt="xl"
-                            component="main"
-                            id="main-content"
-                        >
-                            {children}
-                        </Box>
-                        <RelatedContent items={data.related ?? []} />
-                        <Divider my="3xl" />
-                        <PageContentActions
-                            contentPath={data.contentPath}
-                            lastModified={data.lastModified}
-                        />
-                    </ShellPanel>
-                    <PageNavigation adjacent={data.adjacent} />
+                        </ShellPanel>
+                    </Box>
                 </Box>
-                {showToc && <PageAside headings={data.headings} />}
-            </Box>
+            ) : (
+                <Box
+                    className={classes.contentArea}
+                    data-with-aside={showToc || undefined}
+                >
+                    <Box className={classes.contentColumn}>
+                        <ShellPanel>
+                            <Group
+                                id="top"
+                                align="flex-start"
+                                justify="space-between"
+                                wrap="nowrap"
+                                gap="md"
+                            >
+                                <Box miw={0}>
+                                    {data.breadcrumbs.length > 0 && (
+                                        <Eyebrow
+                                            className={classes.pageEyebrow}
+                                            size="xs"
+                                        >
+                                            {data.breadcrumbs.map((breadcrumb, index) => (
+                                                <Fragment key={breadcrumb}>
+                                                    {index > 0 && (
+                                                        <Box
+                                                            component="span"
+                                                            className={classes.pageEyebrowSeparator}
+                                                            aria-hidden
+                                                        >
+                                                            /
+                                                        </Box>
+                                                    )}
+                                                    {breadcrumb}
+                                                </Fragment>
+                                            ))}
+                                        </Eyebrow>
+                                    )}
+                                    <Title
+                                        order={1}
+                                        className={classes.pageTitle}
+                                    >
+                                        {data.title}
+                                    </Title>
+                                </Box>
+                                <CopyPageMenu />
+                            </Group>
+                            {/*
+                             * The frontmatter description is deliberately not
+                             * rendered. It feeds `<meta name="description">`, the
+                             * search index and `llms.txt`, which all want dense
+                             * front-loaded terms, while the orienting sentence a
+                             * reader needs is the page's own opening paragraph -
+                             * which the docs voice already requires.
+                             */}
+                            {showToc && <PageAsideCollapse headings={data.headings} />}
+                            <Box
+                                mt="xl"
+                                component="main"
+                                id="main-content"
+                            >
+                                {children}
+                            </Box>
+                            <RelatedContent items={data.related ?? []} />
+                            <Divider my="3xl" />
+                            <PageContentActions
+                                contentPath={data.contentPath}
+                                lastModified={data.lastModified}
+                            />
+                        </ShellPanel>
+                        <PageNavigation adjacent={data.adjacent} />
+                    </Box>
+                    {showToc && <PageAside headings={data.headings} />}
+                </Box>
+            )}
         </Shell>
     );
 }
