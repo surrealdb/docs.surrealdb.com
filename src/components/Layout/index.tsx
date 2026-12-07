@@ -4,7 +4,6 @@ import { Fragment } from "react";
 import { PageContentActions } from "~/components/ContentActions";
 import { PageAside, PageAsideCollapse } from "~/components/PageAside";
 import { RelatedContent } from "~/components/RelatedContent";
-import { useSidebarCollapsed } from "~/components/SidebarToggle/use-sidebar-collapsed";
 import type { PageData } from "~/utils/data";
 import { CopyPageMenu } from "../CopyPageMenu";
 import { useMobilePageNavigation } from "./mobile-menu";
@@ -30,12 +29,8 @@ export function DefaultLayout({
     // page's part of the docs below the sections.
     useMobilePageNavigation(data.navigation);
 
-    const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
-
     return (
         <Shell
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={toggleSidebar}
             rail={
                 <Sidebar
                     navigation={data.navigation}
@@ -49,7 +44,7 @@ export function DefaultLayout({
                 data-with-aside={showToc || undefined}
             >
                 <Box className={classes.contentColumn}>
-                    <ShellPanel measure={!sidebarCollapsed}>
+                    <ShellPanel>
                         <Group
                             id="top"
                             align="flex-start"
