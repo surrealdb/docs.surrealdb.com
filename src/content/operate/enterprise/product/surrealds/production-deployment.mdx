@@ -1,0 +1,152 @@
+---
+position: 4
+title: Production deployment
+description: "Plan a production SurrealDS deployment with the Kubernetes operator: one operator per cluster and one namespace per environment across separate production and non-production accounts, GitOps with Argo CD, a pull-through registry such as Harbor, the security settings the operator applies, network policies, and sending telemetry to Datadog or another OpenTelemetry backend."
+---
+
+# Production deployment with the operator
+
+This page is for a platform team that runs SurrealDS groups with the [Kubernetes operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator) in more than one environment. It explains how to lay out clusters, accounts and namespaces, how to deploy with GitOps and a private registry, which security settings the operator applies, and how to send telemetry to your observability platform. It assumes that you have read the operator page, and, on a public cloud, [AWS, Azure and Google Cloud](/docs/operate/enterprise/product/surrealds/cloud-providers).
+
+| Task | Section |
+| --- | --- |
+| Decide where the operator runs and what each environment gets | [Lay out environments](#lay-out-environments) |
+| Deploy the operator and groups from Git | [Deploy with Argo CD](#deploy-with-argo-cd) |
+| Pull images through Harbor or another proxy | [Use a pull-through registry](#use-a-pull-through-registry) |
+| Check the pods against a hardened cluster's policies | [Security settings](#security-settings) |
+| Write network policies | [Network policies](#network-policies) |
+| Send metrics, logs and traces to Datadog | [Observability](#observability) |
+
+## Lay out environments
+
+A SurrealDS group is one `SurrealDS` resource in one namespace. The operator watches every namespace of its cluster by default (`watchAllNamespaces: true`), so one operator per cluster is enough, however many groups the cluster runs.
+
+The recommended layout follows the boundaries that you already have:
+
+- **One cluster per account.** Keep production in its own cloud account and its own cluster. Non-production environments can share a cluster in a non-production account.
+- **One operator per cluster.** Install the chart once in each cluster, in its own namespace such as `surrealdb-operator-system`. The CustomResourceDefinition is cluster-wide, so two operators in one cluster that watch the same namespaces manage the same groups.
+- **One namespace per environment.** In a shared non-production cluster, give each environment, such as `dev`, `int` and `preprod`, its own namespace and its own `SurrealDS` resource.
+
+Each environment gets its own copy of everything that holds data or grants access:
+
+| Item | Why it is per environment |
+| --- | --- |
+| `SurrealDS` resource | Each group is its own database. Groups do not share nodes. |
+| Object store location | Use a separate bucket, or at least a separate `s3.prefix`, for each group. Two groups must never write to the same prefix. |
+| IAM role or workload identity | Grant each group's ServiceAccount access to its own location only, so that a non-production group cannot read production data. |
+| Root credentials Secret | Different root passwords for each environment. |
+| TLS Secret | Separate certificates for each group, so that a node of one group cannot join another. |
+| Licence Secret | The licence that covers that environment. |
+
+A dedicated namespace per environment also lets you apply a `ResourceQuota`, a `NetworkPolicy` and RBAC to each environment on its own. Pin the operator chart version and the `spec.image` of each group in Git, and promote a new version from `dev` to `int`, `preprod` and production in that order.
+
+## Deploy with Argo CD
+
+The operator and the groups are ordinary Kubernetes resources, so Argo CD can deploy both. Use two applications for each cluster:
+
+1. **The operator.** An Argo CD application for the `surrealdb-operator` Helm chart, with the chart version pinned. Argo CD applies the chart's `crds/` directory on each sync, so a chart upgrade also upgrades the `SurrealDS` CustomResourceDefinition. Enable the `ServerSideApply=true` sync option: the CustomResourceDefinition is large, and server-side apply is also how the [upgrade steps](/docs/operate/enterprise/product/surrealds/kubernetes-operator#upgrade-the-operator) apply it.
+2. **The groups.** One application, or one per environment, for the namespaces, Secrets references and `SurrealDS` resources. Sync it after the operator application, for example with a sync wave, because a `SurrealDS` resource is refused until its CustomResourceDefinition exists.
+
+Some resources need care in Git:
+
+- **Secrets.** Keep the root credentials, the TLS material and the licence out of Git. Create them with a secret manager integration, such as External Secrets Operator or Sealed Secrets, under the names that the `SurrealDS` resource refers to.
+- **The node ServiceAccount.** The operator creates and owns the ServiceAccount of the nodes, named in `serviceAccountName` (or `surrealdb-sa`), applies `serviceAccountAnnotations` to it, and deletes it with the group. Do not also define that ServiceAccount in Git. Put its annotations, such as the IAM role, in `serviceAccountAnnotations`.
+- **Resources the operator creates.** The StatefulSets, Services, ConfigMaps, PodDisruptionBudget, volumes and HTTPRoutes belong to the operator. Keep them out of Git, and let Argo CD track only the `SurrealDS` resource. The operator writes only the `status` of the `SurrealDS` resource and a finalizer, which Argo CD does not compare.
+- **Deletion.** The finalizer lets the operator remove the resources of a group when you delete it. If Argo CD prunes a `SurrealDS` resource, the group is deleted. The commit log volumes and the data in the object store follow [Delete the group](/docs/operate/enterprise/product/surrealds/kubernetes-operator#delete-the-group).
+
+A change to most `spec` fields restarts the nodes one at a time. Check the result of a sync with `kubectl get sds` and the conditions described in [Status and troubleshooting](/docs/operate/enterprise/product/surrealds/kubernetes-operator#status-and-troubleshooting).
+
+## Use a pull-through registry
+
+A cluster that pulls every image through a registry proxy, such as Harbor with a proxy cache project, needs two images:
+
+| Image | Upstream |
+| --- | --- |
+| The operator | `ghcr.io/surrealdb/surrealdb-operator` |
+| SurrealDB Enterprise | `docker.io/surrealdb/surrealdb-enterprise` |
+
+Point the chart value `image.repository` at the proxy path of the operator image, and set `spec.image` of each group to the proxy path of the Enterprise image, with an explicit version tag. If the proxy needs credentials, set `imagePullSecrets` in the chart values and `spec.imagePullSecrets` in each group. [Install from your own registry](/docs/operate/enterprise/product/surrealds/kubernetes-operator#install-from-your-own-registry) shows the same settings for a registry that holds copies instead of a cache.
+
+The chart itself comes from `https://helm.surrealdb.com`. If Argo CD cannot reach it, mirror the chart repository, or push the chart to an OCI registry, and point the operator application at the mirror.
+
+## Security settings
+
+The operator renders the node pods to meet the Kubernetes [Restricted Pod Security Standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted), so a namespace with the label `pod-security.kubernetes.io/enforce: restricted` accepts them. Every node pod gets these settings, and you do not need to set them:
+
+| Setting | Value |
+| --- | --- |
+| `runAsNonRoot` (pod and container) | `true` |
+| `runAsUser`, `runAsGroup` | `65532` |
+| `fsGroup` | `65532`, so the node can write to its commit log volume |
+| `allowPrivilegeEscalation` | `false` |
+| `capabilities.drop` | `ALL` |
+| `seccompProfile.type` | `RuntimeDefault` |
+
+The operator's own pod runs as non-root, with `allowPrivilegeEscalation: false` and all capabilities dropped. Its chart values `podSecurityContext` and `securityContext` hold these settings, so you can add to them, for example a seccomp profile, if your admission policy asks for one.
+
+If your policy engine, such as Kyverno or OPA Gatekeeper, asks for a setting that the node pods do not have, tell SurrealDB which rule it is, because the node pod template is rendered by the operator and cannot be patched in place.
+
+Other recommendations:
+
+- **Object store access without stored keys.** On EKS, give the node ServiceAccount an IAM role through EKS Pod Identity or IRSA, and leave out `s3.credentialsSecretRef`. [Give the SurrealDS nodes an IAM role](/docs/operate/enterprise/product/surrealds/cloud-providers#give-the-surrealds-nodes-an-iam-role) has the steps and the smallest IAM policy that the nodes need.
+- **Encryption at rest.** Use a StorageClass with encrypted volumes for the commit log, and default encryption on the bucket, such as SSE-KMS on Amazon S3.
+- **Mutual TLS between nodes.** The nodes always authenticate each other with the certificates in `shale.tlsSecretRef`. Keep the CA key outside the cluster.
+- **Root credentials.** Use a strong root password, and create other users with only the access they need with [`DEFINE USER`](/docs/reference/query-language/statements/define/user) and [`DEFINE ACCESS`](/docs/reference/query-language/statements/define/access).
+- **Client traffic.** Publish the client Service only through an internal load balancer or a Gateway with TLS, as shown in [Reach the group from outside the cluster](/docs/operate/enterprise/product/surrealds/cloud-providers#reach-the-group-from-outside-the-cluster).
+- **Licence without internet access.** Use a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file), so that the nodes need no egress to the licence service.
+
+## Network policies
+
+A SurrealDS group uses these connections. Allow them, and deny the rest:
+
+| From | To | Port | Purpose |
+| --- | --- | --- | --- |
+| Clients, Gateway or load balancer | Nodes | 8000 TCP | SurrealDB queries. |
+| Nodes | Nodes of the same group | 7400 UDP | Replication between nodes. |
+| Nodes | Nodes of the same group | 7401 TCP | Node administration between nodes. |
+| Operator | Nodes | 7401 TCP | The operator asks each node for its role before it marks the group ready. |
+| Operator | Nodes | 8000 TCP | Only while a group fills from `migrateFrom`. |
+| Operator | Kubernetes API server | 443 TCP | Watches and manages resources. |
+| Nodes | Object store | 443 TCP | Reads and writes the database. |
+| Nodes | Cloud identity endpoint | 443 TCP, or 80 TCP to `169.254.170.23` for EKS Pod Identity | Exchanges the ServiceAccount identity for credentials. |
+| Nodes | Licence service (`api.keygen.sh`) | 443 TCP | Only with a licence key, not with a licence file. |
+| Nodes | OpenTelemetry collector or agent | 4317 TCP | Only if you send telemetry. |
+| Nodes and operator | Cluster DNS | 53 UDP and TCP | Name resolution. |
+
+Select the node pods of a group named `<name>` with the labels `app.kubernetes.io/instance: <name>` and `surreal.cloud/component: surrealds`. Check the labels on your pods with `kubectl get pods --show-labels`.
+
+## Observability
+
+SurrealDB sends metrics, logs and traces over OpenTelemetry (OTLP). There is no product-specific integration for an observability platform, so point the nodes at an OpenTelemetry endpoint that your platform accepts. [Telemetry (OTLP)](/docs/operate/observability/telemetry) lists the variables, and the [metrics reference](/docs/operate/observability/metrics) lists the metrics and the alerts to set.
+
+### Send telemetry to Datadog
+
+The Datadog Agent can receive OTLP directly. In the values of the Datadog Helm chart, turn on the OTLP gRPC receiver:
+
+```yaml title="datadog-values.yaml"
+datadog:
+  otlp:
+    receiver:
+      protocols:
+        grpc:
+          enabled: true
+```
+
+The Agent runs as a DaemonSet and listens on port 4317 of each Kubernetes node. Point each SurrealDS node at the Agent on its own Kubernetes node with `spec.env`:
+
+```yaml
+spec:
+  env:
+    - name: HOST_IP
+      valueFrom:
+        fieldRef:
+          fieldPath: status.hostIP
+    - name: SURREAL_TELEMETRY_PROVIDER
+      value: otlp
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://$(HOST_IP):4317
+```
+
+`HOST_IP` must come before `OTEL_EXPORTER_OTLP_ENDPOINT`, because Kubernetes expands `$(HOST_IP)` only from variables defined earlier in the list. To send metrics only, also set `SURREAL_TELEMETRY_DISABLE_TRACING` to `true`.
+
+If you already run an OpenTelemetry Collector, send the nodes to the Collector instead, and export to Datadog with the Collector's Datadog exporter.
