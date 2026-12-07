@@ -352,6 +352,21 @@ the most specialised, so a reader who stops early has read what they are most
 likely to need. The opening paragraph, `Requirements` and syntax stay at the
 top, and `See also` or related-pages lists stay at the end.
 
+A page that does not teach a concept, such as a hub, an index or an overview,
+has no difficulty to climb, so its sections go in order of how directly they
+answer the page's own question. The test for each heading is whether "this is
+part of <the page's title>" is true. A section for which it is false is about
+a different subject, such as the other products on a section hub: it goes last,
+under `## Related sections` on a hub, and under `## See also` on any other
+page. The same test catches an off-topic section in the middle of a guide or
+reference page, such as a "Coming from X" note ahead of the sections every
+reader needs. A section that gives the route for a reader with a task, such as
+where to start, is the page's task menu and stays directly under the opening
+paragraph. A decision at the end that recaps the sections above it, such as a
+table of when to use each mode, depends on them and stays after them. A choice
+between this page's route and another one, such as "When to use MCP or the SDK
+instead", is about a different subject and goes last.
+
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
 are on a version that has it. A new feature that is now the recommended way to
