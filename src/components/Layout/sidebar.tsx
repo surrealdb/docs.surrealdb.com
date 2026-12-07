@@ -500,6 +500,7 @@ export function Sidebar({ navigation, groups, versionSelector, ...props }: Sideb
                 component="nav"
                 aria-label="Topics"
                 ref={nav}
+                className={classes.railTopics}
             >
                 <RailHeading>Topics</RailHeading>
                 <Stack gap={groups ? 2 : "lg"}>

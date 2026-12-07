@@ -92,6 +92,7 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
                     component="nav"
                     aria-label="Topics"
                     data-mobile-page-nav
+                    className={classes.railTopics}
                 >
                     <RailHeading>Topics</RailHeading>
                     <Stack gap="lg">

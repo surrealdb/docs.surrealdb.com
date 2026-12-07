@@ -88,51 +88,59 @@ export function useActiveOverviewHref(navLinks: NavEntry[]): string | null {
     return activeHref ?? rootHref;
 }
 
-/** A small uppercase heading over a group of the rail, such as "Model" or "Topics". */
-export function RailHeading({ children }: { children: React.ReactNode }) {
-    return (
+export interface RailHeadingProps {
+    children: React.ReactNode;
+    /** A small control at the far end of the heading's row. */
+    action?: React.ReactNode;
+}
+
+/** A small uppercase heading over a group of the rail, such as "Overview" or "Topics". */
+export function RailHeading({ children, action }: RailHeadingProps) {
+    const heading = (
         <Eyebrow
             component="h2"
-            className={classes.railHeading}
+            className={action ? undefined : classes.railHeading}
+            m={action ? 0 : undefined}
         >
             {children}
         </Eyebrow>
     );
-}
 
-/**
- * The product switch, headed "Model", and for the Database docs the version
- * the pages show.
- */
-export function RailModel() {
-    const { urlPathname } = usePageContext();
-    const product = getProductFromPath(urlPathname);
+    if (!action) return heading;
 
     return (
-        <Box component="section">
-            <RailHeading>Model</RailHeading>
-            <ProductSwitcherSegmented current={product} />
-            {product === "surrealdb" && (
-                <Box mt="xs">
-                    <VersionMenu />
-                </Box>
-            )}
+        <Box className={classes.railHeadingRow}>
+            {heading}
+            {action}
         </Box>
     );
 }
 
-/** The sections of the current product's docs, headed "Overview". */
+/** The switch between the Database and Agent Memory docs. */
+export function RailModel() {
+    const { urlPathname } = usePageContext();
+
+    return <ProductSwitcherSegmented current={getProductFromPath(urlPathname)} />;
+}
+
+/**
+ * The sections of the current product's docs, headed "Overview". For the
+ * Database docs the heading also holds the version the pages show.
+ */
 export function RailOverview() {
     const { urlPathname } = usePageContext();
     const navLinks = navLinksForPath(urlPathname);
     const activeHref = useActiveOverviewHref(navLinks);
+    const product = getProductFromPath(urlPathname);
 
     return (
         <Box
             component="nav"
             aria-label="Sections"
         >
-            <RailHeading>Overview</RailHeading>
+            <RailHeading action={product === "surrealdb" ? <VersionMenu /> : undefined}>
+                Overview
+            </RailHeading>
             <Stack gap={2}>
                 {navLinks.map((entry) => {
                     const href = entryHref(entry);

@@ -1,4 +1,4 @@
-import { Group, Menu, Text, UnstyledButton } from "@mantine/core";
+import { Menu, Text, UnstyledButton } from "@mantine/core";
 import { Icon, iconCheck, iconChevronDown } from "@surrealdb/ui";
 import { MAJOR_VERSIONS, selectMajorVersion, useMajorVersion } from "~/utils/major-version";
 import classes from "./style.module.scss";
@@ -9,8 +9,8 @@ import classes from "./style.module.scss";
  * page holds both in tabs that this menu switches together. It also hides the
  * `<Since>` badges that the selected version makes redundant.
  *
- * It is drawn as a row of the rail, with the setting's name on the left and
- * its value on the right, and opens a menu as wide as the row.
+ * It sits at the far end of the rail's "Overview" heading, as a small label
+ * with a chevron that opens the list of versions.
  */
 export function VersionMenu() {
     const current = useMajorVersion();
@@ -18,36 +18,22 @@ export function VersionMenu() {
 
     return (
         <Menu
-            width="target"
-            position="bottom-start"
+            width={200}
+            position="bottom-end"
             offset={4}
-            transitionProps={{ transition: "pop-top-left" }}
+            transitionProps={{ transition: "pop-top-right" }}
         >
             <Menu.Target>
                 <UnstyledButton
                     className={classes.trigger}
                     aria-label={`SurrealDB version: ${current.major}.x`}
                 >
-                    <Text
-                        component="span"
-                        fz="sm"
-                        inherit
-                    >
-                        Version
-                    </Text>
-                    <Group
-                        component="span"
-                        gap={6}
-                        wrap="nowrap"
-                        className={classes.value}
-                    >
-                        {`${current.major}.x`}
-                        <Icon
-                            path={iconChevronDown}
-                            size="sm"
-                            className={classes.chevron}
-                        />
-                    </Group>
+                    {`v${current.major}.x`}
+                    <Icon
+                        path={iconChevronDown}
+                        size="xs"
+                        className={classes.chevron}
+                    />
                 </UnstyledButton>
             </Menu.Target>
             <Menu.Dropdown>
