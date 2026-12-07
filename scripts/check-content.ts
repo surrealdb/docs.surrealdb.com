@@ -721,7 +721,12 @@ function checkMenu(file: string, lines: Line[]) {
     const tasks = headings.findIndex((l) => /^##\s+Common tasks\s*$/i.test(l.text));
     if (tasks >= 0) {
         const end = headings[tasks + 1]?.number ?? Infinity;
-        if (prose.some((l) => l.number > headings[tasks].number && l.number < end && /^\s*\|/.test(l.text))) return;
+        if (
+            prose.some(
+                (l) => l.number > headings[tasks].number && l.number < end && /^\s*\|/.test(l.text),
+            )
+        )
+            return;
     }
     if (
         before.some(
