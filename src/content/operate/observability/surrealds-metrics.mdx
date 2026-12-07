@@ -1,0 +1,178 @@
+---
+position: 6
+title: SurrealDS metrics and alerts
+description: "The surrealdb_storage_ds_* metrics a SurrealDS node publishes: how to collect them, how to read absent series and restart-reset totals, the alerts to set on a self-hosted SurrealDB Enterprise group, and the metrics for group state, durability, write pressure, the log volume, retention and transactions."
+---
+
+# SurrealDS metrics and alerts
+
+<Edition value="enterprise" />
+
+A SurrealDB Enterprise node that runs [SurrealDS](/docs/operate/enterprise/product/surrealds) publishes the metrics of its storage engine as the `surrealdb.storage.ds` family. This page is for the team that runs a SurrealDS group itself. It lists the alerts to set, how to read the metrics, and the metrics that answer the common questions: which node holds which role, whether the group keeps its durability promise, and whether writes, compaction and reclamation keep up.
+
+| Task | Section |
+| --- | --- |
+| Set up alerts for a production group | [Alerts](#alerts) |
+| Understand why a series is missing or went back to zero | [How to read the metrics](#how-to-read-the-metrics) |
+| See which node is the sequencer, and spot a failover | [Group state](#group-state) |
+| Check that writes reach two zones | [Durability](#durability) |
+| Find why writes are slow or refused | [Write pressure](#write-pressure) and [Log volume](#log-volume) |
+| Watch storage growth in the object store | [Retention](#retention) |
+
+## Collect the metrics
+
+The metrics reach you in the same two ways as every other SurrealDB metric, described in the [metrics reference](/docs/operate/observability/metrics#access-paths):
+
+- **Prometheus pull.** `GET /metrics` on the client port, 8000, renders them as `surrealdb_storage_ds_<metric>`. They are not on the public allowlist, so the scraper must authenticate as a root user.
+- **OTLP push.** With `SURREAL_TELEMETRY_PROVIDER=otlp`, the node pushes them as `surrealdb.storage.ds.<metric>` to the collector in `OTEL_EXPORTER_OTLP_ENDPOINT`. See [Telemetry (OTLP)](/docs/operate/observability/telemetry).
+
+This page uses the Prometheus names. The set of metrics can change between releases, and the list that a running node publishes is what its `/metrics` endpoint shows. Every node of a group publishes its own values, so collect from every node.
+
+## How to read the metrics
+
+Three rules apply to the whole family.
+
+**A missing series is information.** A node publishes a metric only when it has a value for it. Some metrics depend on the node's role, some on the configuration, and some on a fact that does not exist yet. For example, `surrealdb_storage_ds_owner` is missing while no node is the sequencer, and `surrealdb_storage_ds_acker` is missing while the group has no acking witness. A comparison such as `metric == 0` matches nothing when the series is missing, so an alert written that way stays silent during the outage it is meant to report. Write such an alert as a set difference against a series that every serving node publishes, as the examples in [Alerts](#alerts) do.
+
+**Totals are gauges that reset when the node restarts.** Counts such as commits or refusals are published as gauges that go back to zero when the process restarts. Use `increase()` rather than `delta()` for a rate. `increase()` can still miss an event: if a node restarts and records one event before the next scrape, Prometheus sees the same value twice and reports nothing. For a total where every event matters, alert on the value itself (`> 0`).
+
+**Positions are log positions.** Several metrics are positions in the group's commit log, and the differences between them are what you watch:
+
+| Difference | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_committed - surrealdb_storage_ds_watermark` | Commits not yet folded into the tree in the object store. |
+| `surrealdb_storage_ds_claimed - surrealdb_storage_ds_committed` | Commits in progress. |
+| `surrealdb_storage_ds_committed - surrealdb_storage_ds_durable` | Commits not yet flushed to the node's disk. |
+| `surrealdb_storage_ds_committed - surrealdb_storage_ds_certified` | Commits that a read on this node cannot see yet. |
+
+## Alerts
+
+Set this alert on every group. It is the most serious signal that SurrealDS produces:
+
+```promql
+surrealdb_storage_ds_txn_commit_outcome_unknown > 0
+```
+
+Each increment is a commit that SurrealDB reported to the client as having an unknown outcome, for example because the write timeout ended it or the connection to the sequencer failed. The transaction can still commit, so SurrealDB does not retry it, because a retry could write it twice. Someone must find out whether each such transaction committed. The alert uses the value, not a rate, so that a restart cannot hide an increment, and it keeps firing until the node restarts.
+
+The group is not delivering the two-zone durability that a node is configured for:
+
+```promql
+surrealdb_storage_ds_intended_class_cross_zone == 1
+  unless on (job, instance)
+surrealdb_storage_ds_class_cross_zone == 1
+```
+
+This covers both failures: the group has lost its acking witness and refuses writes, or it states no durability at all and the series is missing. `== 0` would miss the second case.
+
+A serving node sees no sequencer:
+
+```promql
+surrealdb_storage_ds_serving == 1
+  unless on (job, instance)
+surrealdb_storage_ds_owner
+```
+
+Other alerts, in rough order of how often they matter:
+
+| Expression | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_txn_begin_refused > 0` | The node refuses to serve until it is reconfigured. No role change clears this. |
+| `changes(surrealdb_storage_ds_owner[15m]) > 1` or `changes(surrealdb_storage_ds_epoch[15m]) > 1` | The sequencer changed more than once in 15 minutes. One change is a failover. Repeated changes mean the group is unstable. |
+| `count by (namespace) (count_values by (namespace) ("owner", surrealdb_storage_ds_owner)) > 1` | The nodes of one group disagree about which node is the sequencer. The expression groups nodes by their Kubernetes `namespace` label, so use the label that identifies a group in your setup. |
+| `increase(surrealdb_storage_ds_txn_begin_freshness_timeouts[5m]) > 0` | Transactions were refused because the node could not catch up with its own latest write in time. Without the refusal, a client could have read stale data after its own write. |
+| `increase(surrealdb_storage_ds_pressure_refused[5m]) > 0` | Writers were held at the write gate for the whole write timeout and refused. See [Write pressure](#write-pressure). |
+| `surrealdb_storage_ds_volume_over_budget == 1` for several minutes | The commit log volume is full of segments that cannot be dropped yet. See [Log volume](#log-volume). |
+| `surrealdb_storage_ds_should_fold == 1` for a long time | Folds are not completing, so the unfolded log keeps growing. |
+| `surrealdb_storage_ds_unattended == 1` while `surrealdb_storage_ds_claimed` rises | A write path has no flusher behind it. |
+| `surrealdb_storage_ds_gate_retired > 0` for a long time | A transaction admitted under an ended role still holds its permit, which keeps the node draining. |
+| `surrealdb_storage_ds_retention_dead_bytes` rising and never falling | Reclamation is not running, and the object store keeps data that no version needs. |
+
+Add the general SurrealDB alerts in the [metrics reference](/docs/operate/observability/metrics#alert-hints) as well, such as the memory threshold and licence alerts.
+
+## Group state
+
+These metrics show which node does what, and make a failover visible.
+
+| Metric | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_role` | The role clients see on this node: 0 unavailable, 1 standalone, 2 sequencer, 3 witness (the acking witness or a listener), 4 refused until reconfigured. A change is a failover or a hand-over. |
+| `surrealdb_storage_ds_is_sequencer` | 1 while this node is the sequencer. |
+| `surrealdb_storage_ds_serving` | 1 while the node admits client transactions. The node's readiness follows this value. |
+| `surrealdb_storage_ds_owner` | The id of the node that the group names as sequencer. Missing while there is none. Compare it across the group's nodes. |
+| `surrealdb_storage_ds_acker` | The id of the acking witness. Missing while there is none, and then the group cannot write to two zones. |
+| `surrealdb_storage_ds_epoch` | The epoch this node serves under. It increases each time a node takes over the sequencer role. |
+| `surrealdb_storage_ds_handover_pending` | 1 while a hand-over to a new sequencer is in progress. |
+
+`surrealdb_storage_ds_gate_role` is a second role number, for the requests that the node admits: 0 recovering, 1 standalone, 2 witness, 3 sequencer, 4 draining. Its numbers differ from those of `surrealdb_storage_ds_role`.
+
+## Durability
+
+| Metric | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_class_cross_zone` | 1 while the group promises that an acknowledged write survives the loss of one zone. 0 means the group lost its acking witness and refuses writes rather than acknowledge them in one zone. |
+| `surrealdb_storage_ds_class_barrier` | 1 while the group promises that an acknowledged write survives a power loss of the host. |
+| `surrealdb_storage_ds_intended_class_cross_zone`, `surrealdb_storage_ds_intended_class_barrier` | What this node's configuration asks for. A value above the group's `class_*` value means the deployment asks for more than the group delivers. |
+
+## Write pressure
+
+A writer waits at the write gate before its commit when the node's unsealed log or its commits in progress reach their limits. A writer that waits for the whole write timeout without progress is refused, and nothing is written.
+
+| Metric | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_pressure_holding` | Writers waiting at the gate now. |
+| `surrealdb_storage_ds_pressure_refused` | Writers refused after waiting for the whole write timeout. Total since start. |
+| `surrealdb_storage_ds_pressure_held`, `surrealdb_storage_ds_pressure_held_log`, `surrealdb_storage_ds_pressure_held_in_flight` | Writers that waited because of the head index, the unsealed log, or the commits in progress. The one that climbs tells you which limit was reached. Totals since start. |
+| `surrealdb_storage_ds_pressure_commit_progress`, `surrealdb_storage_ds_pressure_admission_progress` | Progress counters. Writers waiting while both stand still means the gate is shut. |
+| `surrealdb_storage_ds_pressure_room_stalls` | Flushes that found no room on the log volume. Climbing means the writes wait for disk space. See [Log volume](#log-volume). |
+| `surrealdb_storage_ds_pressure_withdrawn`, `surrealdb_storage_ds_pressure_withdrawn_unknown` | Commits ended after they were claimed. The first were withdrawn with nothing written. The second may still land, and are reported to the client as unknown outcomes. |
+
+## Log volume
+
+Each node keeps its commit log on its own volume, and drops a sealed log segment only after the object store holds it.
+
+| Metric | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_volume_budget` | The bytes the log may use on the volume. Missing when the log has no object store tier. |
+| `surrealdb_storage_ds_volume_live_bytes` | Bytes of the live log. The node keeps room for two copies of it, because a seal copies the live log into a segment. |
+| `surrealdb_storage_ds_volume_local_bytes`, `surrealdb_storage_ds_volume_local_segments` | Sealed segments still on the volume. |
+| `surrealdb_storage_ds_volume_unconfirmed_segments`, `surrealdb_storage_ds_volume_unconfirmed_bytes` | Sealed segments that the object store has not confirmed yet. They cannot be dropped. A value that does not fall means uploads to the object store are failing or slow. |
+| `surrealdb_storage_ds_volume_over_budget` | 1 when the volume is over its limit and nothing on it can be dropped yet. |
+
+When writes wait for room, check the object store first: its credentials, its reachability and its errors in the node log. Then check that the volume is large enough for the write rate.
+
+## Compaction
+
+A fold writes the recent commits into the tree of pages in the object store.
+
+| Metric | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_unfolded` | Commits not yet folded. Compare it with `surrealdb_storage_ds_fold_threshold`, the value that starts a fold. |
+| `surrealdb_storage_ds_should_fold` | 1 while a fold is due. |
+| `surrealdb_storage_ds_fold_last_pages`, `surrealdb_storage_ds_fold_last_bytes` | The size of the last fold. 0 before the first fold. |
+| `surrealdb_storage_ds_root_generation` | Increases once for each fold. |
+| `surrealdb_storage_ds_pinned` | Open snapshots. Each one keeps old data from being reclaimed. |
+
+## Retention
+
+| Metric | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_retention_held_bytes` | Bytes this database uses in the object store. |
+| `surrealdb_storage_ds_retention_dead_bytes` | Of those, the bytes that no version uses any more and that reclamation will remove. |
+
+## Transactions
+
+| Metric | Meaning |
+| --- | --- |
+| `surrealdb_storage_ds_txn_started` | Transactions the node was asked to begin. |
+| `surrealdb_storage_ds_txn_begin_failures` | Transactions refused before they began, for any reason. The `txn_begin_*` metrics below are parts of it. |
+| `surrealdb_storage_ds_txn_begin_unavailable` | Refused because no role was serving. A role change clears it. |
+| `surrealdb_storage_ds_txn_begin_refused` | Refused because the node refuses to serve until it is reconfigured. |
+| `surrealdb_storage_ds_txn_begin_freshness_timeouts` | Refused because the node could not catch up with its own latest write within the write timeout. |
+| `surrealdb_storage_ds_txn_commits` | Commits that succeeded. |
+| `surrealdb_storage_ds_txn_commit_conflicts` | Commits refused because of a conflict. The client can retry them. |
+| `surrealdb_storage_ds_txn_commit_outcome_unknown` | Commits with an unknown outcome. See [Alerts](#alerts). |
+| `surrealdb_storage_ds_txn_commit_timeouts` | Of the unknown outcomes, those that the write timeout ended. |
+| `surrealdb_storage_ds_txn_commit_failures` | Commits refused for another reason, such as a key that already exists or a node that is shutting down. |
+
+All of these are totals since the node started.
