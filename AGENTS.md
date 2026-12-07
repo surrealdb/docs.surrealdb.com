@@ -370,6 +370,8 @@ instead", is about a different subject and goes last.
 
 **Next steps.** A `## Next steps` section is for a different task that follows from the page: install, then connect, then sign in. A list of related reading is `## See also`, and a list of the page's own children is the task menu under the opening paragraph. A concept page needs neither at its foot, because Previous and Next and the sidebar already lead on, and a link the body already made is not repeated.
 
+**See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
+
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
 are on a version that has it. A new feature that is now the recommended way to
@@ -1221,9 +1223,13 @@ every component in that file.
 | `<SurrealistMini query="…" />`   | Runnable query embed of a live editor.                        |
 | `<DemoEmbed pages={[…]} />`      | A page from `public/` in a frame, such as a showcase demo.    |
 | `<Details summary="…">`         | A block, such as a long example, closed under a summary line. |
+| `<QueryMethods />`               | Cards for the ways to query SurrealDB, from `src/utils/query-methods.ts`. |
+| `<SdkCards />`                   | Cards for the ten SDKs, from `src/utils/sdks.ts`.             |
 
 `<CodeWithOutput>` is absent from that table on purpose: `wrapOutputPairs` inserts
 it around an output pair while parsing, and no page writes it by hand.
+
+**A list that appears on several pages is one element.** The ways to query SurrealDB and the SDKs are each written once, in `src/utils/query-methods.ts` and `src/utils/sdks.ts`, and a page shows them with `<QueryMethods />` or `<SdkCards />`. A new SDK or wire protocol is one entry there, and every page that shows the list gains it. The raw `.md` endpoints render each as a bullet list, and `COMPONENT_LINKS` in `search/scripts/links.ts` counts their links in the link graph. A page does not copy the list by hand.
 
 > [!IMPORTANT]
 > Braced attribute values are parsed as **JSON**, not JavaScript. Object keys and

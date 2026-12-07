@@ -1808,7 +1808,7 @@ const baseRedirects: Redirect[] = [
     },
     {
         source: "/docs/learn/querying/graphql/via-surrealist",
-        destination: "/docs/learn/querying/graphql/via-studio",
+        destination: "/docs/learn/querying/graphql/overview",
         statusCode: 301,
     },
     {
@@ -1818,12 +1818,22 @@ const baseRedirects: Redirect[] = [
     },
     {
         source: "/learn/querying/graphql/via-surrealist",
-        destination: "/learn/querying/graphql/via-studio",
+        destination: "/learn/querying/graphql/overview",
         statusCode: 301,
     },
     {
         source: "/learn/querying/surrealql/executing-queries/via-surrealist",
         destination: "/learn/querying/surrealql/executing-queries/via-studio",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/graphql/via-studio",
+        destination: "/docs/learn/querying/graphql/overview",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/surrealql/writing-surrealql",
+        destination: "/docs/learn/querying/surrealql/executing-queries",
         statusCode: 301,
     },
     ...enterpriseConsolidationRedirects(),
