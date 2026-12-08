@@ -1836,6 +1836,11 @@ const baseRedirects: Redirect[] = [
         destination: "/docs/learn/querying/surrealql/executing-queries",
         statusCode: 301,
     },
+    {
+        source: "/learn/querying/concepts-and-guides/parameterised-queries",
+        destination: "/docs/learn/querying/concepts-and-guides/parameters-in-queries",
+        statusCode: 301,
+    },
     ...enterpriseConsolidationRedirects(),
     ...stutteringPathRedirects(),
     ...shortPageFoldRedirects(),
