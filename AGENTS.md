@@ -428,9 +428,8 @@ exactly as written in `MAJOR_VERSIONS` (`src/utils/major-version.ts`). The
 version menu in the header selects those labels in every such group on the page
 and on later pages, so a group with any other spelling ignores it. A difference
 inside one major version is a `<Since>` badge or a sentence, not a tab. The badge
-hides itself at or below the `.0.0` of the version the reader selected, so a
-`v4.0.0` badge shows only to a reader on 3.x, and a `v3.0.0` badge shows to
-nobody.
+shows to every reader, whichever version they selected, because it records when
+a feature was added.
 
 **Spelled-out defaults.** A clause that only restates the default belongs on the
 page teaching that clause, and nowhere else. `DEFINE INDEX … HNSW DIMENSION 4
