@@ -92,9 +92,11 @@ const KEEP_IZE =
 
 /**
  * Technical terms spelled with a z in SurrealQL, SQL or a tool's own name: the
- * `TOKENIZERS` clause, serializable isolation, Surqlize, Wizer and Authorizer.
+ * `TOKENIZERS` clause, serializable isolation, the `QUANTIZER` clause, Surqlize,
+ * Wizer and Authorizer.
  */
-const TECHNICAL_Z = /^(?:tokeni[sz]\w*|(?:de)?serializ\w*|surqlize\w*|wizer|authorizer)$/i;
+const TECHNICAL_Z =
+    /^(?:tokeni[sz]\w*|(?:de)?serializ\w*|quantizers?|surqlize\w*|wizer|authorizer)$/i;
 
 const SPELLINGS: [RegExp, string][] = [
     [/\bcolor(?:s|ed|ing|ful)?\b/gi, "colour"],
@@ -124,6 +126,8 @@ const IDIOMS: [RegExp, string][] = [
 
 /** Words that are capitalised in a heading because they are names, not because of Title Case. */
 const NAMES = new Set([
+    "Google",
+    "Storage",
     "Agent",
     "Memory",
     "Cloud",
