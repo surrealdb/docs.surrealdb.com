@@ -165,7 +165,7 @@ const KIND_MEANINGS: Record<string, string> = {
 function page(data: Data): string {
     const latest = data.versions[data.versions.length - 1]!;
     const live = <T extends Entry>(list: T[]) => list.filter((e) => e.last === latest);
-    const cell = (text: string) => text.replace(/\|/g, "\\|");
+    const cell = (text: string) => text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 
     const kindTable = live(data.kinds)
         .map(
