@@ -68,6 +68,7 @@ export const COLLECTION_ROUTES: { prefix: string; id: string }[] = [
     { prefix: "reference/python", id: "reference/python" },
     { prefix: "reference/query-language", id: "reference/query-language" },
     { prefix: "reference/protocols", id: "reference/protocols" },
+    { prefix: "reference/server", id: "reference/server" },
     { prefix: "reference/rust", id: "reference/rust" },
     { prefix: "reference/swift", id: "reference/swift" },
     { prefix: "agent-memory/cookbooks", id: "agent-memory/cookbooks" },

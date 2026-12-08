@@ -1663,7 +1663,25 @@ function embeddingLanguageRedirects(): Redirect[] {
     });
 }
 
+/**
+ * The environment variables, the error format and the system information moved
+ * out of the CLI, protocols and SurrealQL sections into the server reference.
+ * The by-version chart took the name of what it charts.
+ */
+function serverReferenceRedirects(): Redirect[] {
+    return [
+        ["reference/cli/db/environment-variables", "reference/server/environment-variables"],
+        ["reference/cli/db/version-history", "reference/server/environment-variables-by-version"],
+        ["reference/protocols/errors", "reference/server/errors"],
+    ].map(([from, to]) => ({
+        source: `/${from}`,
+        destination: `/${to}`,
+        statusCode: 301,
+    }));
+}
+
 const baseRedirects: Redirect[] = [
+    ...serverReferenceRedirects(),
     ...authDiscoveryRedirects(),
     ...overviewConsolidationRedirects(),
     ...timeSeriesGuideRedirects(),
@@ -1834,6 +1852,11 @@ const baseRedirects: Redirect[] = [
     {
         source: "/learn/querying/surrealql/writing-surrealql",
         destination: "/docs/learn/querying/surrealql/executing-queries",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/concepts-and-guides/parameterised-queries",
+        destination: "/docs/learn/querying/concepts-and-guides/parameters-in-queries",
         statusCode: 301,
     },
     ...enterpriseConsolidationRedirects(),

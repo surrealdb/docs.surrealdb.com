@@ -29,7 +29,7 @@ bun run check:rust-snippets # type-check the Rust SDK examples against the SDK
 bun run check:php-snippets # analyse the PHP SDK examples against the SDK
 ```
 
-Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
+Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one, and a `See also` link to a page in the same section), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
 
 The [README](README.md) lists every `bun run` command, what CI runs, and what makes each job fail. A change that adds, removes or renames a script in `package.json`, changes a CI workflow, or changes a step a contributor follows also updates the README, in the same change.
 
@@ -372,6 +372,8 @@ instead", is about a different subject and goes last.
 
 **See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
 
+In Learn, Integrate and Operate, a `## See also` list never links a page in the same section, meaning the same folder. The sidebar and Previous and Next already lead there, so such a link points at a page the reader reaches anyway. What a See also is for is the page in another part of the docs, such as the reference for a clause that a guide has explained. When removing the same-section links leaves none, the page has no See also. `bun run check:content` warns about each such link.
+
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
 are on a version that has it. A new feature that is now the recommended way to
@@ -428,9 +430,8 @@ exactly as written in `MAJOR_VERSIONS` (`src/utils/major-version.ts`). The
 version menu in the header selects those labels in every such group on the page
 and on later pages, so a group with any other spelling ignores it. A difference
 inside one major version is a `<Since>` badge or a sentence, not a tab. The badge
-hides itself at or below the `.0.0` of the version the reader selected, so a
-`v4.0.0` badge shows only to a reader on 3.x, and a `v3.0.0` badge shows to
-nobody.
+shows to every reader, whichever version they selected, because it records when
+a feature was added.
 
 **Spelled-out defaults.** A clause that only restates the default belongs on the
 page teaching that clause, and nowhere else. `DEFINE INDEX … HNSW DIMENSION 4
@@ -919,8 +920,8 @@ When you need to write new documentation or update existing articles, make use o
 
 Settings are documented in two places, and a change to one usually needs the other:
 
-- The [environment variables](src/content/reference/cli/db/environment-variables.mdx) page and the command pages describe each setting in the current release.
-- The [version history chart](src/content/reference/cli/db/version-history.mdx) shows which `SURREAL_` variables and `surreal db` flags each release had, with their first and last versions and their defaults. Its data is `public/cli-history/data.json`, which `public/cli-history/history.html` and `history.js` render.
+- The [environment variables](src/content/reference/server/environment-variables.mdx) page and the command pages describe each setting in the current release.
+- The [version history chart](src/content/reference/server/environment-variables-by-version.mdx) shows which `SURREAL_` variables and `surreal db` flags each release had, with their first and last versions and their defaults. Its data is `public/cli-history/data.json`, which `public/cli-history/history.html` and `history.js` render.
 
 The chart covers tagged releases only, read from the source at each tag, so it changes when a release is tagged rather than when a page is edited. After a release, regenerate it:
 
@@ -934,6 +935,34 @@ bun run generate:cli-history
 `bun run check:cli-reference`, which CI also runs, compares the pages with the newest stable release in `data.json`. Every `SURREAL_` variable in that release needs a row on the environment variables page, every row must name a variable some release has had, or carry a `<Since>` badge that names a version newer than that release, or `Latest`, in which case the check lists it as waiting and looks at it once that version is tagged, a row for a variable the release no longer has must give a version in the row or in its section's opening, and a numeric default must match the source. Every flag must be mentioned on its command's page. A variable or flag that is not a setting for users, such as one read at compile time, one only debug builds read, or a hidden flag, goes in `INTERNAL` or `HIDDEN_FLAGS` in `scripts/check-cli-reference.ts` with the reason. Every other setting is documented: there is no list for settings still to write up, so after regenerating the data for a new release, run the check and write a row for each new setting it reports in the same change. Take the description and default from the setting's doc comment at that tag, and add a `<Since>` badge with the version it first appeared in.
 
 When a page documents a setting as added, removed or changed in a version that is already tagged, check that the chart agrees. A setting that is documented on a branch for an unreleased version, such as `3.4` for 4.0, goes into the chart once that version is tagged.
+
+## System information
+
+The [system information](src/content/reference/server/system-information.mdx) page lists every key that SurrealQL itself reports: the `INFO FOR` statements, the session parameters (`$session`, `$auth`, `$token`, `$access`), the `session::` functions and the plan that `EXPLAIN` returns. The page and its chart are generated, not written by hand:
+
+```bash
+bun run generate:system-info             # the newest stable release
+bun run generate:system-info --all       # every stable release since 2.0.0
+```
+
+`scripts/system-info/generate.ts` runs each release with the `surreal` launcher (`surreal install db@X` puts a release beside the default and `surreal +X db` runs it), starts a server on a spare port, signs in as root and as a record user, runs the statements in `scripts/system-info/probe.ts` and keeps the keys and their types, never the values. The result is `public/system-info/data.json`, which `public/system-info/history.html` renders and `scripts/system-info/page.ts` turns into the page. Only the newest release is probed in CI, which runs `generate:system-info` and fails on `git diff --exit-code`, as it does for `llms.txt`.
+
+A key that a release adds needs a sentence in `scripts/system-info/descriptions.ts`, and the script stops until it has one. Do not edit the page by hand: the next run overwrites it. Change the sentence, the section text in `page.ts` or the statements in `probe.ts` instead. A new kind of report, such as another predefined parameter, is a new entry in `PARAMETERS`, `INFO` or `EXPLAIN` in `probe.ts`. The data is only as complete as the statements that probe it, so when a release adds a `DEFINE` statement, add it to `SETUP` for its keys to appear in the `STRUCTURE` variants.
+
+### Error kinds and codes
+
+The [error kinds and codes](src/content/reference/server/error-reference.mdx) page lists every kind, reason and wire code that an error can carry. It is generated like the system information page:
+
+```bash
+bun run generate:errors             # the newest stable release
+bun run generate:errors --all       # every stable release since 3.0.0
+```
+
+`scripts/errors/extract.ts` reads `surrealdb/types/src/error.rs` at each tag, with the doc comment of each kind and reason as its meaning, and `generate.ts` writes `public/errors/data.json` and the page. A release that adds a kind, reason or code changes the page, and CI fails on `git diff --exit-code` until the change is committed. Do not edit the page by hand: change `KIND_MEANINGS` or `CODE_NAMES` in `generate.ts`, or the doc comment in the engine, instead. The hand-written [Errors](src/content/reference/server/errors.mdx) page keeps the shape of an error and how to handle each one, and links to the generated lists.
+
+### Capabilities names
+
+The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the guide's route names table or its `--allow-experimental` option lacks a name, or lists one the release does not accept. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
 
 ## Deployment targets
 
@@ -1078,7 +1107,7 @@ two aligned when adding a section or moving a page:
 | Learn       | `learn/*`: database basics, querying, schema, data models, security, tutorials and demos | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the cookbooks and showcase in the menu |
 | Integrate   | `integrate/*`: integrations, AI agents, embedding, migrating              | Integrations and migration guides                                        |
 | Operate     | `operate/*`: Cloud instances, Earth, organisations, enterprises, observability, self-hosting, upgrading | `agent-memory/operate`: Enterprise deployments and configuration |
-| Reference   | SurrealQL, protocols, CLI, Studio, SDKs                                   | REST API, MCP tools, CLI, SDKs, configuration                            |
+| Reference   | SurrealQL, protocols, server reference, CLI, Studio, SDKs                 | REST API, MCP tools, CLI, SDKs, configuration                            |
 
 A page goes in the section whose job it does in the other product too:
 concepts and examples under Learn, connecting to code and tools under
