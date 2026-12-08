@@ -6,7 +6,22 @@ description: "This guide outlines some best practices for using SurrealDB in an 
 
 # Real-time and event-driven best practices
 
-This page covers patterns for using SurrealDB when query time matters, when the database needs to react to changes on its own, or when you want to query aggregated data that is updated automatically over time.
+SurrealDB has five ways to work with data that changes over time or needs to be reacted to, and each suits a different need. This page helps you choose between them, then gives the practices that apply to each one.
+
+| If you need to...                                                  | Use                                                                 | Where it is taught                                                    |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Push changes to a connected client as they happen                  | A live query                                                        | [Live queries](/docs/learn/querying/real-time/live-queries)           |
+| Replay or copy every change from a point in time                   | A changefeed                                                        | [Changefeeds](/docs/learn/querying/real-time/changefeeds)             |
+| Run logic inside the database when a record changes                | An event                                                            | [Defining events](#defining-events)                                   |
+| Keep a count, sum or other aggregate current without recalculating | A table view                                                        | [Table views](#table-views)                                           |
+| Query a slice of time-ordered data quickly                         | A record ID built from an array                                     | [Temporal querying and record ranges](#temporal-querying-and-record-ranges) |
+
+A few rules of thumb help to decide:
+
+- If the reaction happens in another process, such as a user interface or a worker, use a live query for a client that stays connected and a changefeed for one that reconnects and must not miss a change.
+- If the reaction can be written in SurrealQL, use an event. It runs in the same transaction as the change, so the change and its effect succeed or fail together. A live query notification arrives after the transaction commits.
+- If the result is a summary of many records, use a table view before writing an event that updates a total, as the event has to do by hand what the view does for you.
+- If the data is a stream of readings or logs that is mostly queried by time, choose the record ID before anything else, because it cannot be changed without recreating the records.
 
 ## Temporal querying and record ranges
 
@@ -409,9 +424,13 @@ time::floor($now, 1ms) = $now_again; -- true
 
 ## Live queries
 
-If you don't want to make a query every time you want to see the latest updates to a table, you can use a [live query](/docs/reference/query-language/statements/live-select) instead.
+A [live query](/docs/learn/querying/real-time/live-queries) suits a client that is connected and wants to hear about each change as it happens. Three practices keep it efficient:
 
-Since results for live queries show up the moment a record is created or updated, you don't necessarily need a complex ID - though either way works.
+- Filter on the server. A live query such as `LIVE SELECT * FROM reading WHERE $event = 'CREATE'` sends only the changes that match, instead of every change to every client.
+- Subscribe to the narrowest set of records that the client needs, such as one location, rather than a whole table.
+- Keep the connection open for the lifetime of the client. A live query belongs to the WebSocket connection that started it, so [connecting from serverless and edge environments](/docs/learn/querying/concepts-and-guides/connecting-from-serverless-and-edge) over HTTP cannot use one.
+
+Since a live query reports a change the moment it happens, the record ID does not need to carry the location or time for the subscription to work. If the table is also queried by time, use the array-based ID from the sections above, and the live query can filter on its parts.
 
 ```surql
 /**[test]
@@ -429,78 +448,18 @@ error = false
 error = false
 
 */
--- Just used for live queries? WHERE location = "London" is fine
+-- Only used for live queries? A field and a WHERE clause are enough
 LIVE SELECT * FROM weather WHERE location = "London";
 CREATE weather SET location = "London", temperature = 9.0;
 
--- Querying 'weather' manually too? Probably opt for an array-based ID
+-- Also queried by time? Use an array-based ID and filter on its first part
 LIVE SELECT * FROM weather WHERE id[0] = "London";
 CREATE weather:["London", time::now()] SET temperature = 9.0;
 ```
 
-A `LIVE SELECT` will always return a UUID, like this one.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-*/
-u'20372f84-714c-412b-b259-c8703574d4f1'
-```
-
-If making a live query inside SurrealDB Studio, you'll also see a notification asking you if you would like to move to live mode to see the changes to a table as they come in. After clicking on this, you can open up another window to make queries (or use the CLI, an SDK, or anything else) and watch the events as they come in.
-
-Live query results can be listened for via SDKs as well. Here is one example showing how to listen for results on the `weather` table using the Rust SDK.
-
-```rust
-use futures::StreamExt;
-use surrealdb::engine::any::connect;
-use surrealdb::opt::auth::Root;
-use surrealdb::types::{RecordId, SurrealValue, ToSql};
-
-#[derive(Debug, SurrealValue)]
-struct Weather {
-    id: RecordId,
-    temperature: f64,
-    location: String,
-}
-
-#[tokio::main]
-async fn main() -> surrealdb::Result<()> {
-    let db = connect("ws://localhost:8000").await?;
-
-    db.signin(Root {
-        username: "root".to_string(),
-        password: "secret".to_string(),
-    })
-    .await?;
-
-    db.use_ns("main").use_db("main").await?;
-
-    let mut weather = db.select("weather").live().await?;
-
-    while let Some(result) = weather.next().await {
-        println!("Got something! {result:?}");
-        match result {
-            Ok(data) => {
-                let weather: Weather = data.data;
-                println!("{}", weather.into_value().to_sql());
-            }
-            Err(error) => eprintln!("{error}"),
-        }
-    }
-
-    Ok(())
-}
-```
-
-A live query can also be limited to some kinds of change, such as `LIVE SELECT * FROM reading WHERE $event = 'CREATE'`, which filters on the server instead of in every client. [Filtering with WHERE](/docs/learn/querying/real-time/live-queries#filtering-with-where) lists the parameters a live query can filter on.
-
 ## Defining events
 
-Defining events is a bit similar to live queries, except that this time we are able to have the database automatically respond on its own instead of requiring an external listener to take care of it. If everything that you need to respond to an event can be done at the database level, then defining an event is the best way to handle it.
+An event is similar to a live query, except that the database responds on its own instead of an external listener doing it. If everything that you need to do in response to a change can be done at the database level, define an event.
 
 Here is one example of an event that creates an `alert` whenever a weather condition is set to critical, and also uses an [http function](/docs/reference/query-language/functions/database-functions/http) to let an external service know about it.
 

@@ -35,7 +35,7 @@ error = false
 UPSERT user:123 SET name = "Alice", age = 30;
 ```
 
-The above query will create the record if it does not exist, and update it if it does exist. Running it multiple times will result in the same final state, at least for the fields `name` and `age`.
+The above query will create the record if it does not exist, and update it if it does exist. Running it multiple times will result in the same final state, at least for the fields `name` and `age`. It replaces application logic of the form "if the user exists, update it, otherwise create it" with one statement that is safe to retry.
 
 ### 2. Deleting records
 
@@ -55,6 +55,30 @@ error = false
 UPSERT user:123 SET name = "Alice", age = 30;
 
 DELETE user:123;
+```
+
+The state after a `DELETE` is the same however many times it runs, but the response is not always. With `RETURN BEFORE`, the first run returns the deleted record and a repeat returns an empty array, so a client that reads the response to learn whether it deleted something sees a different answer on a retry:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ age: 30, id: user:123, name: 'Alice' }]"
+
+[[test.results]]
+value = "[]"
+
+*/
+CREATE user:123 SET name = "Alice", age = 30;
+
+DELETE user:123 RETURN BEFORE;
+//- [{ age: 30, id: user:123, name: 'Alice' }]
+
+DELETE user:123 RETURN BEFORE;
+//- []
 ```
 
 ### 3. Creating relations (`RELATE`)
@@ -162,18 +186,7 @@ UPSERT ONLY user:123 SET tags += "new" RETURN VALUE tags;
 {'new',}
 ```
 
-## Using idempotency to simplify queries
-
-Instead of writing application logic like this:
-
-```text
-if user exists:
-  update
-else:
-  create
-```
-
-You can simplify it with a single idempotent query.
+A timestamp written by the statement is a subtler case. Each run of the first statement below stores a new `seen` value, so a retry leaves the record different from the first attempt. A `DEFAULT` clause on a `READONLY` field sets its value once, when the record is created, and later runs leave it as it was:
 
 ```surql
 /**[test]
@@ -181,6 +194,19 @@ You can simplify it with a single idempotent query.
 [[test.results]]
 error = false
 
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
 */
-UPSERT user:123 SET name = "Alice", status = "active";
+-- Not idempotent: each run stores a new value for seen
+UPSERT user:123 SET name = "Alice", seen = time::now();
+
+-- Idempotent: created_at is set when the record is created and never again
+DEFINE FIELD created_at ON user TYPE datetime READONLY DEFAULT time::now();
+UPSERT user:456 SET name = "Bo";
 ```
+
+A `CREATE` with a fixed record ID is a similar case. The second run leaves the same state as the first but returns the error ``Database record `user:123` already exists``, so a client that retries a `CREATE` has to treat that error as success. `UPSERT` avoids the error.
