@@ -65,9 +65,15 @@ export const LLMS_BUNDLES: LlmsBundle[] = [
         prefixes: ["/reference/protocols"],
     },
     {
+        slug: "server",
+        title: "Server reference",
+        description: "Environment variables, errors, system information.",
+        prefixes: ["/reference/server"],
+    },
+    {
         slug: "cli",
         title: "CLI and Studio",
-        description: "surreal db, surreal cloud, environment variables, Studio.",
+        description: "surreal db, surreal cloud, Studio.",
         prefixes: ["/reference/cli", "/reference/studio"],
     },
     ...SDKS.map(([slug, name]) => ({
