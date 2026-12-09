@@ -313,6 +313,151 @@ curl -X POST \
 	http://localhost:8000/signin
 ```
 
+### Reset a forgotten password
+
+A record access method has no built-in password reset, but the `SIGNIN` clause can accept a one-time reset token as well as a password. The reset works in two steps:
+
+1. **Your backend creates the token.** When a user asks for a reset, a backend service signed in as a [system user](#system-users) stores a random token with an expiry time, and sends the user a link that contains it. SurrealDB does not send email, so this step belongs to the application.
+2. **The user signs in with the token.** The client signs in with `reset_token` and the new password. `SIGNIN` checks the token, deletes it so that it works only once, and saves the new password. The client receives a token for the session, as with a normal sign-in.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE user SCHEMAFULL PERMISSIONS FOR select, update WHERE id = $auth;
+DEFINE FIELD email ON user TYPE string;
+DEFINE FIELD pass ON user TYPE string;
+DEFINE INDEX unique_email ON user FIELDS email UNIQUE;
+
+-- Record users have no access to this table
+DEFINE TABLE password_reset SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD user ON password_reset TYPE record<user>;
+DEFINE FIELD token ON password_reset TYPE string;
+DEFINE FIELD expires_at ON password_reset TYPE datetime;
+DEFINE INDEX unique_token ON password_reset FIELDS token UNIQUE;
+
+DEFINE ACCESS account ON DATABASE TYPE RECORD
+	SIGNUP ( CREATE user SET email = $email, pass = crypto::argon2::generate($pass) )
+	SIGNIN {
+		IF $reset_token {
+			LET $reset = (
+				SELECT * FROM ONLY password_reset
+				WHERE token = $reset_token AND expires_at > time::now()
+				LIMIT 1
+			);
+			IF $reset IS NONE {
+				THROW "This reset link is not valid or has expired";
+			};
+			DELETE $reset.id;
+			RETURN UPDATE ONLY $reset.user SET pass = crypto::argon2::generate($pass);
+		};
+		RETURN SELECT * FROM user WHERE email = $email AND crypto::argon2::compare(pass, $pass);
+	}
+	DURATION FOR TOKEN 15m, FOR SESSION 12h;
+```
+
+The backend creates the token with a statement like the one below, then puts the returned `token` in the link it sends. If no user has the email address, the statement fails because `user` must be a record, and the backend can reply to the request in the same way in both cases, so that the reply does not show which addresses have an account.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+DEFINE TABLE user SCHEMAFULL PERMISSIONS FOR select, update WHERE id = $auth;
+DEFINE FIELD email ON user TYPE string;
+DEFINE FIELD pass ON user TYPE string;
+DEFINE INDEX unique_email ON user FIELDS email UNIQUE;
+DEFINE TABLE password_reset SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD user ON password_reset TYPE record<user>;
+DEFINE FIELD token ON password_reset TYPE string;
+DEFINE FIELD expires_at ON password_reset TYPE datetime;
+DEFINE INDEX unique_token ON password_reset FIELDS token UNIQUE;
+
+-- Setup
+CREATE user SET email = 'ann@example.com', pass = crypto::argon2::generate('secret');
+LET $email = 'ann@example.com';
+
+CREATE password_reset SET
+	user = (SELECT VALUE id FROM ONLY user WHERE email = $email LIMIT 1),
+	token = rand::string(40),
+	expires_at = time::now() + 30m
+RETURN token;
+```
+
+The client then signs in with the parameters `reset_token` and `pass`. A token that is wrong, already used or expired fails with this error:
+
+```text title="Error output"
+An error occurred: This reset link is not valid or has expired
+```
+
+After the reset, the old password no longer signs in, and the new password signs in with `email` and `pass` as usual.
+
 ## Sessions
 
 Whenever authentication is performed with any kind of user against SurrealDB, a session is established between the client and the SurrealDB server with which the connection was established. These sessions exist only in memory on the server for the duration of the connection, whether it is a single request through the [HTTP REST API](/docs/reference/protocols/http-protocol) or through multiple requests in the same connection using the [WebSocket API](/docs/reference/protocols/rpc-protocol) and any of the [SDKs](/docs/languages) that use it.
