@@ -508,6 +508,175 @@ array::sort(depot:hub.{..
 
 The [modifiers](/docs/reference/query-language/language-primitives/idioms#modifiers) section of the idioms reference lists the other modifiers, such as `+until` and `+prune` for stopping a walk where a condition holds.
 
+## Cycles and open-ended ranges
+
+A recursive query with an open-ended range runs to the maximum depth of 256 unless it reaches a record with no further edges, so an experiment can take far longer than intended. A [`TIMEOUT`](/docs/reference/query-language/statements/relate#using-the-timeout-clause) clause is the safeguard.
+
+Take the following example with two `person` records that like each other. Following the `likes` edge will run until the query recurses 256 times and gives up.
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "[{ id: person:one }, { id: person:two }]"
+
+[[test.results]]
+value = "[{ id: likes:y4hnd6dqw3xh3f8r0oky, in: person:one, out: person:two }]"
+skip-record-id-key = true
+
+[[test.results]]
+value = "[{ id: likes:i4hmyqrzt834xisalsng, in: person:two, out: person:one }]"
+skip-record-id-key = true
+
+[[test.results]]
+error = "Exceeded the idiom recursion limit of 256."
+
+*/
+
+CREATE person:one, person:two;
+RELATE person:one->likes->person:two;
+RELATE person:two->likes->person:one;
+-- Open-ended range
+person:one.{..}->likes->person;
+```
+
+```surql title="Error output"
+'Exceeded the idiom recursion limit of 256.'
+```
+
+Take the following example in which three `person` records are created, each of which likes the other two `person` records. A query on the `->likes->person` path shows that the number of records doubles each time.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3
+	],
+	[
+		person:3,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2
+	],
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:3
+	]
+]'''
+
+*/
+CREATE |person:1..4|;
+FOR $person IN (SELECT * FROM person) {
+  LET $others = (SELECT * FROM person WHERE id != $person.id);
+    FOR $other IN $others {
+        RELATE $person->likes->$other;
+    }
+};
+RETURN [
+	person:1.{2}->likes->person,
+	person:1.{3}->likes->person,
+	person:1.{4}->likes->person
+];
+```
+
+```surql title="Output"
+[
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3
+	],
+	[
+		person:3,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2
+	],
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:3
+	]
+]
+```
+
+Since an open-ended range can be specified in a recursive query, this would result in a full 256 attempts to recurse, multiplying the number of results by two each time for a total of 115792089237316195423570985008687907853269984665640564039457584007913129639936 records by the end.
+
+When experimenting with recursive queries, especially open-ended ranges, it is thus recommended to use a timeout.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+CREATE |person:1..4|;
+FOR $person IN (SELECT * FROM person) {
+  LET $others = (SELECT * FROM person WHERE id != $person.id);
+    FOR $other IN $others {
+        RELATE $person->likes->$other;
+    }
+};
+
+SELECT @.{..}.{ id, likes: ->likes->person.@ } FROM person TIMEOUT 1s;
+```
+
 ## See also
 
 * [Idioms: recursive paths](/docs/reference/query-language/language-primitives/idioms#recursive-paths)
