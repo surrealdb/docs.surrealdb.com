@@ -370,7 +370,7 @@ window.WORD_LOOKUP = {
    "wiktionary": [
     "https://en.wiktionary.org/wiki/sein#German"
    ],
-   "total": 788,
+   "total": 745,
    "lines": [
     {
      "n": 19,
