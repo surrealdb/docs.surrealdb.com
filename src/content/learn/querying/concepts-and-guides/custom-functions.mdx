@@ -1,7 +1,7 @@
 ---
 position: 6
 title: Custom functions
-description: "Learn how to define and call database functions with fn::, optional arguments, and permissions."
+description: "Define and call database functions with fn::, optional arguments, return types, permissions, transactions and Rust extensions."
 ---
 
 # Custom functions
@@ -81,7 +81,7 @@ fn::has_loan(member:ana, book:emma);
 
 ## Optional trailing arguments
 
-If the last parameters use `option<T>`, callers may omit them. An omitted argument is `NONE` inside the body, so `??` can give it a default. Here the fine for a late book is 20 per day unless the caller passes another rate:
+If the last parameters use `option<T>`, callers may omit them. An omitted argument is `NONE` inside the body, so the [`??` operator](/docs/reference/query-language/language-primitives/operators) can give it a default. `a ?? b` returns `a`, unless `a` is `NONE` or `NULL`, in which case it returns `b`. A `0`, an empty string or `false` is a value and is kept. Here the fine for a late book is 20 per day unless the caller passes another rate:
 
 ```surql
 /**[test]
@@ -326,6 +326,69 @@ fn::due_date(d'2026-11-16T10:00:00Z');
 //- d'2026-12-14T10:00:00Z'
 ```
 
+## Each call is one transaction
+
+A function body runs as a single transaction, as if it began with `BEGIN` and ended with `COMMIT`, although neither appears in the definition. The body commits when it finishes, and rolls back if anything inside it fails. This makes a function a good place for a change that must be made in several steps.
+
+A transfer between two accounts updates both balances, and throws if the first account has too little. The `THROW` cancels both updates, so the failed call leaves both balances as they were:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+match = "$result = 'An error occurred: Insufficient funds' OR $error = 'An error occurred: Insufficient funds'"
+
+[[test.results]]
+value = "[100, 0]"
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[60, 40]"
+
+*/
+CREATE account:ana SET balance = 100;
+CREATE account:bo SET balance = 0;
+
+DEFINE FUNCTION fn::transfer(
+	$from: record<account>,
+	$to: record<account>,
+	$amount: int
+) -> none {
+	UPDATE $from SET balance -= $amount;
+	UPDATE $to SET balance += $amount;
+	IF $from.balance < 0 {
+		THROW "Insufficient funds";
+	};
+};
+
+fn::transfer(account:ana, account:bo, 150);
+//- 'An error occurred: Insufficient funds'
+
+SELECT VALUE balance FROM account ORDER BY id;
+//- [100, 0]
+
+fn::transfer(account:ana, account:bo, 40);
+SELECT VALUE balance FROM account ORDER BY id;
+//- [60, 40]
+```
+
+`BEGIN`, `COMMIT` and `CANCEL` inside a function body are accepted but have no effect, so use `THROW` to roll back from inside a function. When a function is called inside a [manual transaction](/docs/learn/querying/concepts-and-guides/transactions), its changes belong to that transaction and commit or roll back with it. The [`DEFINE FUNCTION` reference](/docs/reference/query-language/statements/define/function#transactional-behaviour) has more examples.
+
 ## Functions as API middleware
 
 Handlers for [`DEFINE API`](/docs/reference/query-language/statements/define/api) middleware are ordinary `fn::` functions with a specific signature. See [custom middleware](/docs/reference/query-language/statements/define/api#custom-middleware) and the learn page on [middleware](/docs/learn/querying/custom-apis/middleware) for more details.
+
+## Writing a function in Rust
+
+A function written in SurrealQL is not the only kind. For logic that is easier to write in Rust, such as heavy computation or an existing library, an [extension](/docs/learn/extensions) packages Rust code that SurrealDB calls with an `ext::` path in the same way as an `fn::` function. Extensions are experimental, and the [extensions guides](/docs/learn/extensions/guides/using-surrealdb-extensions) explain how to enable and use them.
