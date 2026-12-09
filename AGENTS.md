@@ -389,6 +389,46 @@ stays beside the section it qualifies, however far down that section sits.
 Reordering breaks no links, because anchors come from heading text, but check
 each moved section for references to content that is no longer above it.
 
+**Learn describes the latest release only.** A page under `learn/` teaches
+the current version and names no other. It has no `<Since>` badge, no "From
+SurrealDB 4.0, …" or "Before 4.0, …" sentence, no "(3.1+)" in a heading or a
+table cell, no version tab group and no workaround for an older release. A
+reader on an older version finds that in Reference, and a reader moving between
+versions finds it in the upgrade guide. A page that needs a minimum release states it once as
+a prerequisite ("SurrealDB 4.0 or later").
+
+When a mention of another version turns up in Learn, the fact moves before the
+words leave:
+
+1. Find the Reference page that documents the feature: the statement, clause,
+   function, flag or protocol page. If it already gives the version, in a
+   `<Since>` badge, a sentence or a note, delete the mention from Learn.
+2. If it does not, write the fact there first, in the form this guide gives for
+   Reference: a badge under the heading for a feature or section, a plain
+   sentence for part of a section, and a `> [!NOTE]` that starts "Before
+   SurrealDB X.Y, …" for old behaviour that a reader on that release still sees.
+   Check the version against the engine tags (`git tag --contains` in
+   `~/surrealdb`) or a release binary, and run the example if it changed.
+3. If the change is a migration, such as a rename, a removed feature or a rule
+   that now rejects what used to work, it belongs in the
+   [3.x to 4.x upgrade guide](src/content/operate/upgrading/3x-to-4x.mdx), where
+   it is chronological by design. Reference links to it.
+4. Then edit the Learn sentence so that it states the current behaviour alone.
+   Remove the sentence, not just its version: "A `CANCEL` inside an `IF` rolled
+   nothing back" is history, and "`CANCEL` is only allowed as a top-level
+   statement" is the rule.
+
+A figure that draws both versions, such as a chart of the old and new curve,
+moves to the Reference page that carries the comparison, and one that draws only
+the current behaviour stays in Learn. Where a heading carries a version, its
+anchor changes when the version leaves, so run `bun run check:links`.
+
+A change documented before its release follows the next rule instead: Learn
+describes it with no marker, and the `Latest` marker goes on the Reference page.
+A sentence that says what a setting or default is today is not a version
+mention. "SurrealKV is the recommended engine" stays, and "RocksDB was the
+recommended engine before 4.0" goes.
+
 **Version markers.** `<Since v="…" />` renders as a badge, and a badge reads as
 a label for the block it heads. It goes in one of three places only: on its own
 line directly under the heading of the section it dates, directly under the
@@ -416,7 +456,9 @@ binary, then replace `Latest` with the version it shipped in and send those
 changes in a pull request of their own. A change that did not ship keeps its
 marker.
 
-**Version tabs.** Where `<Tabs>` holds one tab per version, the newest version
+**Version tabs.** Version tabs belong in Reference and in the upgrade guides,
+never in Learn: see **Learn describes the latest release only**. Where
+`<Tabs>` holds one tab per version, the newest version
 comes first, because the first tab is the one shown and the newest release is
 what a reader downloads. "SurrealDB 3.1 and later" goes before "Before
 SurrealDB 3.1". In October 2026, 11 of 46 version tab groups put the older
