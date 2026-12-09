@@ -136,6 +136,135 @@ CREATE post:3 SET category = (
 
 `VALUE` matters as well: without it, the subquery returns objects such as `{ id: category:tech }` rather than record IDs. When no record matches, both forms give `NONE`, which a `record<category>` field refuses. Use `option<record<category>>` for a field that may be left empty.
 
+## `$parent` and `$this`
+
+In nested contexts, SurrealDB predefines:
+
+- **`$this`** - the current record in the **inner** scope.
+- **`$parent`** - the current record in the **enclosing** scope.
+
+They let an inner `SELECT` relate its `WHERE` clause to the record being processed outside.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE user:1 SET name = "User1", member_of = "admins";
+CREATE user:2 SET name = "User2", member_of = "admins";
+CREATE user:3 SET name = "User3", member_of = "users";
+
+SELECT
+    name,
+    SELECT VALUE name FROM user
+      WHERE member_of = $parent.member_of AS group_members
+FROM user
+WHERE name = "User1";
+```
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE person:1 SET name = "Alice";
+CREATE person:2 SET name = "Alice";
+CREATE person:3 SET name = "Bob";
+
+SELECT
+    *,
+    SELECT VALUE id FROM person
+      WHERE $this.name = $parent.name AS people_with_same_name
+FROM person;
+```
+
+Full detail: [Reserved variables - `$parent`, `$this`](/docs/reference/query-language/language-primitives/parameters#parent-this).
+
+## Grouping an array of objects by a field
+
+`GROUP BY` also works on an array, such as a field that holds objects, because `SELECT` can read `FROM` any SurrealQL value. Each group comes back as an object of its own:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{ names: ['green', 'blue'], variant: variant:colour },
+	{ names: ['S'], variant: variant:size }
+]'''
+
+*/
+LET $values = [
+	{ name: 'green', variant: variant:colour },
+	{ name: 'S', variant: variant:size },
+	{ name: 'blue', variant: variant:colour }
+];
+
+SELECT variant, name AS names FROM $values GROUP BY variant;
+```
+
+```surql title="Output"
+[
+	{ names: ['green', 'blue'], variant: variant:colour },
+	{ names: ['S'], variant: variant:size }
+]
+```
+
+To get one object with a key for each group instead, build the entries and pass them to [`object::from_entries()`](/docs/reference/query-language/functions/database-functions/object#objectfrom_entries). A record ID used as a key becomes a string:
+
+```surql
+/**[test]
+
+[[test.results]]
+value = '''
+{
+	"variant:colour": ['green', 'blue'],
+	"variant:size": ['S']
+}'''
+
+*/
+object::from_entries(
+	($values.variant).distinct().map(|$k| [$k, $values.filter(|$v| $v.variant = $k).name])
+);
+```
+
+```surql title="Output"
+{
+	"variant:colour": ['green', 'blue'],
+	"variant:size": ['S']
+}
+```
+
+The parentheses around `$values.variant` matter, because without them, `.distinct()` runs on each variant separately rather than on the array of all of them. See [Flattening](/docs/reference/query-language/language-primitives/idioms#flattening) for this rule.
+
 ## Counting related records
 
 To list each record with the number of records that point at it, such as each post with its number of comments, define the link field with [`REFERENCE`](/docs/reference/query-language/statements/define/field#defining-a-reference) on the table that holds it. Every post can then read its comments through the reverse path `<~comment`, and [`count()`](/docs/reference/query-language/functions/database-functions/count) counts them in the same query. A post with no comments gets `0`.
@@ -247,14 +376,9 @@ FROM post ORDER BY title;
 ]
 ```
 
-## `$parent` and `$this`
+## Counts for search filters (facets)
 
-In nested contexts, SurrealDB predefines:
-
-- **`$this`** - the current record in the **inner** scope.
-- **`$parent`** - the current record in the **enclosing** scope.
-
-They let an inner `SELECT` relate its `WHERE` clause to the record being processed outside.
+A search page often shows, next to its results, how many of those results have each value of a field: so many products of each brand, so many with each tag. Store the search results in a parameter, and then count them with one `GROUP BY` query for each field. An object holds all of the counts, so one request returns them together:
 
 ```surql
 /**[test]
@@ -266,54 +390,52 @@ error = false
 error = false
 
 [[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup
-CREATE user:1 SET name = "User1", member_of = "admins";
-CREATE user:2 SET name = "User2", member_of = "admins";
-CREATE user:3 SET name = "User3", member_of = "users";
-
-SELECT
-    name,
-    SELECT VALUE name FROM user
-      WHERE member_of = $parent.member_of AS group_members
-FROM user
-WHERE name = "User1";
-```
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
+value = '''
+{
+	brand: [
+		{ brand: 'Alpine', count: 1 },
+		{ brand: 'Swift', count: 2 }
+	],
+	tag: [
+		{ count: 1, tag: 'outdoor' },
+		{ count: 2, tag: 'running' },
+		{ count: 1, tag: 'summer' }
+	]
+}'''
 
 */
--- Setup
-CREATE person:1 SET name = "Alice";
-CREATE person:2 SET name = "Alice";
-CREATE person:3 SET name = "Bob";
+INSERT INTO product [
+	{ name: 'Trail shoe', brand: 'Alpine', price: 90, tags: ['outdoor', 'running'] },
+	{ name: 'Road shoe', brand: 'Swift', price: 120, tags: ['running'] },
+	{ name: 'Hiking boot', brand: 'Alpine', price: 150, tags: ['outdoor'] },
+	{ name: 'Sandal', brand: 'Swift', price: 40, tags: ['summer'] }
+];
 
-SELECT
-    *,
-    SELECT VALUE id FROM person
-      WHERE $this.name = $parent.name AS people_with_same_name
-FROM person;
+LET $results = SELECT * FROM product WHERE price < 130;
+
+RETURN {
+	brand: (SELECT brand, count() FROM $results GROUP BY brand),
+	tag: (SELECT tag, count() FROM array::flatten($results.tags).map(|$t| { tag: $t }) GROUP BY tag)
+};
 ```
 
-Full detail: [Reserved variables - `$parent`, `$this`](/docs/reference/query-language/language-primitives/parameters#parent-this).
+```surql title="Output"
+{
+	brand: [
+		{ brand: 'Alpine', count: 1 },
+		{ brand: 'Swift', count: 2 }
+	],
+	tag: [
+		{ count: 1, tag: 'outdoor' },
+		{ count: 2, tag: 'running' },
+		{ count: 1, tag: 'summer' }
+	]
+}
+```
+
+`GROUP BY` on a field that holds an array groups records by the whole array, so `['outdoor', 'running']` would be one group. To count each tag on its own, the query collects the tags of every result into one array with [`array::flatten()`](/docs/reference/query-language/functions/database-functions/array#arrayflatten), and turns each tag into an object that `GROUP BY` can group.
+
+The `WHERE` clause of `$results` can be any search, including a [full-text](/docs/reference/query-language/statements/define/indexes#full-text-search-fulltext-index) match, and the counts follow whatever it returns.
 
 ## Latest record per group
 
@@ -415,128 +537,6 @@ CREATE person:4 SET role = "admin", modified_at = d'2999-01-01';
 
 See also the [`GROUP` clause](/docs/reference/query-language/clauses/group#latest-record-per-group) reference for a shorter summary.
 
-## Counts for search filters (facets)
-
-A search page often shows, next to its results, how many of those results have each value of a field: so many products of each brand, so many with each tag. Store the search results in a parameter, and then count them with one `GROUP BY` query for each field. An object holds all of the counts, so one request returns them together:
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-value = '''
-{
-	brand: [
-		{ brand: 'Alpine', count: 1 },
-		{ brand: 'Swift', count: 2 }
-	],
-	tag: [
-		{ count: 1, tag: 'outdoor' },
-		{ count: 2, tag: 'running' },
-		{ count: 1, tag: 'summer' }
-	]
-}'''
-
-*/
-INSERT INTO product [
-	{ name: 'Trail shoe', brand: 'Alpine', price: 90, tags: ['outdoor', 'running'] },
-	{ name: 'Road shoe', brand: 'Swift', price: 120, tags: ['running'] },
-	{ name: 'Hiking boot', brand: 'Alpine', price: 150, tags: ['outdoor'] },
-	{ name: 'Sandal', brand: 'Swift', price: 40, tags: ['summer'] }
-];
-
-LET $results = SELECT * FROM product WHERE price < 130;
-
-RETURN {
-	brand: (SELECT brand, count() FROM $results GROUP BY brand),
-	tag: (SELECT tag, count() FROM array::flatten($results.tags).map(|$t| { tag: $t }) GROUP BY tag)
-};
-```
-
-```surql title="Output"
-{
-	brand: [
-		{ brand: 'Alpine', count: 1 },
-		{ brand: 'Swift', count: 2 }
-	],
-	tag: [
-		{ count: 1, tag: 'outdoor' },
-		{ count: 2, tag: 'running' },
-		{ count: 1, tag: 'summer' }
-	]
-}
-```
-
-`GROUP BY` on a field that holds an array groups records by the whole array, so `['outdoor', 'running']` would be one group. To count each tag on its own, the query collects the tags of every result into one array with [`array::flatten()`](/docs/reference/query-language/functions/database-functions/array#arrayflatten), and turns each tag into an object that `GROUP BY` can group.
-
-The `WHERE` clause of `$results` can be any search, including a [full-text](/docs/reference/query-language/statements/define/indexes#full-text-search-fulltext-index) match, and the counts follow whatever it returns.
-
-## Grouping an array of objects by a field
-
-`GROUP BY` also works on an array, such as a field that holds objects, because `SELECT` can read `FROM` any SurrealQL value. Each group comes back as an object of its own:
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-value = '''
-[
-	{ names: ['green', 'blue'], variant: variant:colour },
-	{ names: ['S'], variant: variant:size }
-]'''
-
-*/
-LET $values = [
-	{ name: 'green', variant: variant:colour },
-	{ name: 'S', variant: variant:size },
-	{ name: 'blue', variant: variant:colour }
-];
-
-SELECT variant, name AS names FROM $values GROUP BY variant;
-```
-
-```surql title="Output"
-[
-	{ names: ['green', 'blue'], variant: variant:colour },
-	{ names: ['S'], variant: variant:size }
-]
-```
-
-To get one object with a key for each group instead, build the entries and pass them to [`object::from_entries()`](/docs/reference/query-language/functions/database-functions/object#objectfrom_entries). A record ID used as a key becomes a string:
-
-```surql
-/**[test]
-
-[[test.results]]
-value = '''
-{
-	"variant:colour": ['green', 'blue'],
-	"variant:size": ['S']
-}'''
-
-*/
-object::from_entries(
-	($values.variant).distinct().map(|$k| [$k, $values.filter(|$v| $v.variant = $k).name])
-);
-```
-
-```surql title="Output"
-{
-	"variant:colour": ['green', 'blue'],
-	"variant:size": ['S']
-}
-```
-
-The parentheses around `$values.variant` matter, because without them, `.distinct()` runs on each variant separately rather than on the array of all of them. See [Flattening](/docs/reference/query-language/language-primitives/idioms#flattening) for this rule.
-
 ## Graph paths and inner queries
 
 Graph traversal (`->edge->table`) can include a **parenthesised inner query** on the edge or node, similar to filtering or projecting in a subquery. This allows you to restrict or shape the edges before the traversal continues.
@@ -592,4 +592,7 @@ RELATE person:alice->likes->person:carol SET like_strength = 5;
 SELECT ->(likes WHERE like_strength > 10) AS likes FROM person;
 ```
 
-More examples: [Selecting inside graph queries](/docs/reference/query-language/statements/select#selecting-inside-graph-queries) and [graph clauses](/docs/reference/query-language/statements/relate#graph-clauses) on the `RELATE` page.
+## See also
+
+- [Selecting inside graph queries](/docs/reference/query-language/statements/select#selecting-inside-graph-queries) - more examples.
+- [Graph clauses](/docs/reference/query-language/statements/relate#graph-clauses) - more examples on the `RELATE` page.

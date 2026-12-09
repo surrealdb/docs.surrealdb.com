@@ -28,6 +28,11 @@ const card = (
 // The ways to run SurrealDB on running/overview, from least to most set-up
 const runningPaths: Figure = {
     name: "hub-running-paths",
+    verified: {
+        against:
+            "running/overview, and SurrealDB Studio main, which has no built-in Sandbox connection",
+        on: "2026-12-08",
+    },
     width: 2400,
     height: 900,
     verified: {
@@ -39,9 +44,9 @@ const runningPaths: Figure = {
         s.push(text(80, 70, "Least set-up", { size: 26, fill: t.muted, anchor: "start" }));
         s.push(text(2320, 70, "Most control", { size: 26, fill: t.muted, anchor: "end" }));
         s.push(arrow(320, 62, 2080, 62, t.line, 3));
-        card(s, t, 80, 120, 620, 220, "Studio Sandbox", [
-            "In the browser",
-            "Nothing to install",
+        card(s, t, 80, 120, 620, 220, "In the browser", [
+            "The editor on this page",
+            "Nothing to install or sign in to",
             "Data is not kept",
         ]);
         card(s, t, 860, 120, 620, 220, "SurrealDB Cloud", [

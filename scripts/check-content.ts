@@ -31,6 +31,8 @@
  *   `surrealdb-version` group whose labels the version menu cannot match.
  * - **link-once**: a link repeated in the prose of a short page, or of one
  *   section of a long page.
+ * - **see-also**: a `## See also` link to a page in the same section of Learn,
+ *   Integrate or Operate, which the sidebar and Previous and Next already lead to.
  * - **menu**: a page of 3,000 words or more with no task table, either before
  *   its second `##` heading or in a `## Common tasks` section.
  *
@@ -751,6 +753,43 @@ function checkMenu(file: string, lines: Line[]) {
     }
 }
 
+/**
+ * A `## See also` list in Learn, Integrate or Operate names pages from other
+ * sections. A page in the same folder is reached through the sidebar and through
+ * Previous and Next, so a link to it adds nothing, and a list that holds only
+ * such links is removed.
+ */
+function checkSeeAlso(file: string, lines: Line[]) {
+    if (!/^src\/content\/(?:learn|integrate|operate)\//.test(file)) return;
+    const prose = lines.filter((l) => l.kind === "prose");
+    const start = prose.findIndex((l) => /^##\s+See also\s*$/.test(l.text));
+    if (start < 0) return;
+    const dir = file.replace(/^src\/content\//, "").replace(/\/[^/]*$/, "");
+    const hits: { line: number; target: string }[] = [];
+    let total = 0;
+    for (const l of prose.slice(start + 1)) {
+        if (/^##\s/.test(l.text)) break;
+        for (const m of l.text.matchAll(/\]\(\/docs\/([^)#\s]*)/g)) {
+            total++;
+            const target = (m[1] ?? "").replace(/\/$/, "");
+            if (target === dir || target.replace(/\/[^/]*$/, "") === dir) {
+                hits.push({ line: l.number, target });
+            }
+        }
+    }
+    const whole = hits.length > 0 && hits.length === total;
+    for (const h of hits) {
+        report(
+            file,
+            h.line,
+            "see-also",
+            whole
+                ? `Every link in this See also is to a page in the same section (/docs/${h.target}), which the sidebar and Previous and Next already lead to. Remove the section.`
+                : `/docs/${h.target} is in the same section as this page, which the sidebar and Previous and Next already lead to. Remove the link from See also.`,
+        );
+    }
+}
+
 function checkTabs(file: string, group: { line: number; sync: string; labels: string[] }) {
     if (group.sync === "surrealdb-version") {
         const known = MAJOR_VERSIONS.map((v) => v.label);
@@ -791,6 +830,7 @@ for (const file of files) {
     checkFence(file, lines);
     checkComponents(file, lines);
     checkMenu(file, lines);
+    checkSeeAlso(file, lines);
 }
 
 findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);

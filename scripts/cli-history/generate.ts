@@ -1,6 +1,6 @@
 /**
  * Regenerates public/cli-history/data.json, the data behind the "Environment
- * variables and flags by version" page (reference/cli/db/version-history).
+ * variables and flags by version" page (reference/server/environment-variables-by-version).
  *
  *   bun run generate:cli-history
  *
