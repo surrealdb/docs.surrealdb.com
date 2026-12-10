@@ -11,6 +11,8 @@ This page is for a platform team that runs SurrealDS groups with the [Kubernetes
 | Task | Section |
 | --- | --- |
 | Decide where the operator runs and what each environment gets | [Lay out environments](#lay-out-environments) |
+| See a worked layout for dev, int, preprod and production | [Example: four environments on two clusters](#example-four-environments-on-two-clusters) |
+| Upgrade the operator one environment at a time | [Run one operator for each environment](#run-one-operator-for-each-environment) |
 | Deploy the operator and groups from Git | [Deploy with Argo CD](#deploy-with-argo-cd) |
 | Pull images through Harbor or another proxy | [Use a pull-through registry](#use-a-pull-through-registry) |
 | Check the pods against a hardened cluster's policies | [Security settings](#security-settings) |
@@ -40,6 +42,95 @@ Each environment gets its own copy of everything that holds data or grants acces
 
 A dedicated namespace per environment also lets you apply a `ResourceQuota`, a `NetworkPolicy` and RBAC to each environment on its own. Pin the operator chart version and the `spec.image` of each group in Git, and promote a new version from `dev` to `int`, `preprod` and production in that order.
 
+### How a group finds its operator
+
+A `SurrealDS` resource has no field that names an operator. An operator manages every `SurrealDS` resource in the namespaces that it watches: every namespace of the cluster with `watchAllNamespaces: true`, or only the namespace that it is installed in with `watchAllNamespaces: false`. Everything that belongs to a group is in the namespace of its `SurrealDS` resource: the Secrets it refers to, and the StatefulSets, Services, ConfigMaps and volumes that the operator creates for it.
+
+Two versions are set in two places:
+
+- **The operator version** is the chart version. It also decides the version of the `SurrealDS` CustomResourceDefinition.
+- **The SurrealDB version** of each group is its `spec.image`. One operator can run groups on different SurrealDB versions, so `dev` can move to a new release before production.
+
+### Example: four environments on two clusters
+
+This example has `dev`, `int` and `preprod` in a non-production cluster and production in a cluster of its own, each cluster in its own cloud account:
+
+| Cluster | Namespace | What it holds |
+| --- | --- | --- |
+| Non-production | `surrealdb-operator-system` | The operator chart, with `watchAllNamespaces: true`. |
+| Non-production | `dev` | The `dev` `SurrealDS` resource and its Secrets. |
+| Non-production | `int` | The `int` `SurrealDS` resource and its Secrets. |
+| Non-production | `preprod` | The `preprod` `SurrealDS` resource and its Secrets. |
+| Production | `surrealdb-operator-system` | The operator chart, with `watchAllNamespaces: true`. |
+| Production | `prod` | The production `SurrealDS` resource and its Secrets. |
+
+A Git repository for this layout can keep the operator values for each cluster apart from the groups:
+
+```text
+surrealds/
+  operator/
+    non-prod/values.yaml      # chart version, registry, security settings
+    prod/values.yaml
+  groups/
+    dev/surrealds.yaml
+    int/surrealds.yaml
+    preprod/surrealds.yaml
+    prod/surrealds.yaml
+```
+
+Each group's file differs only in what is per environment: the namespace, the image tag while a new release moves through the environments, the bucket or prefix, the role annotation and the names of the Secrets. The `dev` group could look like this:
+
+```yaml title="groups/dev/surrealds.yaml"
+apiVersion: operator.surrealdb.com/v1alpha1
+kind: SurrealDS
+metadata:
+  name: surrealds
+  namespace: dev
+spec:
+  image: <your-registry>/surrealdb/surrealdb-enterprise:v4.1.0
+  replicas: 3
+  rootCredentials:
+    secretRef:
+      name: surrealds-root
+  licenseFile:
+    secretRef:
+      name: surrealdb-license-file
+  serviceAccountAnnotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::<non-prod-account>:role/surrealds-dev
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi
+  shale:
+    volumeClaimTemplate:
+      storageClassName: <your-storage-class>
+      resources:
+        requests:
+          storage: 50Gi
+    tlsSecretRef:
+      name: surrealds-tls
+    s3:
+      bucket: <non-prod-bucket>
+      prefix: dev
+      region: <your-region>
+```
+
+The `int` and `preprod` files change `namespace`, `prefix` and the role. The production file uses the production account's bucket and role. With EKS Pod Identity instead of IRSA, leave out `serviceAccountAnnotations` and create the association for the ServiceAccount `surrealdb-sa` in each namespace.
+
+### Run one operator for each environment
+
+With one operator in the non-production cluster, `dev`, `int` and `preprod` always run the same operator version, so an operator upgrade reaches all three at the same time. To upgrade the operator in `dev` first, install one operator in each environment's namespace instead:
+
+- Install the chart once in each namespace, such as `dev`, `int` and `preprod`, with `watchAllNamespaces: false` and a release name of its own. Each operator then manages only the groups in its own namespace.
+- The CustomResourceDefinition stays cluster-wide, so all the operators in the cluster use one copy of it. Apply it from the newest chart version in the cluster before you upgrade any operator, and let only one Argo CD application manage it: set `skipCrds: true` in the Helm source of the others.
+- Do not mix the two modes in one cluster. An operator with `watchAllNamespaces: true` manages the groups in every namespace, including the namespaces of other operators.
+- The chart grants each operator its permissions through a ClusterRole, also with `watchAllNamespaces: false`. The setting limits which groups an operator manages, not what its ServiceAccount can access.
+
+One operator per cluster is the simpler choice, and the one that the rest of this page assumes. One operator per environment suits a team that tests each operator upgrade in `dev` before the other environments.
+
 ## Deploy with Argo CD
 
 The operator and the groups are ordinary Kubernetes resources, so Argo CD can deploy both. Use two applications for each cluster:
@@ -67,7 +158,7 @@ A cluster that pulls every image through a registry proxy, such as Harbor with a
 
 Point the chart value `image.repository` at the proxy path of the operator image, and set `spec.image` of each group to the proxy path of the Enterprise image, with an explicit version tag. If the proxy needs credentials, set `imagePullSecrets` in the chart values and `spec.imagePullSecrets` in each group. [Install from your own registry](/docs/operate/enterprise/product/surrealds/kubernetes-operator#install-from-your-own-registry) shows the same settings for a registry that holds copies instead of a cache.
 
-The chart itself comes from `https://helm.surrealdb.com`. If Argo CD cannot reach it, mirror the chart repository, or push the chart to an OCI registry, and point the operator application at the mirror. Until the public operator image and chart are published, follow the note at the top of the operator page to get access.
+The chart itself comes from `https://helm.surrealdb.com`. If Argo CD cannot reach it, mirror the chart repository, or push the chart to an OCI registry, and point the operator application at the mirror.
 
 ## Security settings
 
