@@ -28,16 +28,25 @@ const card = (
 // The ways to run SurrealDB on running/overview, from least to most set-up
 const runningPaths: Figure = {
     name: "hub-running-paths",
+    verified: {
+        against:
+            "running/overview, and SurrealDB Studio main, which has no built-in Sandbox connection",
+        on: "2026-12-08",
+    },
     width: 2400,
     height: 900,
+    verified: {
+        against: "the running overview page, which lists Docker Sandboxes",
+        on: "2026-11-30",
+    },
     draw(t: Theme) {
         const s: string[] = [markers([t.line])];
         s.push(text(80, 70, "Least set-up", { size: 26, fill: t.muted, anchor: "start" }));
         s.push(text(2320, 70, "Most control", { size: 26, fill: t.muted, anchor: "end" }));
         s.push(arrow(320, 62, 2080, 62, t.line, 3));
-        card(s, t, 80, 120, 620, 220, "Studio Sandbox", [
-            "In the browser",
-            "Nothing to install",
+        card(s, t, 80, 120, 620, 220, "In the browser", [
+            "The editor on this page",
+            "Nothing to install or sign in to",
             "Data is not kept",
         ]);
         card(s, t, 860, 120, 620, 220, "SurrealDB Cloud", [
@@ -71,9 +80,10 @@ const runningPaths: Figure = {
             ["On disk", ["one node, SurrealKV"]],
             ["Multi-node", ["a cluster of nodes"]],
             ["Docker", ["the same options", "in a container"]],
+            ["Docker Sandbox", ["a disposable database", "in a microVM"]],
         ];
         own.forEach(([title, lines], i) => {
-            card(s, t, 80 + i * 570, 480, 530, 200, title, lines, "panel");
+            card(s, t, 80 + i * 456, 480, 424, 200, title, lines, "panel");
         });
         s.push(
             text(80, 790, "Every option runs the same database and the same SurrealQL.", {

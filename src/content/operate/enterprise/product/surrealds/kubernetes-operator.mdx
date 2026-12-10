@@ -139,7 +139,7 @@ kubectl -n surrealds create secret generic surrealds-s3 \
   --from-literal=AWS_SECRET_ACCESS_KEY='<secret-access-key>'
 ```
 
-For Azure Blob Storage, store `AZURE_STORAGE_ACCOUNT_KEY` instead. On Amazon EKS and Azure AKS, the nodes can use a workload identity instead of a Secret. See [AWS, Azure and Google Cloud](/docs/operate/enterprise/product/surrealds/cloud-providers).
+For Azure Blob Storage, store `AZURE_STORAGE_ACCOUNT_KEY` instead. For Google Cloud Storage, store a service account key's JSON as `GOOGLE_SERVICE_ACCOUNT_KEY`. On Amazon EKS, Azure AKS and Google GKE, the nodes can use a workload identity instead of a Secret. See [AWS, Azure and Google Cloud](/docs/operate/enterprise/product/surrealds/cloud-providers).
 
 ### 2. Make the TLS certificates
 
@@ -353,6 +353,8 @@ Set `spec.replicas` to `0` to stop every node. The volumes and the object store 
 
 Raise `spec.shale.volumeClaimTemplate.resources.requests.storage`. The StorageClass must allow volume expansion. The operator refuses to shrink a volume.
 
+A node keeps up to `SURREALDS_LOG_DISK_BYTES` of its log on its volume, and drops segments that the object store already holds once it has more. The node's default is 4 GiB. From SurrealDB 4.1, the operator sets the budget to half of the smallest node volume when that is more than 4 GiB, so a larger volume gives the log more room. The operator writes it as `SHALE_LOG_DISK_BYTES`, the older spelling of the same variable. The size of a volume is the capacity that its PersistentVolumeClaim reports, or else its storage request. If the size of any node's volume cannot be read, the operator sets nothing and every node keeps its default. A `spec.env` entry for `SURREALDS_LOG_DISK_BYTES` overrides the operator's value. A node reads the budget when its pod starts, so a grown volume takes effect at the next start of each pod, and growing a volume does not restart a pod.
+
 ### Delete the group
 
 ```bash
@@ -422,12 +424,12 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `s3.kind` | `s3` | `s3` or `azure`. |
-| `s3.bucket` | Required | The S3 bucket, or the Azure container. |
+| `s3.kind` | `s3` | `s3`, `azure` or `gcs`. `gcs` is available from SurrealDB 4.1. |
+| `s3.bucket` | Required | The S3 or Google Cloud Storage bucket, or the Azure container. |
 | `s3.prefix` | Required | The key prefix that holds this group's database. |
-| `s3.endpoint` | - | The store's URL. Leave it out for Amazon S3. |
-| `s3.region` | - | The S3 region. |
-| `s3.account` | - | The Azure storage account. If not set, the node reads `AZURE_STORAGE_ACCOUNT_NAME`. |
+| `s3.endpoint` | - | The store's URL. Leave it out for Amazon S3. It is not allowed with `gcs`. |
+| `s3.region` | - | The S3 region. It is not allowed with `gcs`. |
+| `s3.account` | - | The Azure storage account. If not set, the node reads `AZURE_STORAGE_ACCOUNT_NAME`. It is not allowed with `gcs`. |
 | `s3.credentialsSecretRef.name` | - | A Secret whose keys become environment variables of the nodes. |
 | `tlsSecretRef.name` | Required | The TLS Secret: `ca.crt`, and `node-<id>.crt` and `node-<id>.key` for every node. |
 | `volumeClaimTemplate` | Required | `storageClassName` and `resources.requests.storage` for each node's commit log volume. |
@@ -465,6 +467,30 @@ spec:
 ```
 
 [Azure AKS](/docs/operate/enterprise/product/surrealds/cloud-providers#azure-aks) gives the full setup, with the managed identity and its access to the container.
+
+### Google Cloud Storage
+
+<Since v="v4.1.0" />
+
+Set `s3.kind: gcs` and `s3.bucket` to the bucket. The `region`, `account` and `endpoint` fields are refused with `gcs`. A group cannot change its object store kind after it is created, so it cannot move to or from `gcs`.
+
+With a service account key, store the key's JSON in a Secret as `GOOGLE_SERVICE_ACCOUNT_KEY` and name the Secret in `credentialsSecretRef`. For GKE workload identity, do not set `credentialsSecretRef`. Instead, give the ServiceAccount the `iam.gke.io/gcp-service-account` annotation with the Google service account that holds the bucket's role:
+
+```yaml
+spec:
+  serviceAccountName: surrealds
+  serviceAccountAnnotations:
+    iam.gke.io/gcp-service-account: <name>@<project>.iam.gserviceaccount.com
+  shale:
+    s3:
+      kind: gcs
+      bucket: <bucket>
+      prefix: surrealds
+```
+
+The annotation gives no access by itself. Grant the member `serviceAccount:<project>.svc.id.goog[<namespace>/<service account>]` the role `roles/iam.workloadIdentityUser` on the Google service account, or grant the bucket's role to the Kubernetes ServiceAccount's own principal and set no annotation. Without a binding, the nodes cannot read the bucket. With no Secret, the nodes take their credentials from the GKE metadata server.
+
+[Google GKE](/docs/operate/enterprise/product/surrealds/cloud-providers#google-gke) gives the full setup, with Workload Identity Federation and the bucket's role.
 
 ### One-node groups
 

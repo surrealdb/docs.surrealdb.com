@@ -1,44 +1,19 @@
 ---
-position: 5
+position: 6
 title: Bulk operations and data import
-description: "Bulk INSERT patterns in SurrealQL, plus Surreal Sync, HTTP import, /sql for side effects, and SurrealDB Studio CSV."
+description: "Load and change many records at once: bulk INSERT patterns in SurrealQL, duplicates, relations, splitting large loads, Surreal Sync, HTTP import and Studio CSV import."
 ---
 
 # Bulk operations and data import
 
-A bulk operation can either be one involving many records in one SurrealQL statement, or loading a file or stream from outside the database.
+A bulk operation either changes many records in one SurrealQL statement or loads a file or stream from outside the database. This page starts with the statements, which cover most cases, then shows how to split a large load and which tools import external data.
 
 ## In-query bulk patterns
 
-An [`INSERT`](/docs/reference/query-language/statements/insert) statement is most commonly used for bulk operations. An `INSERT` can even use the output from another query as its input values:
+An [`INSERT`](/docs/reference/query-language/statements/insert) statement is the most common way to load many records at once. It takes an array of objects:
 
 ```surql
 /**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup
-CREATE readings SET city = 'London', temperature = 9.5;
-CREATE readings SET city = 'Paris', temperature = 12.1;
-
-INSERT INTO archive (SELECT * FROM readings WHERE city = 'London');
-```
-
-An `INSERT` can use an array of objects or classic SQL tuple syntax.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
 
 [[test.results]]
 error = false
@@ -48,14 +23,77 @@ INSERT INTO person [
 	{ id: "jaime", name: "Jaime" },
 	{ id: "tobie", name: "Tobie" },
 ];
+```
 
+Classic SQL tuple syntax works too:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
 INSERT INTO company (name, founded)
 VALUES
 	('Acme Inc.', '1967-05-03'),
 	('SurrealDB', '2021-09-10');
 ```
 
-The `ON DUPLICATE KEY UPDATE` clause adds logic for a record that already exists instead of failing the operation. This statement adds a batch of page views to the stored total:
+### Duplicates
+
+A statement inserts all of its records or none of them. If one record has an ID that already exists, the statement fails and the records before it are not kept either:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+match = "$result = 'Database record `person:ana` already exists' OR $error = 'Database record `person:ana` already exists'"
+
+[[test.results]]
+value = "[person:ana]"
+
+*/
+INSERT INTO person [{ id: 'ana', name: 'Ana' }];
+
+INSERT INTO person [
+	{ id: 'bo', name: 'Bo' },
+	{ id: 'ana', name: 'Ana again' },
+];
+//- 'Database record `person:ana` already exists'
+
+SELECT VALUE id FROM person;
+//- [person:ana]
+```
+
+Two clauses change that. `INSERT IGNORE` skips a record that already exists and inserts the rest, and returns only the records it inserted:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:bo]"
+
+*/
+INSERT INTO person [{ id: 'ana', name: 'Ana' }];
+
+INSERT IGNORE INTO person [
+	{ id: 'bo', name: 'Bo' },
+	{ id: 'ana', name: 'Ana again' },
+] RETURN VALUE id;
+```
+
+```surql title="Output"
+[person:bo]
+```
+
+`ON DUPLICATE KEY UPDATE` adds logic for a record that already exists instead. This statement adds a batch of page views to the stored total:
 
 ```surql
 /**[test]
@@ -67,7 +105,6 @@ error = false
 value = "[{ id: page:home, views: 15 }]"
 
 */
--- Setup
 CREATE page:home SET views = 10;
 
 INSERT INTO page (id, views) VALUES ('home', 5)
@@ -77,6 +114,120 @@ ON DUPLICATE KEY UPDATE views += $input.views;
 ```surql title="Output"
 [{ id: page:home, views: 15 }]
 ```
+
+### Relations
+
+`INSERT RELATION` creates many graph edges in one statement, each object naming its `in` and `out` records:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{ in: person:ana, out: person:bo },
+	{ in: person:bo, out: person:cy }
+]'''
+
+*/
+INSERT RELATION INTO likes [
+	{ in: person:ana, out: person:bo },
+	{ in: person:bo, out: person:cy },
+];
+
+SELECT in, out FROM likes ORDER BY in;
+```
+
+```surql title="Output"
+[
+	{ in: person:ana, out: person:bo },
+	{ in: person:bo, out: person:cy }
+]
+```
+
+### Skipping the result
+
+A statement returns every record it writes, which a large load rarely needs. `RETURN NONE` skips building that result, so the client receives an empty array and the server has less to send:
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "[]"
+
+*/
+INSERT INTO reading [
+	{ n: 1 },
+	{ n: 2 },
+	{ n: 3 },
+] RETURN NONE;
+```
+
+```surql title="Output"
+[]
+```
+
+### Changing or removing many records
+
+`UPDATE` and `DELETE` with a `WHERE` clause change or remove every record that matches, in one statement:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ana, person:cy]"
+
+[[test.results]]
+value = "[{ age: 17, id: person:bo }]"
+
+*/
+INSERT INTO person [
+	{ id: 'ana', age: 31 },
+	{ id: 'bo', age: 17 },
+	{ id: 'cy', age: 45 },
+];
+
+UPDATE person SET adult = true WHERE age >= 18 RETURN VALUE id;
+//- [person:ana, person:cy]
+
+DELETE person WHERE age < 18 RETURN BEFORE;
+//- [{ age: 17, id: person:bo }]
+```
+
+### Inserting from another query
+
+An `INSERT` can also take the output of another query as its input values, which copies records between tables:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE readings SET city = 'London', temperature = 9.5;
+CREATE readings SET city = 'Paris', temperature = 12.1;
+
+INSERT INTO archive (SELECT * FROM readings WHERE city = 'London');
+```
+
+## Splitting a large load
+
+One statement is one transaction, so an `INSERT` of a very large array buffers all of its writes before it commits. For a large load from a client, send the records in batches, each as a statement of its own, and a failed batch can then be retried without repeating the ones that succeeded. The [idempotent operations](/docs/learn/querying/concepts-and-guides/idempotent-operations) page explains how to make the retry safe.
+
+Where the batches must succeed or fail together, wrap them in a [manual transaction](/docs/learn/querying/concepts-and-guides/transactions). A server administrator can also cap the writes of one statement with [`SURREAL_TRANSACTION_MAX_WRITE_KEYS`](/docs/reference/server/environment-variables), which turns a runaway statement into an error instead of an exhausted server.
 
 ## Tools and HTTP endpoints
 
@@ -96,7 +247,7 @@ For large one-off file loads from the shell, the **[`surreal db import`](/docs/r
 
 A query answered with the [`query`](/docs/reference/protocols/rpc-protocol#query) RPC method or `POST /sql` returns each statement's result in one response, so a client that selects a whole large table receives all of it at once. There are two ways to receive it in smaller parts:
 
-- **`query_stream`** (available since version 3.3.0) sends a statement's records in frames of up to 256 while the statement runs, over a WebSocket connection. The Rust and JavaScript SDKs do not use it yet, so a client calls it directly through the [RPC protocol](/docs/reference/protocols/rpc-protocol#query_stream).
+- **`query_stream`** sends a statement's records in frames of up to 256 while the statement runs, over a WebSocket connection. The Rust and JavaScript SDKs do not use it yet, so a client calls it directly through the [RPC protocol](/docs/reference/protocols/rpc-protocol#query_stream).
 - **Pages** with [`LIMIT` and `START`](/docs/reference/query-language/clauses/limit#use-in-pagination) split the result into separate queries, which works with every SDK and protocol.
 
 To move a whole database to another server, [`surreal db export`](/docs/reference/cli/db/commands/export) and `surreal db import` are usually simpler than either.

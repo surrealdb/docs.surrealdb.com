@@ -12,8 +12,8 @@ This page lists what to set up on Amazon EKS, Azure Kubernetes Service (AKS) or 
 
 | | Amazon EKS | Azure AKS | Google GKE |
 | --- | --- | --- | --- |
-| Object store | Amazon S3, with `s3.kind: s3` | Azure Blob Storage, with `s3.kind: azure` | Not supported. See [Object store on GKE](#object-store-on-gke). |
-| Credentials without a stored key | EKS Pod Identity, or IAM roles for service accounts | Microsoft Entra Workload ID | - |
+| Object store | Amazon S3, with `s3.kind: s3` | Azure Blob Storage, with `s3.kind: azure` | Google Cloud Storage, with `s3.kind: gcs` |
+| Credentials without a stored key | EKS Pod Identity, or IAM roles for service accounts | Microsoft Entra Workload ID | Workload Identity Federation for GKE |
 | Commit log volumes | Amazon EBS `gp3` | Azure Premium SSD | Persistent Disk or Hyperdisk |
 | Zones | Worker nodes in three Availability Zones | A node pool in zones `1`, `2` and `3` | A regional cluster |
 
@@ -304,9 +304,55 @@ The nodes get zone labels such as `<region>-1`. With the cluster autoscaler, one
 
 ## Google GKE
 
-### Object store on GKE
+### Create the bucket
 
-The operator's object store kinds are `s3` and `azure`. It cannot use Google Cloud Storage as the object store. To run a group on GKE, use an S3-compatible store that supports conditional writes with the `If-Match` and `If-None-Match` headers. Set its URL in `s3.endpoint`, and put its keys in the credentials Secret. [Contact SurrealDB](https://surrealdb.com/contact) to plan a deployment on GKE.
+Create a Cloud Storage bucket in the region of the cluster. Cloud Storage supports the conditional writes that SurrealDS needs. Keep uniform bucket-level access on, and public access prevention enforced.
+
+```bash
+gcloud storage buckets create gs://<your-bucket> --location=<region> \
+  --uniform-bucket-level-access --public-access-prevention
+```
+
+Cloud Storage keeps a deleted object for seven days by default, and bills it as stored data. The nodes delete objects as they replace them, so include this soft-deleted data in your storage plan, or set a shorter time with `--soft-delete-duration`.
+
+### Give the SurrealDS nodes access to the bucket
+
+Workload Identity Federation for GKE lets the SurrealDS nodes use the bucket without a stored key. Autopilot clusters have it on. For a Standard cluster, turn it on, and use the GKE metadata server on node pools that existed before:
+
+```bash
+gcloud container clusters update <cluster> --location=<region> \
+  --workload-pool=<project-id>.svc.id.goog
+gcloud container node-pools update <node-pool> --cluster=<cluster> --location=<region> \
+  --workload-metadata=GKE_METADATA
+```
+
+Give the group's ServiceAccount access to the objects in the bucket. The member names the project number, the project ID, the namespace and the ServiceAccount:
+
+```bash
+PROJECT_NUMBER=$(gcloud projects describe <project-id> --format='value(projectNumber)')
+gcloud storage buckets add-iam-policy-binding gs://<your-bucket> \
+  --role=roles/storage.objectUser \
+  --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/<project-id>.svc.id.goog/subject/ns/surrealds/sa/surrealds"
+```
+
+In the `SurrealDS` resource, name the ServiceAccount and set `s3.kind: gcs`. Leave out `credentialsSecretRef`, and do not set `region`, `endpoint` or `account`, which the operator refuses for `gcs`.
+
+```yaml
+spec:
+  serviceAccountName: surrealds
+  shale:
+    s3:
+      kind: gcs
+      bucket: <your-bucket>
+      prefix: surrealds
+```
+
+To use a service account key instead, store the key's JSON under `GOOGLE_SERVICE_ACCOUNT_KEY`, and name the Secret in `credentialsSecretRef`:
+
+```bash
+kubectl -n surrealds create secret generic surrealds-gcs \
+  --from-file=GOOGLE_SERVICE_ACCOUNT_KEY=<key-file>.json
+```
 
 ### Create the StorageClass
 
@@ -340,6 +386,7 @@ A zonal cluster with `--node-locations` in three zones also works.
 ### Network access
 
 - **Licence check.** Nodes without external IP addresses reach `api.keygen.sh` through Cloud NAT.
+- **Object store traffic.** Nodes without external IP addresses reach Cloud Storage through Private Google Access on the cluster's subnet.
 - **Clients.** For an internal passthrough Network Load Balancer, use the annotation in [Reach the group from outside the cluster](#reach-the-group-from-outside-the-cluster).
 - **Gateway timeouts.** If you publish the group with `spec.routes` through a GKE Gateway, the load balancer closes each WebSocket connection when the backend service timeout ends, whether the connection is idle or not. The default timeout is 30 seconds. Raise it with a `GCPBackendPolicy` for the client Service:
 
