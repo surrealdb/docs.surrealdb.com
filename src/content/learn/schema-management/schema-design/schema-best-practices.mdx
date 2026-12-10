@@ -350,6 +350,48 @@ CREATE user RETURN id, since;
 ]
 ```
 
+A `datetime` is the most common time type, but not the only one. A `duration` holds a length of time, such as a trial period or a timeout, and adding it to a `datetime` gives another `datetime`. Storing the start and the length, and calculating the end, keeps all three fields consistent:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		ends_at: d'2026-01-31T00:00:00Z',
+		length: 4w2d
+	}
+]'''
+
+*/
+DEFINE FIELD started_at ON subscription TYPE datetime;
+DEFINE FIELD length ON subscription TYPE duration DEFAULT 30d;
+DEFINE FIELD ends_at ON subscription VALUE started_at + length;
+
+CREATE subscription:one SET started_at = d'2026-01-01T00:00:00Z' RETURN length, ends_at;
+```
+
+```surql title="Output"
+[
+	{
+		ends_at: d'2026-01-31T00:00:00Z',
+		length: 4w2d
+	}
+]
+```
+
+A `duration` is displayed in its largest units, so `30d` is shown as `4w2d`. Both forms are the same value, and `duration::` functions read a part of it, such as `duration::days()`.
+
 ## Use `!!$value` in `DEFINE` statements
 
 As the `!` operator reverses the truthiness of a value, using it twice in a row as `!!` returns a value's truthiness. As empty and default values (such as 0 for numbers) are considered to be non-truthy, this operator is handy if you want to ensure that a value is both present and not empty.
@@ -404,6 +446,8 @@ DEFINE FIELD month_published
 ```
 
 Doing so makes the code cleaner and easier to reuse in other parts of the schema.
+
+A parameter cannot take the name of a value that SurrealDB sets for each session: `$auth`, `$access`, `$token` and `$session`. A query reads the session's value for these names, so a `DEFINE PARAM` with one of them could never be read, and the statement fails with a `protected variable` error.
 
 ```surql
 /**[test]
@@ -528,3 +572,53 @@ CREATE person:two;
 ```
 
 This pattern is possible because `RELATE` statements can be used before the records to relate exist. To disallow this, you can add the [`ENFORCED`](/docs/reference/query-language/statements/define/table#using-enforced-to-ensure-that-related-records-exist) clause to a `DEFINE TABLE table_name TYPE RECORD` definition.
+
+A condition inside the path, such as `<-(parent_of WHERE verified)<-person`, has to read each `parent_of` edge record to test the field, and that happens on every write to a `person`. If the schema is checked often, define the edge field as `INLINE`. SurrealDB then stores a copy of the value in the graph entry itself, so the traversal tests the condition while it scans and reads only the edges that match. The field is read and written exactly as before:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+match = "$result = 'Found NONE for field `parents`, with record `person:two`, but field must conform to: <-(parent_of WHERE verified)<-person OR first_generation' OR $error = 'Found NONE for field `parents`, with record `person:two`, but field must conform to: <-(parent_of WHERE verified)<-person OR first_generation'"
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE parent_of TYPE RELATION IN person OUT person;
+DEFINE FIELD verified ON parent_of TYPE bool INLINE;
+
+DEFINE FIELD parents ON person
+  ASSERT <-(parent_of WHERE verified)<-person OR first_generation;
+
+CREATE person:one SET first_generation = true;
+
+-- An unverified parent does not count
+RELATE person:one->parent_of->person:two SET verified = false;
+CREATE person:two;
+//- 'Found NONE for field `parents`, with record `person:two`, but field must conform to: <-(parent_of WHERE verified)<-person OR first_generation'
+
+-- Once the edge is verified, CREATE works
+UPDATE parent_of SET verified = true;
+CREATE person:two;
+```
+
+An `INLINE` field costs a little extra on each write to the edge, so it suits a field that is filtered often and rarely changes. See [`INLINE` in the `DEFINE FIELD` reference](/docs/reference/query-language/statements/define/field#using-inline-to-filter-a-traversal-during-the-scan).

@@ -121,8 +121,7 @@ CREATE user:12647931632 SET name = 'Ben';
 -- Selecting individual IDs
 SELECT *
 FROM user
-WHERE id = 19374837491
-   OR id = 12647931632;
+WHERE id = 19374837491 OR id = 12647931632;
 ```
 
 ```surql
@@ -145,8 +144,7 @@ CREATE user:12647931632 SET name = 'Ben';
 -- Selecting a range of IDs
 SELECT *
 FROM user
-WHERE id >= 12647931632
-   AND id <= 19374837491;
+WHERE id >= 12647931632 AND id <= 19374837491;
 ```
 
 In SurrealDB, both of these queries scan the whole table to find the records. The `id` field does not need an index, because the records can be selected directly by their record IDs without any scan:
@@ -276,6 +274,52 @@ SELECT * FROM person WHERE is_short;
 -- Direct record access: almost instantaneous
 SELECT * FROM person:one;
 ```
+
+A `COMPUTED` field does not help here. It is evaluated each time it is read, so it keeps an expression tidy but repeats the work for every record in a `WHERE` clause. A field with a `VALUE` clause, as above, is calculated once when the record is written.
+
+A condition on the fields of a relation has a similar option. A filter inside a graph path, such as `->(likes WHERE score > 8)->post`, normally reads each `likes` edge record to test `score`. Defining the field as `INLINE` stores a copy of the value in the graph entry itself, so the filter can be tested while the traversal scans, and only the edges that match are read:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: post:a }]"
+
+*/
+-- Setup
+DEFINE TABLE likes TYPE RELATION IN person OUT post;
+DEFINE FIELD score ON likes TYPE number INLINE;
+CREATE person:one;
+CREATE post:a, post:b;
+RELATE person:one->likes->post:a SET score = 9;
+RELATE person:one->likes->post:b SET score = 3;
+
+SELECT * FROM person:one->(likes WHERE score > 8)->post;
+```
+
+```surql title="Output"
+[{ id: post:a }]
+```
+
+The query returns the same records with or without `INLINE`. The clause trades a little extra work on each write for fewer reads on each filtered traversal, so it suits an edge field that is filtered often and rarely changes. The condition has to sit inside the path, as in `(likes WHERE score > 8)`: written as an array filter, `->likes[WHERE score > 8]->post`, it walks every edge first. See [using `INLINE` to filter a traversal](/docs/reference/query-language/statements/define/field#using-inline-to-filter-a-traversal-during-the-scan).
 
 ## Using indexes
 
@@ -539,8 +583,7 @@ value = '''
 */
 SELECT age
 FROM user
-WHERE age < 7
-   OR age > 77
+WHERE age < 7 OR age > 77
 EXPLAIN;
 ```
 
@@ -688,6 +731,83 @@ UPDATE user SET name = "Bob Bobson" WHERE email = "bob@bob.com";
 
 -- Also uses email_index, and creates the record if no user has this email
 UPSERT user SET name = "Bob Bobson", email = "bob@bob.com";
+```
+
+Adding `EXPLAIN` to the `UPDATE` shows how it finds the record. The plan is an `IndexScan` on `email_index` with the access `= 'bob@bob.com'`, so the statement reads one index entry instead of 50,000 records:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+{
+	attributes: { form: 'UPDATE' },
+	children: [
+		{
+			attributes: { projections: '*' },
+			children: [
+				{
+					attributes: {
+						access: "= 'bob@bob.com'",
+						direction: 'Forward',
+						index: 'email_index',
+						table: 'user'
+					},
+					context: 'Db',
+					operator: 'IndexScan'
+				}
+			],
+			context: 'Db',
+			operator: 'SelectProject'
+		}
+	],
+	context: 'Db',
+	operator: 'WriteOperator'
+}'''
+
+*/
+-- Setup
+DEFINE INDEX email_index ON user FIELDS email UNIQUE;
+CREATE |user:50000| RETURN NONE;
+CREATE user SET email = "bob@bob.com";
+
+UPDATE user SET name = "Bob Bobson" WHERE email = "bob@bob.com" EXPLAIN;
+```
+
+```surql title="Output"
+{
+	attributes: { form: 'UPDATE' },
+	children: [
+		{
+			attributes: { projections: '*' },
+			children: [
+				{
+					attributes: {
+						access: "= 'bob@bob.com'",
+						direction: 'Forward',
+						index: 'email_index',
+						table: 'user'
+					},
+					context: 'Db',
+					operator: 'IndexScan'
+				}
+			],
+			context: 'Db',
+			operator: 'SelectProject'
+		}
+	],
+	context: 'Db',
+	operator: 'WriteOperator'
+}
 ```
 
 

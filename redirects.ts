@@ -1362,6 +1362,14 @@ function shortPageFoldRedirects(): Redirect[] {
             destination: "/operate/self-hosted/deployment-models#storage-engines",
             statusCode: 301,
         },
+        // Choosing a multi-tenant layout was merged into the page that explains
+        // what namespaces and databases hold, so one page answers both.
+        {
+            source: "/learn/schema-management/multi-tenancy/choosing-a-layout",
+            destination:
+                "/docs/learn/schema-management/multi-tenancy/namespace-and-database-architecture#the-three-layouts",
+            statusCode: 301,
+        },
     ];
 }
 
