@@ -31,7 +31,7 @@ To issue a paid licence, SurrealDB needs this information:
 | Information | Why it is needed |
 | --- | --- |
 | The number of nodes in the cluster | The licence limits how many nodes run at the same time. |
-| The number of CPU cores on each node | The licence can limit the cores on one node and the cores across the cluster. |
+| The number of CPU cores on each node | The licence can limit the cores on one node and the cores across the cluster. On Kubernetes, give the CPU limit of each pod. See [How a node counts its cores](#how-a-node-counts-its-cores). |
 | The term you need | Each licence has an expiry date. |
 
 One licence covers one cluster. If you run a second cluster, such as a staging cluster beside production, request a second licence for it.
@@ -39,6 +39,20 @@ One licence covers one cluster. If you run a second cluster, such as a staging c
 Offline use is a separate option on a licence. If your nodes cannot reach the internet, tell SurrealDB when you request the licence.
 
 When the licence is issued, it appears in your organisation in Studio.
+
+### How a node counts its cores
+
+A node counts the CPU cores that its process is allowed to use, not the cores of the machine:
+
+| Where the node runs | Cores counted |
+| --- | --- |
+| A container or Kubernetes pod with a CPU limit | The CPU limit, in whole cores. A limit under one core counts as one. |
+| A container or Kubernetes pod without a CPU limit | Every core of the host or Kubernetes node. |
+| A binary on a machine | Every core that the process can use. |
+
+A CPU request does not count. For example, a pod that requests 2 CPUs and sets no CPU limit, on a Kubernetes node with 32 cores, counts as 32 cores. If that is over the per-node core limit of the licence, or, with a licence key, takes the cluster over its total core limit, the node refuses to start.
+
+On Kubernetes, set a CPU limit on the nodes, in whole cores, no higher than the per-node core limit. With a licence key, the node logs the count when it registers, for example `registered this node with keygen fingerprint="surrealds-1-1" cores=2`.
 
 ## Find your licence in Studio
 
@@ -117,7 +131,7 @@ Store the key in a Kubernetes Secret in the namespace of the `SurrealDS` resourc
 kubectl -n <namespace> create secret generic surrealdb-license --from-literal=key='<your-licence-key>'
 ```
 
-Then pass it to the nodes through `spec.env`. The operator has no licence field of its own:
+Then pass it to the nodes through `spec.env`:
 
 ```yaml
 spec:
@@ -131,7 +145,9 @@ spec:
       value: /var/lib/shale/license-state.json
 ```
 
-The operator does not mount extra volumes into the node pods, so use `SURREAL_LICENSE_KEY` with a `secretKeyRef` rather than `SURREAL_LICENSE_KEY_FILE`. `/var/lib/shale` is the node's persistent volume, so the attestation cache survives a pod restart there. A change to the Secret does not restart the nodes, so restart them after you rotate the key. See [Deploy SurrealDS with the Kubernetes operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator).
+The operator mounts no key file into the node pods, so use `SURREAL_LICENSE_KEY` with a `secretKeyRef` rather than `SURREAL_LICENSE_KEY_FILE`. `/var/lib/shale` is the node's persistent volume, so the attestation cache survives a pod restart there. A change to the Secret does not restart the nodes, so restart them after you rotate the key. See [Deploy SurrealDS with the Kubernetes operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator).
+
+For nodes without internet access, the operator can mount a licence file instead. See [Configure a node](#configure-a-node).
 
 ## How a node checks its licence
 
@@ -186,7 +202,23 @@ docker run --rm -p 8000:8000 \
 
 For a binary on your own machines, store the file as you store a key file, readable only by the service account, and set `Environment=SURREAL_LICENSE_FILE=/etc/surrealdb/license.lic` in the service definition.
 
-The Kubernetes operator does not mount extra volumes into the node pods, so it cannot supply a licence file. To run SurrealDS offline on Kubernetes, contact SurrealDB.
+For the Kubernetes operator, store the file in a Secret in the namespace of the `SurrealDS` resource, under the key `license.lic`:
+
+```bash
+kubectl -n <namespace> create secret generic surrealdb-license-file --from-file=license.lic=<licence-id>.lic
+```
+
+Then name the Secret in `spec.licenseFile`. Use an image of 4.0.1 or later, and remove `SURREAL_LICENSE_KEY` and `SURREAL_LICENSE_STATE_PATH` from `spec.env`:
+
+```yaml
+spec:
+  image: surrealdb/surrealdb-enterprise:v4.0.2
+  licenseFile:
+    secretRef:
+      name: surrealdb-license-file
+```
+
+The operator mounts the file read-only on every node and sets `SURREAL_LICENSE_FILE`. If `spec.env` also sets `SURREAL_LICENSE_KEY`, `SURREAL_LICENSE_KEY_FILE` or `SURREAL_LICENSE_FILE`, the operator refuses the resource with `SpecValid=False`. The operator accepts `SURREAL_LICENSE_STATE_PATH`, but each node then stops at startup, so remove that variable too. To store the file under another key of the Secret, set `spec.licenseFile.key`.
 
 ### How long a licence file is valid
 
@@ -205,6 +237,14 @@ The node reads the file once when it starts. To renew it:
 3. Restart the nodes one at a time.
 
 Renew the file before it expires. A running node does not read a new file until it restarts.
+
+With the Kubernetes operator, replace the contents of the Secret that `spec.licenseFile` names. The operator then restarts the nodes one at a time for you:
+
+```bash
+kubectl -n <namespace> create secret generic surrealdb-license-file \
+  --from-file=license.lic=<new-licence-id>.lic \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
 
 ### What happens when a licence file expires
 
