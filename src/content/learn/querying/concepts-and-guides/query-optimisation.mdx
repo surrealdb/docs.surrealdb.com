@@ -1,7 +1,7 @@
 ---
-position: 2
+position: 3
 title: Query optimisation
-description: "Practical ideas for faster SurrealQL: EXPLAIN, record ranges, async events, denormalised flags, and indexes."
+description: "Practical ideas for faster SurrealQL: EXPLAIN, record ranges, returning fewer fields, async events, batched writes, denormalised flags, indexes and counts."
 ---
 
 # Query optimisation
@@ -46,13 +46,45 @@ SELECT * FROM person:1..1000;
 
 See [record IDs](/docs/reference/query-language/language-primitives/data-types/record-ids) and [record ranges in `SELECT`](/docs/reference/query-language/statements/select#record-ranges).
 
+## Return only the fields you need
+
+`SELECT *` returns every field of every matching record, including large strings and nested arrays. Naming the fields a query needs sends less data back to the client, and [`SELECT VALUE`](/docs/reference/query-language/statements/select#basic-usage) goes a step further by returning the values themselves instead of an object for each record.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['Ana', 'Ben']"
+
+*/
+-- Setup
+CREATE person:ana SET name = 'Ana', bio = 'A long biography', tags = ['a', 'b'] RETURN NONE;
+CREATE person:ben SET name = 'Ben', bio = 'Another long biography', tags = ['c'] RETURN NONE;
+
+SELECT VALUE name FROM person ORDER BY name;
+```
+
+```surql title="Output"
+['Ana', 'Ben']
+```
+
 ## Async events
 
 By default, events run in the same transaction as the write that triggers them, which keeps behaviour easy to reason about but can slow commits if event logic is heavy.
 
-Using the [`ASYNC` clause in a `DEFINE EVENT` statement](/docs/reference/query-language/statements/define/event#async-events) runs the handler **after** the triggering transaction. This leads to lower write latency, with the caveat that the handler opts out of the ACID guarantees that apply by default to all transactions. As such, it should only be used when this tradeoff is acceptable.
+Using the [`ASYNC` clause in a `DEFINE EVENT` statement](/docs/reference/query-language/statements/define/event#async-events) runs the handler **after** the triggering transaction. This leads to lower write latency, with the caveat that the handler opts out of the [ACID](/docs/learn/database-basics/transactions#acid) guarantees that apply by default to all transactions. As such, it should only be used when this tradeoff is acceptable.
 
 More context: [Reactive patterns](/docs/learn/schema-management/events-and-triggers/reactive-patterns).
+
+## Write many records in one statement
+
+A client that sends one `CREATE` for each record pays for a round trip and a transaction every time. A single [`INSERT`](/docs/reference/query-language/statements/insert) statement that takes an array of objects writes them together, and a query can hold [a manual transaction](/docs/learn/querying/concepts-and-guides/transactions#manual-transactions) when the writes have to succeed or fail as a group. See [bulk operations and data import](/docs/learn/querying/concepts-and-guides/bulk-operations-and-data-import) for the patterns and the tools for loading files.
 
 ## Pre-allocated fields (denormalised flags)
 
@@ -62,12 +94,10 @@ This will still need a strategy to keep the flag up to date, but allows you to a
 
 ## Indexes and iterators
 
-- Define indexes that match real filter and sort patterns; see [`DEFINE INDEX`](/docs/reference/query-language/statements/define/indexes).
+- Define indexes that match real filter and sort patterns; see [`DEFINE INDEX`](/docs/reference/query-language/statements/define/indexes). [How the planner chooses an index](/docs/learn/querying/performance/how-the-planner-chooses-an-index) explains which index a query uses and why.
 - The [`WITH`](/docs/reference/query-language/clauses/with) clause can force or restrict which index the planner uses when you need predictable behaviour (for example comparing plans with `EXPLAIN`).
 
 ## How SurrealDB combines indexes
-
-<Since v="v3.3.0" />
 
 When a `WHERE` clause holds several conditions that indexes can answer, SurrealDB can use all of those indexes together rather than choosing one and checking the other conditions record by record. Each record in a table has a numeric document ID that every index on the table shares. Reading an index for one condition gives a bitmap of the IDs that match it, and bitmaps combine with set operations that read no records. Only the records left after the last operation are fetched, and the full `WHERE` clause is checked again on each of them, as are the table and field permissions.
 
@@ -79,7 +109,7 @@ The conditions combine as follows:
 - A single-hop graph condition such as `->wrote->post CONTAINS post:one` becomes a bitmap of the records connected to that record, and is intersected with the index bitmaps. It needs at least one index-backed condition beside it.
 - A `count()` with `GROUP ALL` is the size of the final bitmap when every condition is represented exactly: an indexed field whose index has never stored an array, or a full-text `@@` match. The count then reads no records.
 
-An index records whether it has stored an array from SurrealDB 4.0, so an index built by an earlier release qualifies only after [`REBUILD INDEX`](/docs/reference/query-language/statements/rebuild), and a statement that writes never qualifies, because its own writes could store the first array. In SurrealDB 3.3, a field qualifies when its declared type cannot hold an array, such as `TYPE string` or `TYPE bool`.
+An index records whether it has stored an array, so an index that predates this qualifies only after [`REBUILD INDEX`](/docs/reference/query-language/statements/rebuild), and a statement that writes never qualifies, because its own writes could store the first array.
 
 ```surql
 /**[test]
@@ -131,18 +161,15 @@ With eight articles, the two index reads and the intersection look like this:
 
 The planner keeps its other plans where they are faster: when an index already returns the records in the `ORDER BY` order, including `ORDER BY id`, when a `LIMIT` has no `ORDER BY` so that the scan can stop early, and when the statement has a `WITH` clause or a `VERSION` clause.
 
-Index reads are bounded by `SURREAL_BITMAP_BRANCH_BUDGET`, 250,000 entries by default, where `0` removes the limit. In an `AND`, the first index is always read in full. A later branch that reads more than the limit, or more than 64 times the number of records left so far, is dropped, and its condition is checked on each fetched record instead. In a top-level `OR`, a branch that passes the limit makes the query fall back to reading the indexes separately. The limit keeps a condition that matches most of the table from making the combined plan slower than the plan it replaced. See [environment variables](/docs/reference/cli/db/environment-variables).
+Index reads are bounded by `SURREAL_BITMAP_BRANCH_BUDGET`, 250,000 entries by default, where `0` removes the limit. In an `AND`, the first index is always read in full. A later branch that reads more than the limit, or more than 64 times the number of records left so far, is dropped, and its condition is checked on each fetched record instead. In a top-level `OR`, a branch that passes the limit makes the query fall back to reading the indexes separately. The limit keeps a condition that matches most of the table from making the combined plan slower than the plan it replaced. See [environment variables](/docs/reference/server/environment-variables).
 
 The same bitmaps also [pre-filter vector searches](/docs/learn/data-models/vector-search/similarity-search#pre-filtering-with-an-index). The plan operators are listed under [bitmap index fusion](/docs/reference/query-language/clauses/explain#bitmap-index-fusion) in the `EXPLAIN` reference.
-
-> [!NOTE]
-> An index built by SurrealDB 3.2 keeps answering queries on 3.3 without a rebuild, but it does not record the document IDs that these plans read, so it takes no part in them. An optional [`REBUILD INDEX`](/docs/reference/query-language/statements/rebuild) brings it into these plans. An index defined on 3.3 takes part from the start.
 
 ## Fast table counts
 
 For `SELECT count() … GROUP ALL` over a whole table, a `COUNT` index maintains a running total instead of scanning every record each time. See the note under [`SELECT` - `COUNT` index](/docs/reference/query-language/statements/select#using-a-count-index-to-speed-up-count-in-group-all-queries).
 
-From SurrealDB 4.0, a count over an `IN` list, or over an `OR` of equalities on one indexed field, is answered from the index keys alone, without reading any record. Each value is counted once, so a value repeated in the list is not counted twice. In `EXPLAIN`, each value appears as an `IndexScan` with `keys_only: yes`:
+A count over an `IN` list, or over an `OR` of equalities on one indexed field, is answered from the index keys alone, without reading any record. Each value is counted once, so a value repeated in the list is not counted twice. In `EXPLAIN`, each value appears as an `IndexScan` with `keys_only: yes`:
 
 ```surql
 /**[test]
