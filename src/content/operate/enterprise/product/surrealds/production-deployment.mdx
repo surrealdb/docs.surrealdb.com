@@ -13,9 +13,12 @@ This page is for a platform team that runs SurrealDS groups with the [Kubernetes
 | Decide where the operator runs and what each environment gets | [Lay out environments](#lay-out-environments) |
 | See a worked layout for dev, int, preprod and production | [Example: four environments on two clusters](#example-four-environments-on-two-clusters) |
 | Upgrade the operator one environment at a time | [Run one operator for each environment](#run-one-operator-for-each-environment) |
+| Decide whether environments share a group | [Choose a group per environment or a shared group](#choose-a-group-per-environment-or-a-shared-group) |
+| Create the bucket, IAM role and secrets for an environment | [Provision the cloud resources](#provision-the-cloud-resources) |
 | Deploy the operator and groups from Git | [Deploy with Argo CD](#deploy-with-argo-cd) |
 | Pull images through Harbor or another proxy | [Use a pull-through registry](#use-a-pull-through-registry) |
 | Check the pods against a hardened cluster's policies | [Security settings](#security-settings) |
+| Set up users and capabilities in each environment | [Configure database access in each environment](#configure-database-access-in-each-environment) |
 | Write network policies | [Network policies](#network-policies) |
 | Send metrics, logs and traces to Datadog | [Observability](#observability) |
 
@@ -131,6 +134,35 @@ With one operator in the non-production cluster, `dev`, `int` and `preprod` alwa
 
 One operator per cluster is the simpler choice, and the one that the rest of this page assumes. One operator per environment suits a team that tests each operator upgrade in `dev` before the other environments.
 
+### Choose a group per environment or a shared group
+
+Each environment can be a `SurrealDS` group of its own, or several environments can share one group, each in a namespace of its own inside SurrealDB. A SurrealQL namespace separates data and users, but everything that belongs to the group is shared: its nodes, its SurrealDB version, its root user, its object store location, its IAM role and its capabilities.
+
+| | A group per environment | One shared group |
+| --- | --- | --- |
+| Nodes for `dev`, `int` and `preprod` | Three groups, for example 9 nodes | One group, for example 3 nodes |
+| SurrealDB version | Set for each environment | One version for all of them |
+| Upgrades | `dev`, then `int`, then `preprod`, then production | All shared environments at the same time, then production |
+| Isolation | Separate nodes, object store location, IAM role and Secrets | Users scoped to a SurrealQL namespace |
+| Root user and capabilities | Set for each environment | Shared |
+| Pre-production matches production | Yes | No |
+
+Use a group for each environment. Each environment then runs its own SurrealDB version, so an upgrade or a configuration change reaches `dev`, `int` and pre-production before it reaches production, and a problem in one environment cannot affect another. A shared group costs fewer nodes, and suits environments that only need their data kept apart, but it cannot test an upgrade before the other environments that share it.
+
+### Provision the cloud resources
+
+The operator creates the Kubernetes objects of a group from its `SurrealDS` resource: the StatefulSet, the PersistentVolumeClaims, the Services and the ConfigMaps. Everything else is created by your own tooling, such as Terraform, OpenTofu, Crossplane or AWS Controllers for Kubernetes, before the group starts. On AWS, each environment needs:
+
+| Resource | Scope | Notes |
+| --- | --- | --- |
+| S3 bucket | One for each group | Default encryption on. A bucket for each group keeps its bucket policy, KMS key, lifecycle rules and deletion separate from every other group. With a customer managed KMS key, the role also needs `kms:Decrypt` and `kms:GenerateDataKey`. Groups can share a bucket with a separate `s3.prefix` each, but two groups must never use the same prefix. |
+| IAM role | One for each group | Trusted by the ServiceAccount `surrealdb-sa` in the group's namespace, through IRSA or EKS Pod Identity. Grants access to that group's bucket only. |
+| Secrets | One set for each group | Root credentials, the licence file and the node TLS certificates, for example in AWS Secrets Manager, copied into the namespace by External Secrets Operator. |
+| StorageClass | One for each cluster | Encrypted EBS volumes for the commit log, through the EBS CSI driver. |
+| Namespace | One for each group | With its own `ResourceQuota`, `NetworkPolicy` and RBAC. |
+
+The IAM policy that the nodes need is in [Give the SurrealDS nodes an IAM role](/docs/operate/enterprise/product/surrealds/cloud-providers#give-the-surrealds-nodes-an-iam-role).
+
 ## Deploy with Argo CD
 
 The operator and the groups are ordinary Kubernetes resources, so Argo CD can deploy both. Use two applications for each cluster:
@@ -197,6 +229,36 @@ Other recommendations:
 - **Root credentials.** Use a strong root password, and create other users with only the access they need with [`DEFINE USER`](/docs/reference/query-language/statements/define/user) and [`DEFINE ACCESS`](/docs/reference/query-language/statements/define/access).
 - **Client traffic.** Publish the client Service only through an internal load balancer or a Gateway with TLS, as shown in [Reach the group from outside the cluster](/docs/operate/enterprise/product/surrealds/cloud-providers#reach-the-group-from-outside-the-cluster).
 - **Licence without internet access.** Use a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file), so that the nodes need no egress to the licence service.
+
+## Configure database access in each environment
+
+The settings in this section apply inside SurrealDB, so they are the same whether you run one group per environment or share a group.
+
+**Use the root user to set up the database only.** `rootCredentials` creates the first root user when a group starts with no root user. Changing the Secret later does not change the password of that user, so rotate it with [`ALTER USER`](/docs/reference/query-language/statements/alter/user), and keep the root credentials of each environment different:
+
+```surql notest
+ALTER USER root ON ROOT PASSWORD 'a-new-strong-password';
+```
+
+**Give each application its own user, with the narrowest role.** Define the user on the namespace or database that the application reads, with [`DEFINE USER`](/docs/reference/query-language/statements/define/user), or let applications sign in with tokens from your identity provider through [`DEFINE ACCESS ... TYPE JWT`](/docs/reference/query-language/statements/define/access/jwt):
+
+```surql notest
+DEFINE USER orders_app ON DATABASE PASSWORD 'secret' ROLES EDITOR;
+DEFINE USER reporting ON DATABASE PASSWORD 'secret' ROLES VIEWER;
+```
+
+**Allow only the capabilities that the application uses.** Deny all [capabilities](/docs/learn/security/authorization/capabilities) by default and allow each one that you need, with `spec.env`:
+
+```yaml title="surrealds.yaml"
+spec:
+  env:
+    - name: SURREAL_CAPS_DENY_ALL
+      value: "true"
+    - name: SURREAL_CAPS_ALLOW_FUNC
+      value: "array,string,math,time"
+```
+
+**Keep the same settings in every environment.** Keep the capabilities in the `SurrealDS` resource, and the `DEFINE NAMESPACE`, `DEFINE DATABASE`, `DEFINE USER`, `DEFINE ACCESS` and schema statements in Git, and apply them to each environment in order. Then pre-production runs with the settings that production runs with, and a setting that breaks an application fails before production.
 
 ## Network policies
 
