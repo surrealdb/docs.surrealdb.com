@@ -1,7 +1,7 @@
 ---
 position: 4
 title: Production deployment
-description: "Plan a production SurrealDS deployment with the Kubernetes operator: one operator per cluster and one namespace per environment across separate production and non-production accounts, GitOps with Argo CD, a pull-through registry such as Harbor, the security settings the operator applies, network policies, and sending telemetry to Datadog or another OpenTelemetry backend."
+description: "Plan a production SurrealDS deployment with the Kubernetes operator: one namespace and one operator per environment across separate production and non-production accounts, GitOps with Argo CD, a pull-through registry such as Harbor, the security settings the operator applies, network policies, and sending telemetry to Datadog or another OpenTelemetry backend."
 ---
 
 # Production deployment with the operator
@@ -12,8 +12,8 @@ This page is for a platform team that runs SurrealDS groups with the [Kubernetes
 | --- | --- |
 | Decide where the operator runs and what each environment gets | [Lay out environments](#lay-out-environments) |
 | See a worked layout for development, staging and production | [Example: three environments on two clusters](#example-three-environments-on-two-clusters) |
+| Choose between an operator per environment, a cluster-wide operator and a shared group | [Choose a layout](#choose-a-layout) |
 | Upgrade the operator one environment at a time | [Run one operator for each environment](#run-one-operator-for-each-environment) |
-| Decide whether environments share a group | [Choose a group per environment or a shared group](#choose-a-group-per-environment-or-a-shared-group) |
 | Create the bucket, IAM role and secrets for an environment | [Provision the cloud resources](#provision-the-cloud-resources) |
 | Deploy the operator and groups from Git | [Deploy with Argo CD](#deploy-with-argo-cd) |
 | Pull images through Harbor or another proxy | [Use a pull-through registry](#use-a-pull-through-registry) |
@@ -24,13 +24,13 @@ This page is for a platform team that runs SurrealDS groups with the [Kubernetes
 
 ## Lay out environments
 
-A SurrealDS group is one `SurrealDS` resource in one namespace. The operator watches every namespace of its cluster by default (`watchAllNamespaces: true`), so one operator per cluster is enough, however many groups the cluster runs.
+A SurrealDS group is one `SurrealDS` resource in one namespace. An operator watches every namespace of its cluster by default (`watchAllNamespaces: true`), or only the namespace that it is installed in (`watchAllNamespaces: false`).
 
 The recommended layout follows the boundaries that you already have:
 
 - **One cluster per account.** Keep production in its own cloud account and its own cluster. Non-production environments can share a cluster in a non-production account.
-- **One operator per cluster.** Install the chart once in each cluster, in its own namespace such as `surrealdb-operator-system`. The CustomResourceDefinition is cluster-wide, so two operators in one cluster that watch the same namespaces manage the same groups.
 - **One namespace per environment.** In a shared non-production cluster, give each environment, such as `dev` and `staging`, its own namespace and its own `SurrealDS` resource.
+- **One operator per environment.** Install the chart in each environment's namespace with `watchAllNamespaces: false`, so that each environment upgrades its operator on its own, `dev` first. [Choose a layout](#choose-a-layout) compares this with one operator for the whole cluster.
 
 Each environment gets its own copy of everything that holds data or grants access:
 
@@ -43,7 +43,28 @@ Each environment gets its own copy of everything that holds data or grants acces
 | TLS Secret | Separate certificates for each group, so that a node of one group cannot join another. |
 | Licence Secret | The licence that covers that environment. |
 
-A dedicated namespace per environment also lets you apply a `ResourceQuota`, a `NetworkPolicy` and RBAC to each environment on its own. Pin the operator chart version and the `spec.image` of each group in Git, and promote a new version from `dev` to `staging` and then to production.
+A dedicated namespace per environment also lets you apply a `ResourceQuota`, a `NetworkPolicy` and RBAC to each environment on its own. Pin the operator chart version and the `spec.image` of each environment in Git, and promote a new version from `dev` to `staging` and then to production.
+
+### Choose a layout
+
+There are three ways to run several environments in one cluster:
+
+- **A. An operator per environment.** Each environment's namespace holds its own operator, with `watchAllNamespaces: false`, and its own `SurrealDS` group.
+- **B. One operator for the cluster.** One operator, with `watchAllNamespaces: true`, manages a `SurrealDS` group in each environment's namespace.
+- **C. One shared group.** One `SurrealDS` group serves every environment, and each environment is a namespace inside SurrealDB.
+
+<img src="~/assets/img/diagrams/light/surrealds-environments-choice-light.webp" darkSrc="~/assets/img/diagrams/surrealds-environments-choice.webp" alt="Three layouts side by side. A, recommended: the namespaces dev and staging each hold their own SurrealDB operator and their own SurrealDS group, and each group writes to its own S3 bucket. B: one operator in the namespace surrealdb-operator-system manages a SurrealDS group in each of the namespaces dev and staging, and each group writes to its own S3 bucket. C: one SurrealDS group in one namespace holds the SurrealQL namespaces dev and staging, and both share one S3 bucket." />
+
+| | A. Operator per environment | B. One operator for the cluster | C. One shared group |
+| --- | --- | --- | --- |
+| Operator upgrades | `dev`, then `staging`, then production | Every environment in the cluster at once | Every environment at once |
+| SurrealDB version | Set for each environment | Set for each environment | One version for all of them |
+| Nodes for `dev` and `staging` | Two groups, for example 6 nodes | Two groups, for example 6 nodes | One group, for example 3 nodes |
+| Isolation | Separate nodes, bucket, IAM role and Secrets | Separate nodes, bucket, IAM role and Secrets | Users scoped to a SurrealQL namespace |
+| Root user and capabilities | Set for each environment | Set for each environment | Shared |
+| Operator installs to maintain | One for each environment | One for each cluster | One for each cluster |
+
+Use layout A. Each environment then runs its own operator and its own SurrealDB version, so an operator upgrade, a SurrealDB upgrade or a configuration change reaches `dev` and `staging` before it reaches production, and a problem in one environment cannot affect another. Layout B has one operator to maintain for each cluster, and suits a team that does not need to test operator upgrades in one environment first. Layout C costs the fewest nodes, and suits environments that only need their data kept apart, but every environment that shares the group takes each upgrade at the same time. [Run one operator for each environment](#run-one-operator-for-each-environment) gives the rules for layout A.
 
 ### How a group finds its operator
 
@@ -56,24 +77,23 @@ Two versions are set in two places:
 
 ### Example: three environments on two clusters
 
-This example has `dev` and `staging` in a non-production cluster and production in a cluster of its own, each cluster in its own cloud account:
+This example uses layout A, with `dev` and `staging` in a non-production cluster and production in a cluster of its own, each cluster in its own cloud account:
 
 | Cluster | Namespace | What it holds |
 | --- | --- | --- |
-| Non-production | `surrealdb-operator-system` | The operator chart, with `watchAllNamespaces: true`. |
-| Non-production | `dev` | The `dev` `SurrealDS` resource and its Secrets. |
-| Non-production | `staging` | The `staging` `SurrealDS` resource and its Secrets. |
-| Production | `surrealdb-operator-system` | The operator chart, with `watchAllNamespaces: true`. |
-| Production | `prod` | The production `SurrealDS` resource and its Secrets. |
+| Non-production | `dev` | An operator with `watchAllNamespaces: false`, the `dev` `SurrealDS` resource and its Secrets. |
+| Non-production | `staging` | An operator with `watchAllNamespaces: false`, the `staging` `SurrealDS` resource and its Secrets. |
+| Production | `prod` | An operator with `watchAllNamespaces: false`, the production `SurrealDS` resource and its Secrets. |
 
-<img src="~/assets/img/diagrams/light/surrealds-environments-layout-light.webp" darkSrc="~/assets/img/diagrams/surrealds-environments-layout.webp" alt="Two AWS accounts, each with an EKS cluster. In the non-production cluster, one SurrealDB operator in the namespace surrealdb-operator-system, with watchAllNamespaces set to true, manages a SurrealDS group in the namespace dev and another in the namespace staging. In the production cluster, a second operator manages the SurrealDS group in the namespace prod. Each group has 3 nodes and its own spec.image, and its ServiceAccount surrealdb-sa is annotated with its own IAM role, such as surrealds-dev, which grants access to its own S3 bucket with its own KMS key." />
+<img src="~/assets/img/diagrams/light/surrealds-environments-layout-light.webp" darkSrc="~/assets/img/diagrams/surrealds-environments-layout.webp" alt="Two AWS accounts, each with an EKS cluster. The non-production cluster has the namespaces dev and staging, and the production cluster has the namespace prod. Each namespace holds its own SurrealDB operator, with watchAllNamespaces set to false, which manages the SurrealDS group in that namespace. Each group has 3 nodes and its own spec.image, and its ServiceAccount surrealdb-sa is annotated with its own IAM role, such as surrealds-dev, which grants access to its own S3 bucket with its own KMS key." />
 
-A Git repository for this layout can keep the operator values for each cluster apart from the groups:
+A Git repository for this layout can keep the operator values for each environment apart from the groups:
 
 ```text
 surrealds/
   operator/
-    non-prod/values.yaml      # chart version, registry, security settings
+    dev/values.yaml           # chart version, registry, security settings
+    staging/values.yaml
     prod/values.yaml
   groups/
     dev/surrealds.yaml
@@ -125,31 +145,14 @@ The `staging` file changes `namespace`, `bucket` and the role, so that each grou
 
 ### Run one operator for each environment
 
-With one operator in the non-production cluster, `dev` and `staging` always run the same operator version, so an operator upgrade reaches both at the same time. To upgrade the operator in `dev` first, install one operator in each environment's namespace instead:
+In layout A, each environment has its own operator, so an operator upgrade reaches `dev` before `staging` and production. To set it up:
 
 - Install the chart once in each namespace, such as `dev` and `staging`, with `watchAllNamespaces: false` and a release name of its own. Each operator then manages only the groups in its own namespace.
 - The CustomResourceDefinition stays cluster-wide, so all the operators in the cluster use one copy of it. Apply it from the newest chart version in the cluster before you upgrade any operator, and let only one Argo CD application manage it: set `skipCrds: true` in the Helm source of the others.
 - Do not mix the two modes in one cluster. An operator with `watchAllNamespaces: true` manages the groups in every namespace, including the namespaces of other operators.
 - The chart grants each operator its permissions through a ClusterRole, also with `watchAllNamespaces: false`. The setting limits which groups an operator manages, not what its ServiceAccount can access.
 
-One operator per cluster is the simpler choice, and the one that the rest of this page assumes. One operator per environment suits a team that tests each operator upgrade in `dev` before the other environments.
-
-### Choose a group per environment or a shared group
-
-Each environment can be a `SurrealDS` group of its own, or several environments can share one group, each in a namespace of its own inside SurrealDB. A SurrealQL namespace separates data and users, but everything that belongs to the group is shared: its nodes, its SurrealDB version, its root user, its object store location, its IAM role and its capabilities.
-
-<img src="~/assets/img/diagrams/light/surrealds-environments-choice-light.webp" darkSrc="~/assets/img/diagrams/surrealds-environments-choice.webp" alt="Two layouts side by side. On the left, the recommended layout: the namespaces dev and staging each hold their own SurrealDS group, with its own nodes, its own SurrealDB version and its own IAM role, and each group writes to its own S3 bucket. On the right, one SurrealDS group in the namespace surrealds holds the SurrealQL namespaces dev and staging, and both share one S3 bucket. The shared group uses fewer nodes, but both environments run one SurrealDB version." />
-
-| | A group per environment | One shared group |
-| --- | --- | --- |
-| Nodes for `dev` and `staging` | Two groups, for example 6 nodes | One group, for example 3 nodes |
-| SurrealDB version | Set for each environment | One version for all of them |
-| Upgrades | `dev`, then `staging`, then production | All shared environments at the same time, then production |
-| Isolation | Separate nodes, object store location, IAM role and Secrets | Users scoped to a SurrealQL namespace |
-| Root user and capabilities | Set for each environment | Shared |
-| Staging matches production | Yes | No |
-
-Use a group for each environment. Each environment then runs its own SurrealDB version, so an upgrade or a configuration change reaches `dev` and `staging` before it reaches production, and a problem in one environment cannot affect another. A shared group costs fewer nodes, and suits environments that only need their data kept apart, but it cannot test an upgrade before the other environments that share it.
+For layout B, install the chart once in each cluster, in its own namespace such as `surrealdb-operator-system`, with `watchAllNamespaces: true`. Every environment in the cluster then runs the same operator version.
 
 ### Provision the cloud resources
 
@@ -167,7 +170,7 @@ The IAM policy that the nodes need is in [Give the SurrealDS nodes an IAM role](
 
 ## Deploy with Argo CD
 
-The operator and the groups are ordinary Kubernetes resources, so Argo CD can deploy both. Use two applications for each cluster:
+The operator and the groups are ordinary Kubernetes resources, so Argo CD can deploy both. Use two applications for each environment, or for each cluster in layout B:
 
 1. **The operator.** An Argo CD application for the `surrealdb-operator` Helm chart, with the chart version pinned. Argo CD applies the chart's `crds/` directory on each sync, so a chart upgrade also upgrades the `SurrealDS` CustomResourceDefinition. Enable the `ServerSideApply=true` sync option: the CustomResourceDefinition is large, and server-side apply is also how the [upgrade steps](/docs/operate/enterprise/product/surrealds/kubernetes-operator#upgrade-the-operator) apply it.
 2. **The groups.** One application, or one per environment, for the namespaces, Secrets references and `SurrealDS` resources. Sync it after the operator application, for example with a sync wave, because a `SurrealDS` resource is refused until its CustomResourceDefinition exists.

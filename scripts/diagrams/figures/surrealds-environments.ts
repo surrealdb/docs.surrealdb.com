@@ -5,7 +5,7 @@ import type { Verified } from "../provenance";
 
 export const verified: Verified = {
     against:
-        "the page's own example and the SurrealDS operator on enterprise main (operator 0.1.0, chart 0.10.5): one operator per cluster with watchAllNamespaces, the node ServiceAccount surrealdb-sa annotated with the IAM role, spec.shale.s3 bucket per group",
+        "the page's own example and the SurrealDS operator on enterprise main (operator 0.1.0, chart 0.10.5): an operator per namespace with watchAllNamespaces false, or one per cluster with watchAllNamespaces true, the node ServiceAccount surrealdb-sa annotated with the IAM role, spec.shale.s3 bucket per group",
     on: "2026-12-11",
 };
 
@@ -49,7 +49,8 @@ const box = (
 const dashed = (s: string[], t: Theme, x: number, y: number, w: number, h: number) =>
     s.push(rect(x, y, w, h, { fill: "none", stroke: t.line, dash: "12 10", r: 20 }));
 
-// One environment's namespace in a cluster, with the AWS resources of its group below the cluster
+// One environment's namespace in a cluster, holding its own operator and group, with the
+// AWS resources of the group below the cluster
 const environment = (
     s: string[],
     t: Theme,
@@ -59,8 +60,9 @@ const environment = (
     bucket: string,
     role: string,
 ) => {
-    dashed(s, t, x, 540, w, 430);
-    label(s, t, x + 20, 584, `Namespace ${name}`);
+    dashed(s, t, x, 330, w, 640);
+    label(s, t, x + 20, 374, `Namespace ${name}`);
+    box(s, t, x + 40, 400, w - 80, 120, "SurrealDB operator", ["watchAllNamespaces: false"]);
     box(
         s,
         t,
@@ -70,29 +72,25 @@ const environment = (
         170,
         "SurrealDS surrealds",
         ["3 nodes, own spec.image", "StatefulSet, volumes, Services"],
-        {
-            active: true,
-        },
+        { active: true },
     );
     box(s, t, x + 40, 820, w - 80, 120, "ServiceAccount surrealdb-sa", [
         "annotated with the IAM role",
     ]);
 
-    // The operator manages the group
-    s.push(arrow(x + w / 2, 474, x + w / 2, 602, t.line, 3, "8 8"));
-    s.push(text(x + w / 2 + 16, 520, "manages", { size: 22, fill: t.muted, anchor: "start" }));
+    // The operator manages the group in its own namespace
+    s.push(arrow(x + w / 2, 520, x + w / 2, 602, t.line, 3, "8 8"));
+    s.push(text(x + w / 2 + 16, 570, "manages", { size: 22, fill: t.muted, anchor: "start" }));
 
     // The nodes reach their own bucket through their own role
     const half = (w - 40) / 2;
     box(s, t, x, 1080, half, 180, "IAM role", [role], { mono: true });
-    box(s, t, x + half + 40, 1080, half, 180, "S3 bucket", [bucket, "own KMS key"], {
-        mono: false,
-    });
+    box(s, t, x + half + 40, 1080, half, 180, "S3 bucket", [bucket, "own KMS key"]);
     s.push(arrow(x + half / 2, 940, x + half / 2, 1072, t.accent, 4));
     s.push(arrow(x + half, 1170, x + half + 32, 1170, t.accent, 4));
 };
 
-// Two clusters in two accounts, a group and a bucket for each environment
+// Two clusters in two accounts, an operator, a group and a bucket for each environment
 const layout: Figure = {
     name: "surrealds-environments-layout",
     width: 2400,
@@ -100,22 +98,24 @@ const layout: Figure = {
     draw(t: Theme) {
         const s: string[] = [markers([t.accent, t.line])];
         s.push(
-            text(80, 76, "Each environment runs its own group, with its own role and bucket", {
-                size: 36,
-                fill: t.text,
-                weight: 700,
-                anchor: "start",
-            }),
+            text(
+                80,
+                76,
+                "Each environment runs its own operator and group, with its own role and bucket",
+                {
+                    size: 36,
+                    fill: t.text,
+                    weight: 700,
+                    anchor: "start",
+                },
+            ),
         );
 
         // The non-production account and cluster
         s.push(rect(80, 130, 1460, 1190, { fill: t.panel, r: 24 }));
         label(s, t, 120, 182, "Non-production AWS account");
         dashed(s, t, 120, 230, 1380, 780);
-        label(s, t, 150, 276, "EKS cluster");
-        box(s, t, 160, 334, 1300, 140, "Namespace surrealdb-operator-system", [
-            "SurrealDB operator chart, watchAllNamespaces: true",
-        ]);
+        label(s, t, 150, 290, "EKS cluster");
         environment(s, t, 160, 620, "dev", "<dev-bucket>", "surrealds-dev");
         environment(s, t, 840, 620, "staging", "<staging-bucket>", "surrealds-staging");
 
@@ -123,23 +123,32 @@ const layout: Figure = {
         s.push(rect(1620, 130, 700, 1190, { fill: t.panel, r: 24 }));
         label(s, t, 1660, 182, "Production AWS account");
         dashed(s, t, 1660, 230, 620, 780);
-        label(s, t, 1690, 276, "EKS cluster");
-        box(s, t, 1700, 334, 540, 140, "surrealdb-operator-system", ["SurrealDB operator chart"]);
+        label(s, t, 1690, 290, "EKS cluster");
         environment(s, t, 1700, 540, "prod", "<prod-bucket>", "surrealds-prod");
 
         return svg(layout, t, s.join(""));
     },
 };
 
-// The two ways to hold several environments, side by side
+// A namespace label inside a dashed namespace box
+const nsLabel = (s: string[], t: Theme, x: number, y: number, name: string) =>
+    s.push(text(x, y, name, { size: 24, fill: t.text, weight: 700, anchor: "start" }));
+
+// A bucket below a group, with the arrow from the group to it
+const bucketBelow = (s: string[], t: Theme, x: number, w: number, from: number, name: string) => {
+    box(s, t, x, 760, w, 130, "S3 bucket", [name], { mono: name.startsWith("<") });
+    s.push(arrow(x + w / 2, from, x + w / 2, 752, t.accent, 4));
+};
+
+// The three ways to hold several environments in one cluster, side by side
 const choice: Figure = {
     name: "surrealds-environments-choice",
     width: 2400,
-    height: 920,
+    height: 1000,
     draw(t: Theme) {
         const s: string[] = [markers([t.accent, t.line])];
         s.push(
-            text(80, 76, "A group for each environment, or one group that the environments share", {
+            text(80, 76, "Three ways to run dev and staging in one cluster", {
                 size: 36,
                 fill: t.text,
                 weight: 700,
@@ -147,42 +156,61 @@ const choice: Figure = {
             }),
         );
 
-        // A group for each environment
-        s.push(rect(80, 130, 1100, 740, { fill: t.panel, r: 24 }));
-        label(s, t, 120, 182, "A group for each environment", "recommended");
+        // A. An operator in each environment's namespace
+        let px = 80;
+        s.push(rect(px, 130, 700, 820, { fill: t.panel, r: 24 }));
+        label(s, t, px + 40, 182, "A. An operator per environment", "recommended");
         ["dev", "staging"].forEach((name, i) => {
-            const x = 120 + i * 540;
-            dashed(s, t, x, 250, 480, 320);
-            label(s, t, x + 20, 294, `Namespace ${name}`);
-            box(
-                s,
-                t,
-                x + 40,
-                330,
-                400,
-                200,
-                "SurrealDS",
-                ["own nodes", "own SurrealDB version", "own IAM role"],
-                {
-                    active: true,
-                },
-            );
-            box(s, t, x + 40, 660, 400, 170, "S3 bucket", [`<${name}-bucket>`], { mono: true });
-            s.push(arrow(x + 240, 530, x + 240, 652, t.accent, 4));
+            const x = px + 30 + i * 330;
+            dashed(s, t, x, 260, 310, 420);
+            nsLabel(s, t, x + 20, 300, `Namespace ${name}`);
+            box(s, t, x + 20, 330, 270, 110, "Operator", ["this namespace"]);
+            box(s, t, x + 20, 490, 270, 150, "SurrealDS", ["own nodes", "own version"], {
+                active: true,
+            });
+            s.push(arrow(x + 155, 440, x + 155, 482, t.line, 3, "8 8"));
+            bucketBelow(s, t, x + 20, 270, 640, `<${name}-bucket>`);
         });
 
-        // One shared group
-        s.push(rect(1260, 130, 1060, 740, { fill: t.panel, r: 24 }));
-        label(s, t, 1300, 182, "One shared group", "fewer nodes, one version for both");
-        dashed(s, t, 1300, 250, 980, 320);
-        label(s, t, 1320, 294, "Namespace surrealds");
-        s.push(rect(1340, 320, 900, 220, { fill: t.accentBg, stroke: t.accent, r: 16 }));
-        s.push(text(1790, 362, "SurrealDS", { size: 26, fill: t.text, weight: 700 }));
+        // B. One operator for every namespace of the cluster
+        px = 850;
+        s.push(rect(px, 130, 700, 820, { fill: t.panel, r: 24 }));
+        label(
+            s,
+            t,
+            px + 40,
+            182,
+            "B. One operator for the cluster",
+            "one operator version for both",
+        );
+        box(s, t, px + 30, 250, 640, 110, "Operator", [
+            "surrealdb-operator-system, all namespaces",
+        ]);
         ["dev", "staging"].forEach((name, i) => {
-            box(s, t, 1380 + i * 440, 390, 380, 120, "SurrealQL namespace", [name], { mono: true });
+            const x = px + 30 + i * 330;
+            dashed(s, t, x, 400, 310, 280);
+            nsLabel(s, t, x + 20, 440, `Namespace ${name}`);
+            box(s, t, x + 20, 490, 270, 150, "SurrealDS", ["own nodes", "own version"], {
+                active: true,
+            });
+            s.push(arrow(x + 270, 360, x + 270, 482, t.line, 3, "8 8"));
+            bucketBelow(s, t, x + 20, 270, 640, `<${name}-bucket>`);
         });
-        box(s, t, 1590, 660, 400, 170, "S3 bucket", ["shared by both"]);
-        s.push(arrow(1790, 540, 1790, 652, t.accent, 4));
+
+        // C. One group shared by the environments
+        px = 1620;
+        s.push(rect(px, 130, 700, 820, { fill: t.panel, r: 24 }));
+        label(s, t, px + 40, 182, "C. One shared group", "fewest nodes, one version for both");
+        dashed(s, t, px + 30, 260, 640, 420);
+        nsLabel(s, t, px + 50, 300, "Namespace surrealds");
+        box(s, t, px + 70, 320, 560, 90, "Operator", ["this namespace"]);
+        s.push(rect(px + 70, 450, 560, 210, { fill: t.accentBg, stroke: t.accent, r: 16 }));
+        s.push(text(px + 350, 490, "SurrealDS", { size: 26, fill: t.text, weight: 700 }));
+        ["dev", "staging"].forEach((name, i) => {
+            box(s, t, px + 95 + i * 265, 515, 245, 120, "SurrealQL", [`namespace ${name}`]);
+        });
+        s.push(arrow(px + 350, 410, px + 350, 442, t.line, 3, "8 8"));
+        bucketBelow(s, t, px + 215, 270, 660, "shared by both");
 
         return svg(choice, t, s.join(""));
     },
