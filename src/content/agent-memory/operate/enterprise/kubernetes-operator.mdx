@@ -1,0 +1,272 @@
+---
+position: 3
+title: Kubernetes operator
+description: "Install the Agent Memory operator with Helm, run Agent Memory in your own Kubernetes cluster from one AgentMemory resource against SurrealDS or another SurrealDB endpoint, connect to it, upgrade it and read its status."
+---
+
+# Run Agent Memory with the Kubernetes operator
+
+<Since v="Latest" />
+
+The Agent Memory operator runs a self-hosted [Agent Memory Enterprise](/docs/agent-memory/operate/enterprise) deployment on Kubernetes. You describe the deployment in one `AgentMemory` resource, and the operator creates the Deployments, Services and routes that serve it.
+
+When you finish this guide, you will have Agent Memory running in your cluster against a SurrealDB database, with its REST API and management API answering health checks.
+
+## How the operator runs Agent Memory
+
+Agent Memory runs four roles from one server image. For an `AgentMemory` resource named `<name>`, the operator creates:
+
+| Role | Deployment | Service | Purpose |
+| --- | --- | --- | --- |
+| User API | `<name>-user-api` | `<name>-user-api`, port 9095 | Serves the REST API and the MCP server. Run as many replicas as you need. |
+| Management API | `<name>-mgmt-api` | `<name>-mgmt-api`, port 9090 | Creates and manages Contexts, principals and API keys. |
+| Worker | `<name>-worker` | None | Runs document ingest and the background passes. Run as many replicas as you need. |
+| Scheduler | `<name>-scheduler` | None | Queues the background passes. Always one replica. |
+
+The user API and the management API both answer `GET /api/v1/health`. The roles store their data in SurrealDB, either a [SurrealDS](/docs/operate/enterprise/product/surrealds) group that the [SurrealDB operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator) runs, or any SurrealDB endpoint that the pods can reach. Document originals go to an object store.
+
+The Agent Memory operator and the SurrealDB operator are separate. Each has its own chart, and you can install the Agent Memory operator without the `SurrealDS` resource type.
+
+## Requirements
+
+- Kubernetes 1.34 or later, and Helm 3.
+- An Agent Memory Enterprise agreement for self-hosted deployment, which includes access to the Agent Memory server image. To arrange one, [contact sales](https://surrealdb.com/contact/sales).
+- A SurrealDB database for Agent Memory: a `SurrealDS` group in the same namespace, or an endpoint that the pods can reach.
+- An object store for document originals, such as an S3 bucket or an Azure Blob Storage container.
+- An API key for the embedding model, and for a language model provider. [Enterprise configuration](/docs/agent-memory/operate/enterprise/configuration) lists the providers and the settings for each.
+
+## Install the operator
+
+Add the SurrealDB chart repository and install the chart:
+
+```bash
+helm repo add surrealdb https://helm.surrealdb.com
+helm repo update
+helm install agent-memory-operator surrealdb/agent-memory-operator \
+  -n agent-memory-system --create-namespace
+```
+
+The chart installs the `AgentMemory` resource type and the operator, which runs as one replica in the `agent-memory-system` namespace and watches every namespace. Its image is `ghcr.io/surrealdb/agent-memory-operator`, at the same version as the chart.
+
+Check that the operator is running:
+
+```bash
+kubectl -n agent-memory-system rollout status deployment -l app.kubernetes.io/instance=agent-memory-operator
+```
+
+### Chart values
+
+| Value | Default | Description |
+| --- | --- | --- |
+| `image.repository` | `ghcr.io/surrealdb/agent-memory-operator` | The operator image. Set it to your mirror's path when you install from your own registry. |
+| `imagePullSecrets` | `[]` | Pull secrets for a private registry. |
+| `watchAllNamespaces` | `true` | Reconcile `AgentMemory` resources in every namespace. |
+| `surrealdbRefSupport.enabled` | `true` | Give the operator read access to `SurrealDS` resources, which `spec.surrealdbRef` needs. Set it to `false` when every `AgentMemory` uses `spec.surrealdb`. |
+| `secretRolloutSupport.enabled` | `true` | Give the operator read access to Secret metadata, so that a changed Secret restarts the roles that read it. With `false`, a changed Secret takes effect at the next restart. |
+
+The chart's README in the [helm-charts repository](https://github.com/surrealdb/helm-charts) lists every value.
+
+### Upgrade the operator
+
+Helm installs the resource types from the chart's `crds/` directory on the first install only. Before you upgrade, apply the resource types of the new chart, then upgrade the release:
+
+```bash
+helm repo update
+helm pull surrealdb/agent-memory-operator --untar
+kubectl apply --server-side -f agent-memory-operator/crds/crds.yaml
+helm upgrade agent-memory-operator surrealdb/agent-memory-operator -n agent-memory-system
+```
+
+## Create an Agent Memory deployment
+
+The steps below create Agent Memory in the namespace `agent-memory`, against a SurrealDB endpoint that the operator does not manage. To use a `SurrealDS` group instead, see [Use a SurrealDS group](#use-a-surrealds-group).
+
+### 1. Store the secrets
+
+Create the namespace, then store the root credentials of the database, a management API key of your choice and the embedding provider's API key:
+
+```bash
+kubectl create namespace agent-memory
+kubectl -n agent-memory create secret generic surrealdb-root \
+  --from-literal=username=root --from-literal=password="$SURREALDB_PASSWORD"
+kubectl -n agent-memory create secret generic management-key \
+  --from-literal=api-key="$MANAGEMENT_API_KEY"
+kubectl -n agent-memory create secret generic embeddings-key \
+  --from-literal=api-key="$EMBEDDINGS_API_KEY"
+```
+
+The operator reads only the names of these Secrets. The roles read their values as environment variables when they start.
+
+### 2. Create the `AgentMemory` resource
+
+Save the resource below as `agent-memory.yaml`. Set `spec.image` to the Agent Memory server image of your release, and `spec.surrealdb.endpoint` to your database:
+
+```yaml
+apiVersion: operator.surrealdb.com/v1alpha1
+kind: AgentMemory
+metadata:
+  name: agent-memory
+  namespace: agent-memory
+spec:
+  image: ghcr.io/surrealdb/agent-memory:<version>
+  surrealdb:
+    endpoint: ws://surrealdb.data.svc.cluster.local:8000
+    credentials:
+      secretRef:
+        name: surrealdb-root
+  objectStore:
+    url: s3://my-bucket/agent-memory
+  api:
+    replicas: 2
+    embeddings:
+      apiKey: { name: embeddings-key, key: api-key }
+  managementApi:
+    replicas: 1
+    apiKey: { name: management-key, key: api-key }
+  worker:
+    replicas: 2
+    embeddings:
+      apiKey: { name: embeddings-key, key: api-key }
+```
+
+Without `objectStore`, each pod keeps documents in a local directory that other pods cannot read, so set it for every deployment that runs more than one pod. `api.embeddings` and `worker.embeddings` must name the same provider and model.
+
+Apply it and wait until it is ready:
+
+```bash
+kubectl apply -f agent-memory.yaml
+kubectl -n agent-memory wait agentmemory/agent-memory --for=condition=Ready --timeout=10m
+```
+
+When `Ready` is `True`, the four Deployments are available and both Services have endpoints.
+
+### 3. Check the APIs
+
+Forward the user API's port and ask for its health:
+
+```bash
+kubectl -n agent-memory port-forward svc/agent-memory-user-api 9095:9095 &
+curl -fsS http://localhost:9095/api/v1/health
+```
+
+Use the management API on port 9090, with the management key, to create Contexts, principals and API keys. Your applications then reach a Context through the user API with the same [REST API, MCP server and SDKs](/docs/agent-memory/reference) as on SurrealDB Cloud.
+
+## Use a SurrealDS group
+
+To store Agent Memory's data in a `SurrealDS` group, create the group in the same namespace with the [SurrealDB operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator), then replace `spec.surrealdb` with a reference to it:
+
+```yaml
+spec:
+  surrealdbRef:
+    name: agent-memory-db
+```
+
+An `AgentMemory` sets exactly one of `surrealdb` and `surrealdbRef`. With a reference, the operator waits until the group is ready before it reports Agent Memory as ready. With an endpoint, the operator does not check the database, and a database that the roles cannot reach shows as Deployments that do not become available.
+
+## Configure the deployment
+
+These `AgentMemory` fields apply to the pods of every role. All are optional.
+
+| Field | Use |
+| --- | --- |
+| `imagePullSecrets`, `imagePullPolicy` | Pull the server image from a private registry or a mirror. |
+| `podSecurityContext`, `securityContext` | Run in a namespace that enforces the `restricted` Pod Security Standard. |
+| `extraPodLabels`, `extraPodAnnotations` | Add labels or annotations, such as a workload identity label. They never change a Deployment's selector. |
+| `extraVolumes`, `extraVolumeMounts` | Mount a CA bundle or other files. |
+| `envFrom` | Load [deployment settings](/docs/agent-memory/operate/enterprise/configuration#deployment-settings) from a ConfigMap or Secret. |
+
+Each role also takes `env` for settings of its own. Each of `api`, `managementApi` and `worker` takes an optional `podDisruptionBudget`, with `minAvailable` or `maxUnavailable`.
+
+### Restricted Pod Security
+
+A namespace that enforces the `restricted` Pod Security Standard admits the roles' pods with this profile:
+
+```yaml
+spec:
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+    readOnlyRootFilesystem: true
+```
+
+With a read-only root file system, the operator mounts a writable directory at `/tmp` in every role, because document parsing writes temporary files there.
+
+### Embeddings through an OpenAI-compatible endpoint
+
+To send embeddings to your own model, set `provider: openai_compatible` and `model` on both `api.embeddings` and `worker.embeddings`, and configure the endpoint under `providers.openaiCompatible`:
+
+```yaml
+spec:
+  providers:
+    openaiCompatible:
+      baseUrl: https://gateway.example.com/v1
+      apiKey: { name: gateway-key, key: api-key }
+      allowedPrivateNetworks: ["10.40.0.0/16"]
+  api:
+    embeddings:
+      provider: openai_compatible
+      model: text-embedding-3-large
+      apiKey: { name: gateway-key, key: api-key }
+  worker:
+    embeddings:
+      provider: openai_compatible
+      model: text-embedding-3-large
+      apiKey: { name: gateway-key, key: api-key }
+```
+
+`allowedPrivateNetworks` lists the private address ranges that the endpoint resolves into. The model must return 3072-dimension vectors, as [Embeddings](/docs/agent-memory/operate/enterprise/configuration#embeddings) describes.
+
+### Publish the APIs through a Gateway
+
+When the Gateway API is installed in your cluster, `spec.gateway` creates an HTTPRoute for each API:
+
+```yaml
+spec:
+  gateway:
+    gatewayRef:
+      name: my-gateway
+      namespace: gateway-system
+      sectionName: https
+    hostname: memory.example.com
+    managementHostname: memory-admin.example.com
+    requestTimeout: 15m
+```
+
+`requestTimeout` is `15m` when it is not set.
+
+### Rotate a Secret
+
+A role reads its Secrets when it starts. With `secretRolloutSupport.enabled`, the operator watches the metadata of the Secrets that each role reads, and a write to one of them restarts only the roles that read it. The operator never reads a Secret's value.
+
+## Upgrade Agent Memory
+
+1. Read the release notes of the new version.
+2. Apply the resource types and upgrade the operator, as in [Upgrade the operator](#upgrade-the-operator).
+3. Set `spec.image` to the new server image. Each role restarts with its Deployment's strategy, and the scheduler stops before its replacement starts.
+
+A release can add schema migrations for Contexts. The scheduler queues one migration for each Context that is behind, and the user API keeps serving those Contexts while it runs. To roll back, set `spec.image` to the earlier image: migrations only add to the schema, so an earlier release keeps serving a migrated Context.
+
+## Status and troubleshooting
+
+`kubectl -n agent-memory get agentmemory agent-memory -o jsonpath='{.status.conditions}'` lists every condition. `Ready` is `True` when every other condition is `True`, and `False` when any of them is `False`.
+
+| Condition | Reason | Meaning |
+| --- | --- | --- |
+| `SpecValid` | `InvalidSpec` | The message names each invalid field, such as API and worker embeddings that do not match. |
+| `SurrealDBReady` | `NotReady` | The referenced `SurrealDS` group is not ready. |
+| `SurrealDBReady` | `NotFound` | No `SurrealDS` group of that name exists in the namespace, or the `SurrealDS` resource type is not installed. |
+| `SurrealDBReady` | `ExternalEndpoint` | `spec.surrealdb` names an endpoint, which the operator does not check. |
+| `UserApiDeploymentReady`, `MgmtApiDeploymentReady`, `WorkerDeploymentReady`, `SchedulerDeploymentReady` | `DeploymentUnavailable` | The role's pods are not ready. Read the pod events and logs. |
+| `UserApiServiceReady`, `MgmtApiServiceReady` | `NoEndpoints` | The Service has no ready endpoint yet. |
+| `UserApiHTTPRouteReady`, `MgmtApiHTTPRouteReady` | `HTTPRouteNotAccepted` | The Gateway did not accept the route. Check the Gateway's listener and the routes that it allows. |
+| `UserApiHTTPRouteReady`, `MgmtApiHTTPRouteReady` | `GatewayAPINotInstalled` | `spec.gateway` is set, but the Gateway API is not installed. |
+| `Ready` | `ReconcileError` | The operator could not apply the resources. Its log has the error. |
+
+A role that exits about 30 seconds after it starts, and never opens its port, cannot connect to the database. Read the earlier container's log with `kubectl -n agent-memory logs deploy/agent-memory-worker --previous`, then check the endpoint, the root credentials and any NetworkPolicy between the pods and the database.
+
+The operator serves metrics in OpenMetrics format at `/metrics` on port 8080.
