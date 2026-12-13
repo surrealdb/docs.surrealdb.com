@@ -86,24 +86,43 @@ function markersIn(file: string): Marker[] {
     return markers;
 }
 
-/**
- * The branch the markers will land on: the base of a pull request in CI, the
- * pushed branch in CI otherwise, or the checked-out branch locally. A pull
- * request into `latest-main` is judged as `latest-main`, since that is where its
- * markers end up.
- */
-function currentBranch(): string {
-    const fromCi = process.env.GITHUB_BASE_REF || process.env.GITHUB_REF_NAME;
-    if (fromCi) return fromCi;
-
+function git(...args: string[]): string | undefined {
     try {
-        return execFileSync("git", ["branch", "--show-current"], {
+        return execFileSync("git", args, {
             cwd: ROOT,
             encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
         }).trim();
     } catch {
-        return "";
+        return undefined;
     }
+}
+
+/**
+ * Whether the checked-out commit branches from `latest-main` rather than from
+ * `main`: its merge base with `origin/latest-main` is a commit that `main` does
+ * not contain. CI runs on push, where no pull request base is known, so this is
+ * how a branch opened against `latest-main` is told apart from one opened
+ * against `main`. It needs the history of both branches, and answers false
+ * without them.
+ */
+function branchesFromMarkerBranch(): boolean {
+    const base = git("merge-base", "HEAD", `origin/${MARKER_BRANCH}`);
+    if (!base || !git("rev-parse", "--verify", "--quiet", "origin/main")) return false;
+
+    return git("merge-base", "--is-ancestor", base, "origin/main") === undefined;
+}
+
+/**
+ * The branch the markers will land on: the base of a pull request in CI, then
+ * `latest-main` for any branch that branches from it, then the pushed branch
+ * in CI or the checked-out branch locally.
+ */
+function currentBranch(): string {
+    if (process.env.GITHUB_BASE_REF) return process.env.GITHUB_BASE_REF;
+    if (branchesFromMarkerBranch()) return MARKER_BRANCH;
+
+    return process.env.GITHUB_REF_NAME || git("branch", "--show-current") || "";
 }
 
 const listOnly = process.argv.includes("--list");
