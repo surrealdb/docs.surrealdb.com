@@ -86,9 +86,14 @@ function markersIn(file: string): Marker[] {
     return markers;
 }
 
-/** The branch a pull request is from in CI, or the checked-out branch locally. */
+/**
+ * The branch the markers will land on: the base of a pull request in CI, the
+ * pushed branch in CI otherwise, or the checked-out branch locally. A pull
+ * request into `latest-main` is judged as `latest-main`, since that is where its
+ * markers end up.
+ */
 function currentBranch(): string {
-    const fromCi = process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME;
+    const fromCi = process.env.GITHUB_BASE_REF || process.env.GITHUB_REF_NAME;
     if (fromCi) return fromCi;
 
     try {
