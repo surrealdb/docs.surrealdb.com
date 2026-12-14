@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs graph</title>
+<style>
+:root {
+    --bg: #fbfbfc; --panel: #ffffff; --text: #17171c; --muted: #6a6a78; --line: #d9d9e0;
+    --accent: #ff00a0; --faint: rgba(23, 23, 28, 0.07);
+}
+@media (prefers-color-scheme: dark) {
+    :root { --bg: #0e0e12; --panel: #17171d; --text: #ececf1; --muted: #9a9aa8; --line: #2c2c36; --faint: rgba(236, 236, 241, 0.09); }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; display: grid; grid-template-columns: minmax(0, 1fr) 330px; height: 100vh; }
+@media (max-width: 860px) { body { grid-template-columns: 1fr; grid-template-rows: 60vh auto; height: auto; } }
+#stage { position: relative; min-width: 0; }
+canvas { width: 100%; height: 100%; display: block; }
+aside { background: var(--panel); border-left: 1px solid var(--line); padding: 16px; overflow-y: auto; }
+h1 { font-size: 16px; margin: 0 0 4px; }
+p { margin: 0 0 12px; color: var(--muted); }
+label { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 4px; }
+select, input[type=search] { width: 100%; padding: 6px 8px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.row { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
+.legend { display: grid; gap: 4px; margin-top: 12px; }
+.legend div { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.legend i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.ramp { height: 10px; border-radius: 5px; margin-top: 12px; }
+.scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+#detail { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+#detail h2 { font-size: 14px; margin: 0 0 4px; }
+#detail ol { padding-left: 18px; margin: 6px 0; }
+#detail .meta { color: var(--muted); }
+.bar { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 2px 0; }
+.bar b { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+table { border-collapse: collapse; width: 100%; font-size: 12px; margin-top: 8px; }
+td, th { text-align: right; padding: 2px 4px; border-bottom: 1px solid var(--line); }
+td:first-child, th:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<aside>
+    <h1>The docs as a graph</h1>
+    <p><span id="counts"></span> Each spoke is a page (the SDK reference is one spoke per language until you show it), placed by its place in the sidebar tree. Bar length is how many pages link to it.</p>
+
+    <label for="mode">Colour by</label>
+    <select id="mode">
+        <option value="group">Section of the docs</option>
+        <option value="cost">Effort to reach from the docs home</option>
+        <option value="topic">Strength of one topic</option>
+    </select>
+
+    <div id="topicRow" hidden>
+        <label for="topic">Topic</label>
+        <select id="topic"></select>
+    </div>
+
+    <label for="find">Find a page</label>
+    <input id="find" type="search" placeholder="live queries">
+
+    <div class="row"><input type="checkbox" id="sdk"><label for="sdk" style="margin:0">Show every SDK reference page</label></div>
+    <div class="row"><input type="checkbox" id="cross" checked><label for="cross" style="margin:0">Draw links between sections</label></div>
+
+    <div id="key"></div>
+    <div id="detail"></div>
+</aside>
+<script>
+const DATA = /*DATA*/null;
+
+const GROUP_COLOURS = {
+    light: ["#6b7280", "#e8590c", "#0b7285", "#5f3dc4", "#ff00a0", "#2b8a3e", "#c2255c", "#1971c2", "#a07800"],
+    dark:  ["#9ca3af", "#ff8a4c", "#3bc9db", "#9775fa", "#ff4fb8", "#51cf66", "#f06595", "#4dabf7", "#ffd43b"],
+};
+const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+const groupColour = (g) => GROUP_COLOURS[dark() ? "dark" : "light"][g];
+
+const { pages, groups, topics, links } = DATA;
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const $ = (id) => document.getElementById(id);
+
+// ── Nodes: every page, or the SDK reference collapsed to one spoke per language ──
+const GAP = 0.035;
+const leafRadius = 0.78;
+const polar = (t, r) => [Math.cos(t - Math.PI / 2) * r, Math.sin(t - Math.PI / 2) * r];
+const SDK_GROUP = groups.indexOf("SDK reference");
+const SDK_NAMES = { javascript: "JavaScript", python: "Python", rust: "Rust", golang: "Go", java: "Java", kotlin: "Kotlin", dotnet: ".NET", php: "PHP", swift: "Swift", mojo: "Mojo" };
+
+let nodes = [];
+let edges = [];
+let nodeOf = [];
+let theta = [];
+let unit = 0;
+let groupSpan = [];
+let collectionSpan = new Map();
+let skeleton = [];
+
+function buildNodes(showSdk) {
+    nodes = []; nodeOf = new Array(pages.length);
+    const aggregates = new Map();
+    pages.forEach((p, i) => {
+        if (showSdk || p.group !== SDK_GROUP) { nodeOf[i] = nodes.length; nodes.push(p); return; }
+        let agg = aggregates.get(p.collection);
+        if (!agg) {
+            const name = SDK_NAMES[p.collection.split("/").pop()] ?? p.collection;
+            agg = { aggregate: true, count: 0, title: `${name} SDK`, url: p.url, group: p.group, collection: p.collection, folder: "", words: 0, inbound: 0, cost: null, hops: null, topics: {}, route: p.route, index: nodes.length };
+            aggregates.set(p.collection, agg); nodes.push(agg);
+        }
+        agg.count += 1; agg.words += p.words; agg.inbound += p.inbound;
+        if (p.cost != null && (agg.cost == null || p.cost < agg.cost)) { agg.cost = p.cost; agg.hops = p.hops; agg.route = p.route; }
+        for (const [t, v] of Object.entries(p.topics)) agg.topics[t] = Math.max(agg.topics[t] ?? 0, v);
+        nodeOf[i] = agg.index;
+    });
+
+    // Links follow their pages, and the many links into one collapsed SDK count once.
+    const seen = new Set();
+    edges = [];
+    for (const l of links) {
+        const a = nodeOf[l[0]], b = nodeOf[l[1]];
+        if (a === b) continue;
+        const key = `${a}>${b}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        edges.push([a, b, l[2]]);
+    }
+}
+
+// ── Layout: the sidebar tree as a radial tree, one leaf per node ──
+function layout() {
+    const order = nodes.map((_, i) => i).sort((a, b) => nodes[a].group - nodes[b].group || nodes[a].collection.localeCompare(nodes[b].collection) || nodes[a].url.localeCompare(nodes[b].url));
+    let angle = 0;
+    const weight = (p) => (p.aggregate ? 4 : 1);
+    unit = (Math.PI * 2 - GAP * (groups.length * 2)) / nodes.reduce((sum, p) => sum + weight(p), 0);
+    theta = new Array(nodes.length);
+    groupSpan = groups.map(() => [Infinity, -Infinity]);
+    collectionSpan = new Map();
+    let lastGroup = -1;
+    let lastCollection = "";
+    for (const i of order) {
+        const p = nodes[i];
+        if (p.group !== lastGroup) { angle += GAP * (lastGroup < 0 ? 0 : 2); lastGroup = p.group; }
+        else if (p.collection !== lastCollection) angle += GAP * 0.3;
+        lastCollection = p.collection;
+        theta[i] = angle + (unit * weight(p)) / 2; angle += unit * weight(p);
+        groupSpan[p.group][0] = Math.min(groupSpan[p.group][0], theta[i]);
+        groupSpan[p.group][1] = Math.max(groupSpan[p.group][1], theta[i]);
+        const span = collectionSpan.get(p.collection) ?? [Infinity, -Infinity, p.group];
+        span[0] = Math.min(span[0], theta[i]); span[1] = Math.max(span[1], theta[i]);
+        collectionSpan.set(p.collection, span);
+    }
+
+    // Tree skeleton: group > collection > folder > page. A node sits at the mean angle of its leaves.
+    skeleton = [];
+    const tree = new Map();
+    const ensure = (key, parentKey, depth) => {
+        let n = tree.get(key);
+        if (!n) { n = { key, parentKey, depth, sum: 0, count: 0 }; tree.set(key, n); }
+        return n;
+    };
+    for (const i of order) {
+        const p = nodes[i];
+        const chain = [`g${p.group}`, `c:${p.collection}`];
+        let path = "";
+        if (p.folder) for (const seg of p.folder.split("/")) { path += `/${seg}`; chain.push(`f:${p.collection}${path}`); }
+        chain.forEach((key, d) => {
+            const n = ensure(key, d === 0 ? "root" : chain[d - 1], d);
+            n.sum += theta[i]; n.count += 1;
+        });
+    }
+    for (const n of tree.values()) {
+        const maxDepth = 5;
+        n.theta = n.sum / n.count;
+        n.r = 0.1 + Math.min(n.depth, maxDepth) * (leafRadius - 0.14) / (maxDepth + 0.6);
+    }
+    tree.set("root", { key: "root", theta: 0, r: 0, depth: -1 });
+    for (const n of tree.values()) if (n.parentKey) skeleton.push([tree.get(n.parentKey), n, n.depth]);
+    for (const i of order) {
+        const p = nodes[i];
+        let parent = `c:${p.collection}`;
+        if (p.folder) { let path = ""; for (const seg of p.folder.split("/")) path += `/${seg}`; parent = `f:${p.collection}${path}`; }
+        skeleton.push([tree.get(parent), { theta: theta[i], r: leafRadius, depth: 9 }, 9, p.group]);
+    }
+}
+
+// ── State ──
+let mode = "group";
+let topicId = topics[0].id;
+let selected = -1;
+let matches = null;
+let showCross = true;
+const view = { cx: 0, cy: 0, scale: 1 };
+const sortedCosts = pages.map((p) => p.cost).filter((c) => c != null).sort((a, b) => a - b);
+// The ramp spans the 5th to the 95th percentile, so the few very cheap and very costly pages do not flatten the rest.
+const lowCost = sortedCosts[Math.floor(sortedCosts.length * 0.05)];
+const maxCost = sortedCosts[Math.floor(sortedCosts.length * 0.95)];
+const costT = (c) => Math.max(0, Math.min(1, ((c ?? maxCost) - lowCost) / (maxCost - lowCost || 1)));
+
+function resize() {
+    const dpr = devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr; canvas.height = rect.height * dpr;
+    view.cx = rect.width / 2; view.cy = rect.height / 2;
+    view.scale = Math.min(rect.width, rect.height) / 2 / 1.75;
+    draw();
+}
+const toScreen = (x, y) => [view.cx + x * view.scale, view.cy + y * view.scale];
+
+function pageColour(i) {
+    const p = nodes[i];
+    if (mode === "group") return groupColour(p.group);
+    if (mode === "cost") {
+        const t = costT(p.cost);
+        return dark() ? `hsl(${48 - t * 48}, ${60 + t * 30}%, ${78 - t * 34}%)` : `hsl(${200 - t * 190}, ${55 + t * 30}%, ${74 - t * 30}%)`;
+    }
+    const s = p.topics[topicId] ?? 0;
+    if (s === 0) return dark() ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.10)";
+    const a = 0.35 + Math.min(1, s / 0.6) * 0.65;
+    return dark() ? `rgba(255, 90, 190, ${a})` : `rgba(220, 0, 130, ${a})`;
+}
+
+function draw() {
+    const dpr = devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = canvas.width / dpr, h = canvas.height / dpr;
+    ctx.clearRect(0, 0, w, h);
+    const style = getComputedStyle(document.documentElement);
+    const line = style.getPropertyValue("--line").trim();
+    const faint = style.getPropertyValue("--faint").trim();
+    const muted = style.getPropertyValue("--muted").trim();
+    const text = style.getPropertyValue("--text").trim();
+
+    // Skeleton
+    ctx.lineWidth = 0.6;
+    for (const [a, b, depth] of skeleton) {
+        const [ax, ay] = polar(a.theta, a.r); const [bx, by] = polar(b.theta, b.r);
+        const [sx, sy] = toScreen(ax, ay); const [ex, ey] = toScreen(bx, by);
+        ctx.strokeStyle = depth === 9 ? faint : line;
+        ctx.beginPath();
+        if (depth === 9 || depth > 1) { ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); }
+        else { const [mx, my] = toScreen(...polar(b.theta, a.r + (b.r - a.r) * 0.5)); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, ex, ey); }
+        ctx.stroke();
+    }
+
+    // Links between pages, bent towards the centre in the way of hierarchical edge bundling
+    const drawLink = (l, alpha, width, colour) => {
+        const [x1, y1] = polar(theta[l[0]], leafRadius); const [x2, y2] = polar(theta[l[1]], leafRadius);
+        const [s1x, s1y] = toScreen(x1, y1); const [s2x, s2y] = toScreen(x2, y2);
+        const [cx, cy] = toScreen(0, 0);
+        ctx.globalAlpha = alpha; ctx.strokeStyle = colour; ctx.lineWidth = width;
+        ctx.beginPath(); ctx.moveTo(s1x, s1y); ctx.quadraticCurveTo(cx + (s1x + s2x - 2 * cx) * 0.12, cy + (s1y + s2y - 2 * cy) * 0.12, s2x, s2y); ctx.stroke();
+        ctx.globalAlpha = 1;
+    };
+    if (showCross && selected < 0) {
+        for (const l of edges) {
+            if (nodes[l[0]].group === nodes[l[1]].group) continue;
+            drawLink(l, 0.05, 0.5, groupColour(nodes[l[0]].group));
+        }
+    }
+
+    // Pages: a dot on the ring, and a bar outward for inbound links
+    for (let i = 0; i < nodes.length; i++) {
+        const p = nodes[i];
+        const [x, y] = polar(theta[i], leafRadius);
+        const len = Math.log2(1 + (p.aggregate ? p.inbound / p.count : p.inbound)) * 0.022;
+        const [x2, y2] = polar(theta[i], leafRadius + 0.02 + len);
+        const [sx, sy] = toScreen(x, y); const [ex, ey] = toScreen(x2, y2);
+        const dim = matches && !matches.has(i) ? 0.12 : selected >= 0 && !(i === selected || pathSet.has(i) || linkSet.has(i)) ? 0.25 : 1;
+        ctx.globalAlpha = dim;
+        ctx.strokeStyle = pageColour(i); ctx.lineWidth = Math.max(1, unit * view.scale * 0.8 * (p.aggregate ? 4 : 1));
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+        ctx.globalAlpha = 1;
+    }
+
+    // Selected page: its outgoing links, and the cheapest route from the docs home
+    if (selected >= 0) {
+        for (const l of edges) if (l[0] === selected) drawLink(l, 0.7, 1.2, groupColour(nodes[l[1]].group));
+        for (const l of edges) if (l[1] === selected) drawLink(l, 0.35, 0.8, text);
+        ctx.lineWidth = 2.5; ctx.strokeStyle = text;
+        for (let k = 0; k + 1 < route.length; k++) {
+            const a = route[k], b = route[k + 1];
+            if (a == null || b == null) continue;
+            drawLink([a, b], 1, 2.5, text);
+        }
+        const [x, y] = polar(theta[selected], leafRadius + 0.03);
+        const [sx, sy] = toScreen(x, y);
+        ctx.fillStyle = text; ctx.beginPath(); ctx.arc(sx, sy, 5, 0, 7); ctx.fill();
+    }
+
+    // Labels
+    ctx.fillStyle = text; ctx.textBaseline = "middle";
+    ctx.font = "600 13px -apple-system, sans-serif";
+    groups.forEach((name, g) => {
+        const mid = (groupSpan[g][0] + groupSpan[g][1]) / 2;
+        // The two smallest groups sit side by side at the top, so one label stands further out.
+        const narrow = (groupSpan[g][1] - groupSpan[g][0]) < 0.5;
+        const [x, y] = polar(mid, narrow && g === 0 ? 1.42 : 1.26); const [sx, sy] = toScreen(x, y);
+        ctx.fillStyle = groupColour(g);
+        ctx.textAlign = Math.cos(mid - Math.PI / 2) > 0.2 ? "left" : Math.cos(mid - Math.PI / 2) < -0.2 ? "right" : "center";
+        ctx.fillText(name, sx, sy);
+    });
+    ctx.font = "11px -apple-system, sans-serif"; ctx.fillStyle = muted;
+    for (const [collection, span] of collectionSpan) {
+        if ((span[1] - span[0]) / unit < 14) continue;
+        const mid = (span[0] + span[1]) / 2;
+        const [x, y] = polar(mid, 1.0); const [sx, sy] = toScreen(x, y);
+        ctx.textAlign = Math.cos(mid - Math.PI / 2) > 0.2 ? "left" : Math.cos(mid - Math.PI / 2) < -0.2 ? "right" : "center";
+        ctx.fillText(collection.split("/").pop(), sx, sy);
+    }
+    // The collapsed SDK spokes are close together, so their labels fan out on a wider arc, with a leader to each spoke.
+    const aggregates = nodes.map((p, i) => [p, i]).filter(([p]) => p.aggregate).sort((x, y) => theta[x[1]] - theta[y[1]]);
+    const centre = aggregates.reduce((sum, [, i]) => sum + theta[i], 0) / (aggregates.length || 1);
+    aggregates.forEach(([p, i], k) => {
+        const at = centre + (k - (aggregates.length - 1) / 2) * 0.085;
+        const [lx, ly] = toScreen(...polar(at, 1.0)); const [tx, ty] = toScreen(...polar(theta[i], leafRadius + 0.06));
+        ctx.strokeStyle = line; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(lx, ly); ctx.stroke();
+        ctx.fillStyle = muted;
+        ctx.textAlign = Math.cos(at - Math.PI / 2) > 0.2 ? "left" : Math.cos(at - Math.PI / 2) < -0.2 ? "right" : "center";
+        ctx.fillText(p.title.replace(" SDK", ""), lx + (Math.cos(at - Math.PI / 2) > 0 ? 4 : -4), ly);
+    });
+}
+
+// ── Selection ──
+let route = [];
+let pathSet = new Set();
+let linkSet = new Set();
+function select(i) {
+    selected = i; route = []; pathSet = new Set(); linkSet = new Set();
+    if (i >= 0) {
+        for (const l of edges) { if (l[0] === i) linkSet.add(l[1]); if (l[1] === i) linkSet.add(l[0]); }
+        for (const id of nodes[i].route) {
+            if (typeof id !== "number") continue;
+            const n = nodeOf[id];
+            if (route[route.length - 1] !== n) route.push(n);
+            pathSet.add(n);
+        }
+    }
+    showDetail();
+    draw();
+}
+
+function showDetail() {
+    const el = $("detail");
+    if (selected < 0) {
+        const rows = groups.map((name, g) => {
+            const set = pages.filter((p) => p.group === g);
+            const costs = set.map((p) => p.cost).filter((c) => c != null).sort((a, b) => a - b);
+            return `<tr><td>${name}</td><td>${set.length}</td><td>${costs.length ? costs[Math.floor(costs.length / 2)].toFixed(1) : "-"}</td><td>${set.filter((p) => p.inbound === 0).length}</td></tr>`;
+        }).join("");
+        el.innerHTML = `<p>Select a page to see its links and the cheapest route to it from the docs home.</p><table><tr><th>Section</th><th>Pages</th><th>Median effort</th><th>No inbound link</th></tr>${rows}</table>`;
+        return;
+    }
+    const p = nodes[selected];
+    const topicsHtml = Object.entries(p.topics).sort((a, b) => b[1] - a[1]).map(([id, s]) => `<div class="bar"><b style="width:${Math.round(s * 160)}px"></b>${topics.find((t) => t.id === id).label} ${s.toFixed(2)}</div>`).join("");
+    const steps = p.route.map((id) => typeof id === "number" ? `<li>${esc(pages[id].title)}</li>` : `<li class="meta">${esc(id)}</li>`).join("");
+    el.innerHTML = `<h2>${esc(p.title)}</h2><div class="meta">${esc(p.url)}<br>${groups[p.group]}${p.aggregate ? ` · ${p.count} pages collapsed into one spoke` : ""} · ${p.words} words · ${p.aggregate ? `${p.inbound} links into it, ${(p.inbound / p.count).toFixed(1)} per page` : `${p.inbound} pages link here`}</div>${topicsHtml ? `<p style="margin-top:8px">${topicsHtml}</p>` : ""}<div class="meta" style="margin-top:8px">Cheapest route from the docs home (effort ${p.cost?.toFixed(1) ?? "none"}, ${p.hops ?? "-"} clicks):</div><ol>${steps}</ol>`;
+}
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+function nearest(mx, my) {
+    let best = -1, bestD = 12;
+    for (let i = 0; i < pages.length; i++) {
+        const [x, y] = polar(theta[i], leafRadius + 0.03); const [sx, sy] = toScreen(x, y);
+        const d = Math.hypot(sx - mx, sy - my);
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+canvas.addEventListener("click", (e) => { const r = canvas.getBoundingClientRect(); const i = nearest(e.clientX - r.left, e.clientY - r.top); select(i === selected ? -1 : i); });
+canvas.addEventListener("mousemove", (e) => { const r = canvas.getBoundingClientRect(); const i = nearest(e.clientX - r.left, e.clientY - r.top); canvas.style.cursor = i >= 0 ? "pointer" : "default"; canvas.title = i >= 0 ? nodes[i].title : ""; });
+
+function key() {
+    const el = $("key");
+    if (mode === "group") el.innerHTML = `<div class="legend">${groups.map((g, i) => `<div><i style="background:${groupColour(i)}"></i>${g}</div>`).join("")}</div>`;
+    else if (mode === "cost") el.innerHTML = `<div class="ramp" style="background:linear-gradient(90deg, ${[0, 0.5, 1].map((t) => dark() ? `hsl(${48 - t * 48}, ${60 + t * 30}%, ${78 - t * 34}%)` : `hsl(${200 - t * 190}, ${55 + t * 30}%, ${74 - t * 30}%)`).join(",")})"></div><div class="scale"><span>${lowCost.toFixed(0)} or less</span><span>${maxCost.toFixed(0)} or more</span></div>`;
+    else el.innerHTML = `<div class="scale" style="margin-top:12px"><span>not covered</span><span>main theme</span></div>`;
+}
+
+function rebuild() {
+    selected = -1; route = []; pathSet = new Set(); linkSet = new Set(); matches = null; $("find").value = "";
+    buildNodes($("sdk").checked); layout();
+    $("counts").textContent = `${nodes.length.toLocaleString("en-GB")} spokes, ${edges.length.toLocaleString("en-GB")} distinct links.`;
+    showDetail(); draw();
+}
+$("sdk").addEventListener("change", rebuild);
+for (const t of topics) { const o = document.createElement("option"); o.value = t.id; o.textContent = t.label; $("topic").append(o); }
+$("mode").addEventListener("change", (e) => { mode = e.target.value; $("topicRow").hidden = mode !== "topic"; key(); draw(); });
+$("topic").addEventListener("change", (e) => { topicId = e.target.value; draw(); });
+$("cross").addEventListener("change", (e) => { showCross = e.target.checked; draw(); });
+$("find").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    matches = q ? new Set(nodes.flatMap((p, i) => `${p.title} ${p.url}`.toLowerCase().includes(q) ? [i] : [])) : null;
+    draw();
+});
+addEventListener("resize", resize);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { key(); draw(); });
+key(); buildNodes(false); layout(); showDetail(); resize(); rebuild();
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ The table below shows which form or clause fits a task, and where this page cove
 | Relate records that do not exist yet | `RELATE` on a missing record | [Using RELATE on non-existent records](#using-relate-on-non-existent-records) |
 | Read records through their edges | `->`, `<-` and `<->` paths | [Querying graphs](#querying-graphs) |
 | Follow edges to any depth | `@` recursion | [Recursive graph queries](#recursive-graph-queries) |
-| Choose between edge tables and record link fields | Graph tables or fields | [Multiple graph tables vs. fields](#multiple-graph-tables-vs-fields) |
+| Follow only the edges whose fields match | `->(knows WHERE ...)` | [Filtering edges by their fields](#filtering-edges-by-their-fields) |
 
 For what `RELATE` does when an edge with the same ID already exists, and how it compares with the other statements that write records, see [Writing records that may already exist](/docs/reference/query-language/statements/overview#writing-records-that-may-already-exist).
 
@@ -1689,30 +1689,7 @@ FROM person;
 
 ### Bidirectional relation querying
 
-All of the queries up to now have been clear about what sort of record is found at the `in` and `out` fields: `in` is the record that is doing something, while `out` is the record that has something done to it:
-
-* A `person` who writes an `article`: the person **writes**, the article **is written**.
-* A `person` who purchases a `product`: the person **purchases**, the product **is purchased**.
-
-However, sometimes a relation is such that it is impossible to determine which record is located at the `in` part of a graph table, and which is located at the `out` part. This is the case when a relationship is truly bidirectional and equal, such as a friendship, marriage, or sister cities:
-
-```surql
-/**[test]
-
-[[test.results]]
-value = "[{ id: city:calgary }, { id: city:daejeon }]"
-[[test.results]]
-value = "[{ id: sister_of:crb0gb01iybgjhmed1ia, in: city:calgary, out: city:daejeon }]"
-skip-record-id-key = true
-*/
-
-CREATE city:calgary, city:daejeon;
-RELATE city:calgary->sister_of->city:daejeon;
-```
-
-This relation could just as well have been established with the statement `RELATE city:daejeon->sister_of->city:calgary`.
-
-In such a case, a query on the relationship makes it appear as if one city has a twin city but the other does not.
+In `->` and `<-` paths, `in` is the record doing something and `out` is the record it is done to. In a relation that is equal on both sides, such as two sister cities, either record could be on either side, so a path with `->` finds the twin from only one of them. The `<->` operator follows both `in` and `out`, and [`array::complement`](/docs/reference/query-language/functions/database-functions/array#arraycomplement) removes the record itself from its own result.
 
 ```surql
 /**[test]
@@ -1724,182 +1701,27 @@ error = false
 error = false
 
 [[test.results]]
-value = '''
-[
-	{
-		id: city:calgary,
-		sister_cities: [
-			city:daejeon
-		]
-	},
-	{
-		id: city:daejeon,
-		sister_cities: []
-	}
-]'''
+value = "[{ id: city:calgary, one_way: [city:daejeon], sister_cities: [city:daejeon] }, { id: city:daejeon, one_way: [], sister_cities: [city:calgary] }]"
 
 */
--- Setup from the example above
 CREATE city:calgary, city:daejeon;
 RELATE city:calgary->sister_of->city:daejeon;
 
-SELECT id, ->sister_of->city AS sister_cities FROM city;
+SELECT
+	id,
+	->sister_of->city AS one_way,
+	array::complement(<->sister_of<->city, [id]) AS sister_cities
+FROM city;
 ```
 
 ```surql title="Output"
 [
-	{
-		id: city:calgary,
-		sister_cities: [
-			city:daejeon
-		]
-	},
-	{
-		id: city:daejeon,
-		sister_cities: []
-	}
+	{ id: city:calgary, one_way: [city:daejeon], sister_cities: [city:daejeon] },
+	{ id: city:daejeon, one_way: [], sister_cities: [city:calgary] }
 ]
 ```
 
-To solve this, we can use the `<->` operator instead of `->`. Using `<->` will access both the `in` and `out` fields, instead of just one.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup from the example above
-CREATE city:calgary, city:daejeon;
-RELATE city:calgary->sister_of->city:daejeon;
-
-SELECT id, <->sister_of<->city AS sister_cities FROM city;
-```
-
-This brings up another issue in which a city now appears to be a sister city of itself.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-*/
-[
-	{
-		id: city:calgary,
-		sister_cities: [
-			city:calgary,
-			city:daejeon
-		]
-	},
-	{
-		id: city:daejeon,
-		sister_cities: [
-			city:calgary,
-			city:daejeon
-		]
-	}
-]
-```
-
-Here we can use the [`array::complement`](/docs/reference/query-language/functions/database-functions/array#arraycomplement) function to return only items from one array that are not present in another array.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-value = '''
-[
-	{
-		id: city:calgary,
-		sister_cities: [
-			city:daejeon
-		]
-	},
-	{
-		id: city:daejeon,
-		sister_cities: [
-			city:calgary
-		]
-	}
-]'''
-
-*/
--- Setup from the example above
-CREATE city:calgary, city:daejeon;
-RELATE city:calgary->sister_of->city:daejeon;
-
-SELECT id, array::complement(<->sister_of<->city, [id]) AS sister_cities
-  FROM city;
-```
-
-```surql title="Output"
-[
-	{
-		id: city:calgary,
-		sister_cities: [
-			city:daejeon
-		]
-	},
-	{
-		id: city:daejeon,
-		sister_cities: [
-			city:calgary
-		]
-	}
-]
-```
-
-Adding a unique key is a good practice for this sort of relation, as it will prevent it from being created twice. This can be done by [defining a field](/docs/reference/query-language/statements/define/field) as a unique key based on the ordered record IDs involved, followed by a [`DEFINE INDEX`](/docs/reference/query-language/statements/define/field) statement.
-
-```surql
-/**[test]
-
-[[test.results]]
-value = "NONE"
-
-[[test.results]]
-value = "NONE"
-
-*/
-
-DEFINE FIELD key ON TABLE sister_of VALUE <string>array::sort([in, out]);
-DEFINE INDEX only_one_sister_city ON TABLE sister_of FIELDS key UNIQUE;
-```
-
-With the index in place, a relation set from one record to the other now cannot be created a second time.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-match = "$result = \"Database index `only_one_sister_city` already contains '[city:calgary, city:daejeon]', with record `sister_of:npab0uoxogmrvpwsvfoa`\" OR $error = \"Database index `only_one_sister_city` already contains '[city:calgary, city:daejeon]', with record `sister_of:npab0uoxogmrvpwsvfoa`\""
-
-*/
-RELATE city:calgary->sister_of->city:daejeon; -- OK
-RELATE city:daejeon->sister_of->city:calgary;
-```
-
-```surql title="Output"
-"Database index `only_one_sister_city` already contains '[city:calgary, city:daejeon]', with record `sister_of:npab0uoxogmrvpwsvfoa`"
-```
+To keep a pair from being related twice, see [Unique relationships](#unique-relationships). [Graph traversal](/docs/learn/data-models/graph/graph-traversal#querying-symmetric-between-equals-relations) walks through querying relations like these step by step.
 
 ### Refining the `in` and `out` fields of a relation
 
@@ -2292,11 +2114,9 @@ FROM country:usa;
 
 As the query that uses aliases does not maintain the original graph structure, adding `population` would require clever renaming such as `->contains->state.population AS state_populations` to make it clear that the numbers represent state and not city populations.
 
-### Multiple graph tables vs. fields
+### Filtering edges by their fields
 
-Being able to set fields on graph tables opens up a large variety of custom query methods, one of which is explored here.
-
-Imagine a database that holds detailed information on the relations between NPCs in a game that are made to be as realistic as possible. Two of the characters have a rocky past but finally end up married. During this period, we might have tracked their relationship by adding and removing graph edges between the two of them as they move from a stage of being friends, to dating, to hating each other, to finally ending up married.
+A `WHERE` clause in parentheses inside the path filters the edges by their fields, so the edges that fail it are never followed. The fields only need to be truthy, so they can be booleans or objects.
 
 ```surql
 /**[test]
@@ -2311,272 +2131,35 @@ error = false
 error = false
 
 [[test.results]]
-error = false
-
-[[test.results]]
-error = false
+value = "[{ dated_and_same_school: [person:three], has_dated: [person:two, person:three], knows: [person:two, person:three] }]"
 
 */
-CREATE person:one, person:two;
--- These three relations would end up deleted
-RELATE person:one->friends_with->person:two;
-RELATE person:one->dating->person:two;
-RELATE person:one->hates->person:two;
--- Finally this would be the graph edge connecting the two
-RELATE person:one->married->person:two;
-```
-
-This works well to track the current state of the relationship, but creating a more general table such as `knows` along with a number of fields can be a better method to track the changing relationship over time. The following shows the relationship between the two `person` records, along with a third record called `person:three` who went to the same school and once dated `person:one`.
-
-```surql
-/**[test]
-
-[[test.results]]
-value = "[{ id: person:one }, { id: person:two }, { id: person:three }]"
-[[test.results]]
-value = "[{ has_been_friends: true, has_dated: true, has_hated: true, id: knows:i7yz3l6dcje9it8qbuwo, in: person:one, married_to: true, out: person:two }]"
-skip-record-id-key = true
-[[test.results]]
-value = "[{ has_dated: true, id: knows:0xfnkabcg0um428rtj2o, in: person:one, out: person:three, same_high_school: true }]"
-skip-record-id-key = true
-*/
-
 CREATE person:one, person:two, person:three;
-RELATE person:one->knows->person:two SET
-    has_been_friends = true,
-    has_dated = true,
-    has_hated = true,
-    married_to = true;
+RELATE person:one->knows->person:two SET has_dated = true;
+RELATE person:one->knows->person:three SET has_dated = true, same_high_school = true;
 
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = true;
-```
-
-With these fields in place, a `WHERE` clause inside the arrows does refined searches on relationships of a certain type. The condition sits in parentheses, as part of the path, so it becomes the edge scan's own predicate and the edges that fail it are never followed.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup from the example above
-CREATE person:one, person:two, person:three;
-RELATE person:one->knows->person:two SET
-    has_been_friends = true,
-    has_dated = true,
-    has_hated = true,
-    married_to = true;
-
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = true;
-
-SELECT 
+SELECT
 	->knows->person AS knows,
 	->(knows WHERE has_dated)->person AS has_dated,
-	->(knows WHERE same_high_school
-	  AND has_dated)->person AS dated_and_same_school
- FROM person:one;
+	->(knows WHERE same_high_school AND has_dated)->person AS dated_and_same_school
+FROM person:one;
 ```
-
-The same condition can be written in square brackets - `->knows[WHERE has_dated]->person` - but that is the generic [array filter](/docs/reference/query-language/language-primitives/data-types/arrays#filtering-and-mapping-with-array-functions) applied after walking every edge. Both return the same records, and on a record with many edges only the parenthesised form stays fast.
 
 ```surql title="Output"
 [
 	{
-		dated_and_same_school: [
-			person:three
-		],
-		has_dated: [
-			person:two,
-			person:three
-		],
-		knows: [
-			person:two,
-			person:three
-		]
+		dated_and_same_school: [person:three],
+		has_dated: [person:two, person:three],
+		knows: [person:two, person:three]
 	}
 ]
 ```
 
-Because the `WHERE` clause simply checks for [truthiness](/docs/reference/query-language/language-primitives/data-types/values#values-and-truthiness) (whether a value is present and not empty), these fields do not necessarily need to be booleans and can even be complex objects.
-
-```surql
-/**[test]
-
-[[test.results]]
-value = "[{ has_been_friends: true, has_dated: { from: pd'2020-12-25', to: pd'2023-12-25' }, has_hated: { from: pd'2023-12-25', to: pd'2024-03-01' }, id: knows:dzj9fmhh22kodz8h2nhl, in: person:one, married_to: { since: pd'2024-03-01' }, out: person:two, same_high_school: false }]"
-skip-record-id-key = true
-[[test.results]]
-value = "[{ has_dated: { from: pd'2019-09-10', to: pd'2020-12-31' }, id: knows:gc5993blynpzf5l52qs4, in: person:one, out: person:three, same_high_school: true }]"
-skip-record-id-key = true
-*/
-
-RELATE person:one->knows->person:two SET
-	same_high_school = false,
-    has_been_friends = true,
-    has_dated = {
-		from: pd'2020-12-25',
-		to: pd'2023-12-25'
-	},
-    has_hated = {
-		from: pd'2023-12-25',
-		to: pd'2024-03-01'
-	},
-    married_to = {
-		since: pd'2024-03-01'
-	};
-
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = {
-		from: pd'2019-09-10',
-		to: pd'2020-12-31'
-	};
-```
-
-With these objects, a jealous `person:two` could do a check on `person:one` to see how many relationships with `has_dated` have an end time that overlaps with the `has_dated` period of `person:one` and `person:two`.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup from the examples above
-CREATE person:one, person:two, person:three;
-RELATE person:one->knows->person:two SET
-	same_high_school = false,
-    has_been_friends = true,
-    has_dated = {
-		from: pd'2020-12-25',
-		to: pd'2023-12-25'
-	},
-    has_hated = {
-		from: pd'2023-12-25',
-		to: pd'2024-03-01'
-	},
-    married_to = {
-		since: pd'2024-03-01'
-	};
-
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = {
-		from: pd'2019-09-10',
-		to: pd'2020-12-31'
-	};
-
-SELECT id, ->(knows WHERE same_high_school
-  AND has_dated.to > pd'2020-12-25')->person FROM person:one;
-```
+The same condition can be written in square brackets - `->knows[WHERE has_dated]->person` - but that is the generic [array filter](/docs/reference/query-language/language-primitives/data-types/arrays#filtering-and-mapping-with-array-functions) applied after walking every edge. Both return the same records, and on a record with many edges only the parenthesised form stays fast. [Creating relations](/docs/learn/data-models/graph/creating-relations#one-edge-table-with-fields-or-one-table-per-relationship) compares one edge table with fields against a table for each relationship.
 
 ### Recursive graph queries
 
-Graph edges can also be queried recursively. For a full explanation of this syntax, see the page on [recursive paths](/docs/reference/query-language/language-primitives/idioms#recursive-paths).
-
-Take the following example which creates five cities, each of which is connected to the next by some type of road of random length.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Note: 1..6 used to be inclusive until SurrealDB 3.0.0
--- Now creates 1 up to but not including 6
-CREATE |city:1..6|;
-UPDATE city SET name = <string>id.id() + 'ville';
-FOR $pair IN (<array>(1..=5)).windows(2) {
-  	LET $city1 = type::record("city", $pair[0]);
-    LET $city2 = type::record("city", $pair[1]);
-    RELATE $city1->to->$city2 SET 
-        type = rand::enum(["train", "road", "bike path"]),
-        distance = <int>(rand::float() * 100).ceil()
-};
-```
-
-While it is possible to manually move three levels down this road network, it involves a good deal of manual typing.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-value = '''
-[
-	{
-		fourth_city: [
-			city:4
-		]
-	}
-]'''
-
-*/
--- Setup from the example above
--- Note: 1..6 used to be inclusive until SurrealDB 3.0.0
--- Now creates 1 up to but not including 6
-CREATE |city:1..6|;
-UPDATE city SET name = <string>id.id() + 'ville';
-FOR $pair IN (<array>(1..=5)).windows(2) {
-  	LET $city1 = type::record("city", $pair[0]);
-    LET $city2 = type::record("city", $pair[1]);
-    RELATE $city1->to->$city2 SET 
-        type = rand::enum(["train", "road", "bike path"]),
-        distance = <int>(rand::float() * 100).ceil()
-};
-
-SELECT ->to->city->to->city->to->city AS fourth_city FROM city:1;
-```
-
-```surql title="Output"
-[
-	{
-		fourth_city: [
-			city:4
-		]
-	}
-]
-```
-
-This can be replaced by a `@` to refer to the current record, followed by `.{3}` to represent three levels down the `to` graph edge. A level between 1 and 256 can be specified here.
+Graph edges can be followed recursively with the syntax described under [recursive paths](/docs/reference/query-language/language-primitives/idioms#recursive-paths). A depth between 1 and 256 can be given as a single number or as a range, and a range stops at the last depth that has records.
 
 ```surql
 /**[test]
@@ -2593,418 +2176,32 @@ error = false
 [[test.results]]
 error = false
 
-*/
--- Setup from the example above
--- Note: 1..6 used to be inclusive until SurrealDB 3.0.0
--- Now creates 1 up to but not including 6
-CREATE |city:1..6|;
-UPDATE city SET name = <string>id.id() + 'ville';
-FOR $pair IN (<array>(1..=5)).windows(2) {
-  	LET $city1 = type::record("city", $pair[0]);
-    LET $city2 = type::record("city", $pair[1]);
-    RELATE $city1->to->$city2 SET 
-        type = rand::enum(["train", "road", "bike path"]),
-        distance = <int>(rand::float() * 100).ceil()
-};
-
-SELECT @.{3}->to->city AS fourth_city FROM city:1;
-```
-
-A traditional query to show the final road info from `city:1` to the city three stops away would look like this.
-
-```surql
-/**[test]
-
 [[test.results]]
 error = false
 
 [[test.results]]
-error = false
+value = "[city:4]"
 
 [[test.results]]
-error = false
-
-[[test.results]]
-error = false
+value = "[city:5]"
 
 */
--- Setup from the example above
--- Note: 1..6 used to be inclusive until SurrealDB 3.0.0
--- Now creates 1 up to but not including 6
-CREATE |city:1..6|;
-UPDATE city SET name = <string>id.id() + 'ville';
-FOR $pair IN (<array>(1..=5)).windows(2) {
-  	LET $city1 = type::record("city", $pair[0]);
-    LET $city2 = type::record("city", $pair[1]);
-    RELATE $city1->to->$city2 SET 
-        type = rand::enum(["train", "road", "bike path"]),
-        distance = <int>(rand::float() * 100).ceil()
-};
+CREATE city:1, city:2, city:3, city:4, city:5;
+RELATE city:1->to->city:2;
+RELATE city:2->to->city:3;
+RELATE city:3->to->city:4;
+RELATE city:4->to->city:5;
 
-SELECT ->to->city->to->city->to.* AS third_journey FROM city:1;
-```
+-- Three levels down the `to` edge
+city:1.{3}->to->city;
+//- [city:4]
 
-```surql title="Possible output"
-[
-	{
-		third_journey: [
-			{
-				distance: 80,
-				id: to:sw2pery99jomfhibzfrh,
-				in: city:3,
-				out: city:4,
-				type: 'train'
-			}
-		]
-	}
-]
-```
-
-To use the same query recursively, wrap the part that must be repeated (`->to->city`) inside parentheses. This will ensure that the `.{2}` part of the query only repeats `->to->city` twice, and not the final `->to.*` portion.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup from the example above
--- Note: 1..6 used to be inclusive until SurrealDB 3.0.0
--- Now creates 1 up to but not including 6
-CREATE |city:1..6|;
-UPDATE city SET name = <string>id.id() + 'ville';
-FOR $pair IN (<array>(1..=5)).windows(2) {
-  	LET $city1 = type::record("city", $pair[0]);
-    LET $city2 = type::record("city", $pair[1]);
-    RELATE $city1->to->$city2 SET 
-        type = rand::enum(["train", "road", "bike path"]),
-        distance = <int>(rand::float() * 100).ceil()
-};
-
-SELECT @.{2}(->to->city)->to.* AS third_journey FROM city:1;
-```
-
-A range can be added inside the `{}` braces. The following query that uses a range of 1 to 20 will follow the `->to->city` path up to 20 times, but will stop at the 5th and final depth because the next level returns an empty array.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-value = '''
-[
-	city:5
-]'''
-
-*/
--- Setup from the example above
--- Note: 1..6 used to be inclusive until SurrealDB 3.0.0
--- Now creates 1 up to but not including 6
-CREATE |city:1..6|;
-UPDATE city SET name = <string>id.id() + 'ville';
-FOR $pair IN (<array>(1..=5)).windows(2) {
-  	LET $city1 = type::record("city", $pair[0]);
-    LET $city2 = type::record("city", $pair[1]);
-    RELATE $city1->to->$city2 SET 
-        type = rand::enum(["train", "road", "bike path"]),
-        distance = <int>(rand::float() * 100).ceil()
-};
-
+-- Up to 20 levels, which ends at the fifth city
 city:1.{1..20}->to->city;
+//- [city:5]
 ```
 
-```surql title="Output"
-[
-	city:5
-]
-```
-
-Ranges can be followed with the destructuring operator to collect fields on each depth, returning them in a single response. The following query goes five depths down the `to` graph table, returning each city and road along the way. The `.@` after `->to->city` repeats the destructuring at each city it reaches, so the result is a tree that nests each city inside the one before it.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup from the example above
--- Note: 1..6 used to be inclusive until SurrealDB 3.0.0
--- Now creates 1 up to but not including 6
-CREATE |city:1..6|;
-UPDATE city SET name = <string>id.id() + 'ville';
-FOR $pair IN (<array>(1..=5)).windows(2) {
-  	LET $city1 = type::record("city", $pair[0]);
-    LET $city2 = type::record("city", $pair[1]);
-    RELATE $city1->to->$city2 SET 
-        type = rand::enum(["train", "road", "bike path"]),
-        distance = <int>(rand::float() * 100).ceil()
-};
-
-city:1.{1..5}.{
-	id,
-	next_roads: ->to.*,
-	next_cities: ->to->city.@
-};
-```
-
-```surql title="Possible output"
-{
-	id: city:1,
-	next_cities: [
-		{
-			id: city:2,
-			next_cities: [
-				{
-					id: city:3,
-					next_cities: [
-						{
-							id: city:4,
-							next_cities: [
-								{
-									id: city:5,
-									next_cities: [],
-									next_roads: []
-								}
-							],
-							next_roads: [
-								{
-									distance: 68,
-									id: to:iscpuvgwy74ivuj0vcde,
-									in: city:4,
-									out: city:5,
-									type: 'train'
-								}
-							]
-						}
-					],
-					next_roads: [
-						{
-							distance: 25,
-							id: to:ebymkcrbl4kwc9yeoddj,
-							in: city:3,
-							out: city:4,
-							type: 'road'
-						}
-					]
-				}
-			],
-			next_roads: [
-				{
-					distance: 40,
-					id: to:6fc02frsd0pa41mtk06c,
-					in: city:2,
-					out: city:3,
-					type: 'train'
-				}
-			]
-		}
-	],
-	next_roads: [
-		{
-			distance: 96,
-			id: to:yxyy8m7e6u9u62v1jrpg,
-			in: city:1,
-			out: city:2,
-			type: 'road'
-		}
-	]
-}
-```
-
-As noted above, a `TIMEOUT` can be set for queries that may be computationally intensive. This is particularly useful when experimenting with recursive queries, which, if care is not taken, can run all the way to the maximum possible depth of 256.
-
-Take the following example with two `person` records that like each other. Following the `likes` edge will run until the query recurses 256 times and gives up.
-
-```surql
-/**[test]
-
-[[test.results]]
-value = "[{ id: person:one }, { id: person:two }]"
-
-[[test.results]]
-value = "[{ id: likes:y4hnd6dqw3xh3f8r0oky, in: person:one, out: person:two }]"
-skip-record-id-key = true
-
-[[test.results]]
-value = "[{ id: likes:i4hmyqrzt834xisalsng, in: person:two, out: person:one }]"
-skip-record-id-key = true
-
-[[test.results]]
-error = "Exceeded the idiom recursion limit of 256."
-
-*/
-
-CREATE person:one, person:two;
-RELATE person:one->likes->person:two;
-RELATE person:two->likes->person:one;
--- Open-ended range
-person:one.{..}->likes->person;
-```
-
-```surql title="Error output"
-'Exceeded the idiom recursion limit of 256.'
-```
-
-Take the following example in which three `person` records are created, each of which likes the other two `person` records. A query on the `->likes->person` path shows that the number of records doubles each time.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-value = '''
-[
-	[
-		person:1,
-		person:2,
-		person:1,
-		person:3
-	],
-	[
-		person:3,
-		person:2,
-		person:1,
-		person:3,
-		person:3,
-		person:2,
-		person:1,
-		person:2
-	],
-	[
-		person:1,
-		person:2,
-		person:1,
-		person:3,
-		person:3,
-		person:2,
-		person:1,
-		person:2,
-		person:1,
-		person:2,
-		person:1,
-		person:3,
-		person:3,
-		person:2,
-		person:1,
-		person:3
-	]
-]'''
-
-*/
-CREATE |person:1..4|;
-FOR $person IN (SELECT * FROM person) {
-  LET $others = (SELECT * FROM person WHERE id != $person.id);
-    FOR $other IN $others {
-        RELATE $person->likes->$other;
-    }
-};
-RETURN [
-	person:1.{2}->likes->person,
-	person:1.{3}->likes->person,
-	person:1.{4}->likes->person
-];
-```
-
-```surql title="Output"
-[
-	[
-		person:1,
-		person:2,
-		person:1,
-		person:3
-	],
-	[
-		person:3,
-		person:2,
-		person:1,
-		person:3,
-		person:3,
-		person:2,
-		person:1,
-		person:2
-	],
-	[
-		person:1,
-		person:2,
-		person:1,
-		person:3,
-		person:3,
-		person:2,
-		person:1,
-		person:2,
-		person:1,
-		person:2,
-		person:1,
-		person:3,
-		person:3,
-		person:2,
-		person:1,
-		person:3
-	]
-]
-```
-
-Since an open-ended range can be specified in a recursive query, this would result in a full 256 attempts to recurse, multiplying the number of results by two each time for a total of 115792089237316195423570985008687907853269984665640564039457584007913129639936 records by the end.
-
-When experimenting with recursive queries, especially open-ended ranges, it is thus recommended to use a timeout.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup from the example above
-CREATE |person:1..4|;
-FOR $person IN (SELECT * FROM person) {
-  LET $others = (SELECT * FROM person WHERE id != $person.id);
-    FOR $other IN $others {
-        RELATE $person->likes->$other;
-    }
-};
-
-SELECT @.{..}.{ id, likes: ->likes->person.@ } FROM person TIMEOUT 1s;
-```
+A range without an upper bound runs to the maximum depth of 256, which a graph that contains a cycle never ends before. [Recursive traversals](/docs/learn/data-models/graph/recursive-traversals#cycles-and-open-ended-ranges) shows what that costs and how a `TIMEOUT` clause limits it.
 
 ### Graph clauses
 

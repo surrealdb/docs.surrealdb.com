@@ -22,7 +22,7 @@ Users may belong to different levels (root, namespace or database) and have diff
 
 SurrealDB implements RBAC (Role Based Access Control) to define what a user can do. Each user is assigned one or more roles (currently limited to the built-in `OWNER`, `EDITOR` and `VIEWER` roles) and will be allowed to perform an action over a resource as long as at least one of their roles allow it.
 
-Go to [DEFINE USER](/docs/reference/query-language/statements/define/user) for more information.
+See [DEFINE USER](/docs/reference/query-language/statements/define/user) for more information.
 
 ### Example: Define a root-level user
 
@@ -72,7 +72,7 @@ Examples using the JavaScript SDK or a raw HTTP request.
 
 #### JavaScript SDK
 
-```javascript
+```javascript title="JavaScript example"
 const db = new Surreal();
 db.connect('ws://localhost:8000/rpc', {
 	namespace: 'main',
@@ -118,7 +118,7 @@ Notice how we need to pass along `NS` and `DB` properties here, to let SurrealDB
 
 #### JavaScript SDK
 
-```javascript
+```javascript title="JavaScript example"
 const db = new Surreal();
 db.connect('ws://localhost:8000/rpc', {
 	namespace: 'main',
@@ -243,7 +243,7 @@ Examples using the JavaScript SDK or a raw HTTP request.
 
 #### JavaScript SDK
 
-```js
+```js title="JavaScript example"
 const db = new Surreal();
 db.connect('ws://localhost:8000/rpc', {
 	namespace: 'main',
@@ -276,13 +276,13 @@ curl -X POST \
 
 ### Sign in as a record user
 
-Once a user has signed up, it can now sign in when needed. A sign-in authenticates the session it is made on. To sign in several users over one WebSocket connection, the JavaScript SDK can open a separate session for each user with `db.newSession()`, on SurrealDB 3.0 and later. See [Multiple sessions](/docs/reference/javascript/concepts/multiple-sessions).
+Once a user has signed up, it can now sign in when needed. A sign-in authenticates the session it is made on. To sign in several users over one WebSocket connection, the JavaScript SDK can open a separate session for each user with `db.newSession()`. See [Multiple sessions](/docs/reference/javascript/concepts/multiple-sessions).
 
 Examples using the JavaScript SDK or a raw HTTP request.
 
 #### JavaScript SDK
 
-```js
+```js title="JavaScript example"
 const db = new Surreal();
 db.connect('ws://localhost:8000/rpc', {
 	namespace: 'main',
@@ -312,6 +312,151 @@ curl -X POST \
 	-d '{"NS":"main", "DB":"main", "AC":"user", "email":"john.doe@example.com", "password":"VerySecurePassword!"}' \
 	http://localhost:8000/signin
 ```
+
+### Reset a forgotten password
+
+A record access method has no built-in password reset, but the `SIGNIN` clause can accept a one-time reset token as well as a password. The reset works in two steps:
+
+1. **Your backend creates the token.** When a user asks for a reset, a backend service signed in as a [system user](#system-users) stores a random token with an expiry time, and sends the user a link that contains it. SurrealDB does not send email, so this step belongs to the application.
+2. **The user signs in with the token.** The client signs in with `reset_token` and the new password. `SIGNIN` checks the token, deletes it so that it works only once, and saves the new password. The client receives a token for the session, as with a normal sign-in.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE user SCHEMAFULL PERMISSIONS FOR select, update WHERE id = $auth;
+DEFINE FIELD email ON user TYPE string;
+DEFINE FIELD pass ON user TYPE string;
+DEFINE INDEX unique_email ON user FIELDS email UNIQUE;
+
+-- Record users have no access to this table
+DEFINE TABLE password_reset SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD user ON password_reset TYPE record<user>;
+DEFINE FIELD token ON password_reset TYPE string;
+DEFINE FIELD expires_at ON password_reset TYPE datetime;
+DEFINE INDEX unique_token ON password_reset FIELDS token UNIQUE;
+
+DEFINE ACCESS account ON DATABASE TYPE RECORD
+	SIGNUP ( CREATE user SET email = $email, pass = crypto::argon2::generate($pass) )
+	SIGNIN {
+		IF $reset_token {
+			LET $reset = (
+				SELECT * FROM ONLY password_reset
+				WHERE token = $reset_token AND expires_at > time::now()
+				LIMIT 1
+			);
+			IF $reset IS NONE {
+				THROW "This reset link is not valid or has expired";
+			};
+			DELETE $reset.id;
+			RETURN UPDATE ONLY $reset.user SET pass = crypto::argon2::generate($pass);
+		};
+		RETURN SELECT * FROM user WHERE email = $email AND crypto::argon2::compare(pass, $pass);
+	}
+	DURATION FOR TOKEN 15m, FOR SESSION 12h;
+```
+
+The backend creates the token with a statement like the one below, then puts the returned `token` in the link it sends. If no user has the email address, the statement fails because `user` must be a record, and the backend can reply to the request in the same way in both cases, so that the reply does not show which addresses have an account.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+DEFINE TABLE user SCHEMAFULL PERMISSIONS FOR select, update WHERE id = $auth;
+DEFINE FIELD email ON user TYPE string;
+DEFINE FIELD pass ON user TYPE string;
+DEFINE INDEX unique_email ON user FIELDS email UNIQUE;
+DEFINE TABLE password_reset SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD user ON password_reset TYPE record<user>;
+DEFINE FIELD token ON password_reset TYPE string;
+DEFINE FIELD expires_at ON password_reset TYPE datetime;
+DEFINE INDEX unique_token ON password_reset FIELDS token UNIQUE;
+
+-- Setup
+CREATE user SET email = 'ann@example.com', pass = crypto::argon2::generate('secret');
+LET $email = 'ann@example.com';
+
+CREATE password_reset SET
+	user = (SELECT VALUE id FROM ONLY user WHERE email = $email LIMIT 1),
+	token = rand::string(40),
+	expires_at = time::now() + 30m
+RETURN token;
+```
+
+The client then signs in with the parameters `reset_token` and `pass`. A token that is wrong, already used or expired fails with this error:
+
+```text title="Error output"
+An error occurred: This reset link is not valid or has expired
+```
+
+After the reset, the old password no longer signs in, and the new password signs in with `email` and `pass` as usual.
 
 ## Sessions
 
@@ -379,7 +524,7 @@ The `$token` parameter contains the claims contained in the token used to authen
 
 In this example, you can see the result of the `SELECT * FROM $token` query in an authenticated session for a record user:
 
-```js
+```js title="JavaScript example"
 {
 	"AC": "user",
 	"DB": "main",

@@ -259,8 +259,13 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                     {
                         label: "Protocols and APIs",
                         href: "/docs/reference/protocols",
+                        description: "REST, HTTP, RPC, CBOR and Postgres wire protocols.",
+                    },
+                    {
+                        label: "Server reference",
+                        href: "/docs/reference/server",
                         description:
-                            "REST, HTTP, RPC, CBOR and Postgres wire protocols, and the error format they share.",
+                            "Environment variables, errors, and what SurrealQL reports about the system.",
                     },
                 ],
             },

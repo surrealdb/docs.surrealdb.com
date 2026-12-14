@@ -389,6 +389,292 @@ node:a.{..}.{ id, children: <-child_of<-node.@ };
 
 Moving a subtree is one change: delete the node's `child_of` edge and relate it to its new parent. A path without an upper bound stops at a depth of 256.
 
+## Routes with costs
+
+A recursion can search for the cheapest path as well as the shortest one. The edge between two records carries the cost, and a [marker](/docs/reference/query-language/language-primitives/idioms#naming-an-edge-with-a-marker) names the edge so that `+weight` can read it. In this example a parcel moves from a hub to a shop through depots, and each lane has a transit time in days and a fee:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[depot:shop]"
+
+[[test.results]]
+value = "[depot:north, depot:shop]"
+
+[[test.results]]
+value = "[depot:east, depot:shop]"
+
+*/
+-- Setup
+CREATE depot:hub, depot:north, depot:south, depot:east, depot:shop;
+RELATE depot:hub->lane->depot:north SET days = 1, cost = 30;
+RELATE depot:north->lane->depot:shop SET days = 2, cost = 40;
+RELATE depot:hub->lane->depot:south SET days = 2, cost = 10;
+RELATE depot:south->lane->depot:shop SET days = 3, cost = 15;
+RELATE depot:hub->lane->depot:east SET days = 4, cost = 5;
+RELATE depot:east->lane->depot:shop SET days = 4, cost = 5;
+RELATE depot:hub->lane->depot:shop SET days = 9, cost = 100;
+
+depot:hub.{..+shortest=depot:shop}(->lane->depot);
+//- [depot:shop]
+
+depot:hub.{..+shortest=depot:shop+weight=($l.days)}(->($l = lane)->depot);
+//- [depot:north, depot:shop]
+
+depot:hub.{..+shortest=depot:shop+weight=($l.cost)}(->($l = lane)->depot);
+//- [depot:east, depot:shop]
+```
+
+Without a weight, the shortest path is the one with the fewest lanes, which is the direct lane. Weighting by `days` gives the fastest route through `depot:north`, and weighting by `cost` gives the cheapest route through `depot:east`. The same weight with `+budget` collects every depot that a parcel can reach with a total fee of 30 or less. Each modifier is `+name` or `+name=value`, so with several of them the query can put one on each line:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[depot:east, depot:north, depot:shop, depot:south]"
+
+*/
+-- Setup from the example above
+CREATE depot:hub, depot:north, depot:south, depot:east, depot:shop;
+RELATE depot:hub->lane->depot:north SET days = 1, cost = 30;
+RELATE depot:north->lane->depot:shop SET days = 2, cost = 40;
+RELATE depot:hub->lane->depot:south SET days = 2, cost = 10;
+RELATE depot:south->lane->depot:shop SET days = 3, cost = 15;
+RELATE depot:hub->lane->depot:east SET days = 4, cost = 5;
+RELATE depot:east->lane->depot:shop SET days = 4, cost = 5;
+RELATE depot:hub->lane->depot:shop SET days = 9, cost = 100;
+
+array::sort(depot:hub.{..
+	+collect
+	+weight=($l.cost)
+	+budget=30
+}(->($l = lane)->depot));
+```
+
+```surql title="Output"
+[depot:east, depot:north, depot:shop, depot:south]
+```
+
+The [modifiers](/docs/reference/query-language/language-primitives/idioms#modifiers) section of the idioms reference lists the other modifiers, such as `+until` and `+prune` for stopping a walk where a condition holds.
+
+## Cycles and open-ended ranges
+
+A recursive query with an open-ended range runs to the maximum depth of 256 unless it reaches a record with no further edges, so an experiment can take far longer than intended. A [`TIMEOUT`](/docs/reference/query-language/statements/relate#using-the-timeout-clause) clause is the safeguard.
+
+Take the following example with two `person` records that like each other. Following the `likes` edge will run until the query recurses 256 times and gives up.
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "[{ id: person:one }, { id: person:two }]"
+
+[[test.results]]
+value = "[{ id: likes:y4hnd6dqw3xh3f8r0oky, in: person:one, out: person:two }]"
+skip-record-id-key = true
+
+[[test.results]]
+value = "[{ id: likes:i4hmyqrzt834xisalsng, in: person:two, out: person:one }]"
+skip-record-id-key = true
+
+[[test.results]]
+error = "Exceeded the idiom recursion limit of 256."
+
+*/
+
+CREATE person:one, person:two;
+RELATE person:one->likes->person:two;
+RELATE person:two->likes->person:one;
+-- Open-ended range
+person:one.{..}->likes->person;
+```
+
+```surql title="Error output"
+'Exceeded the idiom recursion limit of 256.'
+```
+
+Take the following example in which three `person` records are created, each of which likes the other two `person` records. A query on the `->likes->person` path shows that the number of records doubles each time.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3
+	],
+	[
+		person:3,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2
+	],
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:3
+	]
+]'''
+
+*/
+CREATE |person:1..4|;
+FOR $person IN (SELECT * FROM person) {
+  LET $others = (SELECT * FROM person WHERE id != $person.id);
+    FOR $other IN $others {
+        RELATE $person->likes->$other;
+    }
+};
+RETURN [
+	person:1.{2}->likes->person,
+	person:1.{3}->likes->person,
+	person:1.{4}->likes->person
+];
+```
+
+```surql title="Output"
+[
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3
+	],
+	[
+		person:3,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2
+	],
+	[
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:2,
+		person:1,
+		person:3,
+		person:3,
+		person:2,
+		person:1,
+		person:3
+	]
+]
+```
+
+Since an open-ended range can be specified in a recursive query, this would result in a full 256 attempts to recurse, multiplying the number of results by two each time for a total of 115792089237316195423570985008687907853269984665640564039457584007913129639936 records by the end.
+
+When experimenting with recursive queries, especially open-ended ranges, it is thus recommended to use a timeout.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+CREATE |person:1..4|;
+FOR $person IN (SELECT * FROM person) {
+  LET $others = (SELECT * FROM person WHERE id != $person.id);
+    FOR $other IN $others {
+        RELATE $person->likes->$other;
+    }
+};
+
+SELECT @.{..}.{ id, likes: ->likes->person.@ } FROM person TIMEOUT 1s;
+```
+
 ## See also
 
 * [Idioms: recursive paths](/docs/reference/query-language/language-primitives/idioms#recursive-paths)

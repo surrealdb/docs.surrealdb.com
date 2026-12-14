@@ -50,7 +50,7 @@ FROM user
 WHERE id = 19374837491;
 ```
 
-In SurrealDB 3.0 and above, the query planner is able to identify this as a record ID scan if the `id` field after the `WHERE` clause is a record ID.
+The query planner identifies this as a record ID scan if the `id` field after the `WHERE` clause is a record ID.
 
 ```surql
 /**[test]
@@ -74,7 +74,7 @@ FROM user
 WHERE id = user:19374837491;
 ```
 
-However, using a `WHERE` clause will always perform a table scan in versions of SurrealDB before 3.0. If this is the case, just remove the `WHERE` clause and select directly from the record ID itself.
+However, using a `WHERE` clause on the `id` is not needed: select directly from the record ID itself.
 
 ```surql
 /**[test]
@@ -121,8 +121,7 @@ CREATE user:12647931632 SET name = 'Ben';
 -- Selecting individual IDs
 SELECT *
 FROM user
-WHERE id = 19374837491
-   OR id = 12647931632;
+WHERE id = 19374837491 OR id = 12647931632;
 ```
 
 ```surql
@@ -145,8 +144,7 @@ CREATE user:12647931632 SET name = 'Ben';
 -- Selecting a range of IDs
 SELECT *
 FROM user
-WHERE id >= 12647931632
-   AND id <= 19374837491;
+WHERE id >= 12647931632 AND id <= 19374837491;
 ```
 
 In SurrealDB, both of these queries scan the whole table to find the records. The `id` field does not need an index, because the records can be selected directly by their record IDs without any scan:
@@ -195,11 +193,9 @@ SELECT *
 FROM user:12647931632..=19374837491;
 ```
 
-From SurrealDB 4.0, a `WHERE id IN [user:19374837491, user:12647931632]` clause, with a literal array or a parameter that holds one, also reads only the listed records, and `EXPLAIN` shows a `RecordIdScan` instead of a `TableScan`. Record IDs of other tables, and records that do not exist, return nothing. Any other condition in the `WHERE` clause is still checked on each record that is read.
+A `WHERE id IN [user:19374837491, user:12647931632]` clause, with a literal array or a parameter that holds one, also reads only the listed records, and `EXPLAIN` shows a `RecordIdScan` instead of a `TableScan`. Record IDs of other tables, and records that do not exist, return nothing. Any other condition in the `WHERE` clause is still checked on each record that is read.
 
 ### Querying parts of an array record ID
-
-<Since v="v4.0.0" />
 
 Data that is always read as "this item over this period", such as sensor readings or prices, is fastest with an [array record ID](/docs/reference/query-language/language-primitives/data-types/record-ids#array-based-record-ids) that puts the item first and the time second, because records are stored in ID order and one item's records sit next to each other. A record range reads only that stretch, but a `WHERE` clause on the positions, such as `WHERE id[0] = 'London'`, scans the whole table.
 
@@ -278,6 +274,52 @@ SELECT * FROM person WHERE is_short;
 -- Direct record access: almost instantaneous
 SELECT * FROM person:one;
 ```
+
+A `COMPUTED` field does not help here. It is evaluated each time it is read, so it keeps an expression tidy but repeats the work for every record in a `WHERE` clause. A field with a `VALUE` clause, as above, is calculated once when the record is written.
+
+A condition on the fields of a relation has a similar option. A filter inside a graph path, such as `->(likes WHERE score > 8)->post`, normally reads each `likes` edge record to test `score`. Defining the field as `INLINE` stores a copy of the value in the graph entry itself, so the filter can be tested while the traversal scans, and only the edges that match are read:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: post:a }]"
+
+*/
+-- Setup
+DEFINE TABLE likes TYPE RELATION IN person OUT post;
+DEFINE FIELD score ON likes TYPE number INLINE;
+CREATE person:one;
+CREATE post:a, post:b;
+RELATE person:one->likes->post:a SET score = 9;
+RELATE person:one->likes->post:b SET score = 3;
+
+SELECT * FROM person:one->(likes WHERE score > 8)->post;
+```
+
+```surql title="Output"
+[{ id: post:a }]
+```
+
+The query returns the same records with or without `INLINE`. The clause trades a little extra work on each write for fewer reads on each filtered traversal, so it suits an edge field that is filtered often and rarely changes. The condition has to sit inside the path, as in `(likes WHERE score > 8)`: written as an array filter, `->likes[WHERE score > 8]->post`, it walks every edge first. See [using `INLINE` to filter a traversal](/docs/reference/query-language/statements/define/field#using-inline-to-filter-a-traversal-during-the-scan).
 
 ## Using indexes
 
@@ -366,8 +408,6 @@ UPDATE user SET adult = false WHERE age < 18 EXPLAIN;
 }
 ```
 
-> [!NOTE]
-> Before SurrealDB 2.3.0, only `SELECT` statements used indexes. On those versions, wrap the condition in a subquery that selects only the `id` field, such as `UPDATE (SELECT id FROM user WHERE age < 18) SET adult = false`, so that the `SELECT` can use the index.
 
 ### Index strategies explained
 
@@ -543,8 +583,7 @@ value = '''
 */
 SELECT age
 FROM user
-WHERE age < 7
-   OR age > 77
+WHERE age < 7 OR age > 77
 EXPLAIN;
 ```
 
@@ -694,8 +733,83 @@ UPDATE user SET name = "Bob Bobson" WHERE email = "bob@bob.com";
 UPSERT user SET name = "Bob Bobson", email = "bob@bob.com";
 ```
 
-> [!NOTE]
-> Before SurrealDB 2.3.0, `UPDATE ... WHERE` did not use indexes and performed a full table scan. On those versions, `UPSERT` is the faster way to modify a single record identified by a unique field.
+Adding `EXPLAIN` to the `UPDATE` shows how it finds the record. The plan is an `IndexScan` on `email_index` with the access `= 'bob@bob.com'`, so the statement reads one index entry instead of 50,000 records:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+{
+	attributes: { form: 'UPDATE' },
+	children: [
+		{
+			attributes: { projections: '*' },
+			children: [
+				{
+					attributes: {
+						access: "= 'bob@bob.com'",
+						direction: 'Forward',
+						index: 'email_index',
+						table: 'user'
+					},
+					context: 'Db',
+					operator: 'IndexScan'
+				}
+			],
+			context: 'Db',
+			operator: 'SelectProject'
+		}
+	],
+	context: 'Db',
+	operator: 'WriteOperator'
+}'''
+
+*/
+-- Setup
+DEFINE INDEX email_index ON user FIELDS email UNIQUE;
+CREATE |user:50000| RETURN NONE;
+CREATE user SET email = "bob@bob.com";
+
+UPDATE user SET name = "Bob Bobson" WHERE email = "bob@bob.com" EXPLAIN;
+```
+
+```surql title="Output"
+{
+	attributes: { form: 'UPDATE' },
+	children: [
+		{
+			attributes: { projections: '*' },
+			children: [
+				{
+					attributes: {
+						access: "= 'bob@bob.com'",
+						direction: 'Forward',
+						index: 'email_index',
+						table: 'user'
+					},
+					context: 'Db',
+					operator: 'IndexScan'
+				}
+			],
+			context: 'Db',
+			operator: 'SelectProject'
+		}
+	],
+	context: 'Db',
+	operator: 'WriteOperator'
+}
+```
+
 
 ### Index lookup on remote fields
 
@@ -858,7 +972,7 @@ For performance comparisons between storage engines and deployment modes, see th
 
 To measure performance on your own hardware and data sizes, use [crud-bench](https://github.com/surrealdb/crud-bench), the open-source tool that SurrealDB uses to test its own performance. It runs create, read, update, scan and delete workloads with a configurable number of records and concurrent clients, against an embedded datastore, a local server in Docker, or a remote deployment, and can run the same workloads against other databases for comparison.
 
-Additionally, use an on-disk storage engine to store data. From SurrealDB 4.0 that is SurrealKV (`surrealkv://`). Before 4.0, RocksDB (`rocksdb://`) was the recommended engine.
+Additionally, use an on-disk storage engine to store data. The recommended engine is SurrealKV (`surrealkv://`).
 
 ```sh
 surreal db start --log info surrealkv://path/to/mydatabase
@@ -866,11 +980,11 @@ surreal db start --log info surrealkv://path/to/mydatabase
 
 #### CPU cores and concurrent queries
 
-The server runs queries on a pool of worker threads. By default the pool has one thread for each CPU core, with a minimum of four, and the [`SURREAL_RUNTIME_WORKER_THREADS`](/docs/reference/cli/db/environment-variables) environment variable sets a different number.
+The server runs queries on a pool of worker threads. By default the pool has one thread for each CPU core, with a minimum of four, and the [`SURREAL_RUNTIME_WORKER_THREADS`](/docs/reference/server/environment-variables) environment variable sets a different number.
 
 Most of the work of one query runs on one thread, so one query at a time usually uses about one CPU core, however many cores the machine has. The server uses more cores when it receives more queries at the same time, from one connection or from many.
 
-From SurrealDB 4.0, one kind of query can use several cores on its own: a scan over many records whose `WHERE` conditions keep only a small share of them, such as a brute-force KNN search or a filter that matches one record in a hundred. The server splits such a scan into parts that worker threads read at the same time. A scan that keeps most of the records it reads stays on one thread, because reading the records takes most of its time. [`SURREAL_MORSEL_PLACES`](/docs/reference/cli/db/environment-variables) limits how many threads one query can take, and `SURREAL_MORSEL_SPLIT_PASS_PPM` sets the share of records below which a scan is split.
+One kind of query can use several cores on its own: a scan over many records whose `WHERE` conditions keep only a small share of them, such as a brute-force KNN search or a filter that matches one record in a hundred. The server splits such a scan into parts that worker threads read at the same time. A scan that keeps most of the records it reads stays on one thread, because reading the records takes most of its time. `SURREAL_MORSEL_PLACES` limits how many threads one query can take, and `SURREAL_MORSEL_SPLIT_PASS_PPM` sets the share of records below which a scan is split.
 
 Some consequences of this:
 
@@ -905,7 +1019,7 @@ When running SurrealDB within your Rust code, ensure that the asynchronous runti
 tokio = { version = "1.49.0", features = ["sync", "rt-multi-thread"] }
 ```
 
-```rs
+```rs title="Rust example"
 fn main() {
 	tokio::runtime::Builder::new_multi_thread()
     .enable_all()
