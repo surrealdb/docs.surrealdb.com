@@ -15,7 +15,7 @@ import { ColorSchemeToggle, HEADER_CONTROL_SIZE } from "~/components/ColorScheme
 import { SurrealDBLogo } from "~/components/Logo";
 import { SearchDocs } from "~/components/SearchDocs";
 import { VersionMenu } from "~/components/VersionMenu";
-import { type NavEntry, navLinksForPath, navLinksForProduct } from "./nav";
+import { type NavEntry, navLinksForPath } from "./nav";
 import { ProductSwitcherSegmented, ProductWordmark } from "./product-switcher";
 import { getProductFromPath, type ProductId } from "./products";
 import classes from "./style.module.scss";
@@ -140,20 +140,11 @@ export function RailModel({ onSelect, selected }: RailModelProps) {
  * The sections of the current product's docs, headed "Overview". For the
  * Database docs the heading also holds the version the pages show.
  */
-export interface RailOverviewProps {
-    /** The product whose sections to list, where the menu shows one other than the page's. */
-    product?: ProductId;
-    /** Leaves out the Get started row, for a menu that lists those pages itself. */
-    withoutStart?: boolean;
-}
-
-export function RailOverview({ product: shown, withoutStart }: RailOverviewProps) {
+export function RailOverview() {
     const { urlPathname } = usePageContext();
-    const product = shown ?? getProductFromPath(urlPathname);
-    const navLinks = (shown ? navLinksForProduct(shown) : navLinksForPath(urlPathname)).filter(
-        (entry) => !withoutStart || entry.label !== "Get started",
-    );
+    const navLinks = navLinksForPath(urlPathname);
     const activeHref = useActiveOverviewHref(navLinks);
+    const product = getProductFromPath(urlPathname);
 
     return (
         <Box

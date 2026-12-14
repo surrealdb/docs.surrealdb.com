@@ -1,10 +1,13 @@
-import { ActionIcon, Box, Burger, Group, Stack } from "@mantine/core";
-import { Icon, iconSearch } from "@surrealdb/ui";
-import { useState } from "react";
+import { ActionIcon, Anchor, Box, Burger, Collapse, Group, Stack } from "@mantine/core";
+import { Icon, iconChevronDown, iconSearch } from "@surrealdb/ui";
+import { useEffect, useId, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import { openDocsSearch } from "~/components/SearchDocs";
+import { VersionMenu } from "~/components/VersionMenu";
+import { docsHref, type NavSection } from "~/utils/navigation";
 import { HEADER_CONTROL_SIZE } from "../ColorSchemeToggle";
 import type { MobilePageNavigation } from "./mobile-menu";
+import { flattenMenuItems, isMenuGroup, type NavEntry, navLinksForProduct } from "./nav";
 import { getProductFromPath, type ProductId } from "./products";
 import {
     DRAWER_SIGNIN_CTA,
@@ -12,7 +15,7 @@ import {
     RailFoot,
     RailHeading,
     RailModel,
-    RailOverview,
+    useActiveOverviewHref,
 } from "./rail";
 import { SidebarSection } from "./sidebar";
 import classes from "./style.module.scss";
@@ -81,6 +84,105 @@ export interface MobileNavProps {
     pageNavigation?: MobilePageNavigation | null;
 }
 
+interface DrawerLink {
+    label: string;
+    href: string;
+}
+
+/**
+ * A section of the menu: a link to the section, and a button that opens or
+ * closes the pages under it without leaving the current page. It is open
+ * while the current page is inside it.
+ */
+function DrawerGroup({
+    entry,
+    pages,
+    active,
+}: {
+    entry: NavEntry;
+    pages: DrawerLink[];
+    active: boolean;
+}) {
+    const [opened, setOpened] = useState(active);
+    const bodyId = useId();
+
+    useEffect(() => {
+        if (active) setOpened(true);
+    }, [active]);
+
+    return (
+        <Box>
+            <Group
+                gap={0}
+                wrap="nowrap"
+                align="center"
+            >
+                <Anchor
+                    href={entry.href}
+                    underline="never"
+                    className={classes.railLink}
+                    data-active={active || undefined}
+                    aria-current={active ? "page" : undefined}
+                    flex={1}
+                >
+                    {entry.label}
+                </Anchor>
+                {pages.length > 0 && (
+                    <ActionIcon
+                        variant="transparent"
+                        className={classes.sidebarToggle}
+                        size="sm"
+                        onClick={() => setOpened((value) => !value)}
+                        aria-expanded={opened}
+                        aria-controls={bodyId}
+                        aria-label={`${opened ? "Close" : "Open"} ${entry.label}`}
+                    >
+                        <Icon
+                            path={iconChevronDown}
+                            size="sm"
+                            className={classes.sidebarChevron}
+                            data-open={opened || undefined}
+                        />
+                    </ActionIcon>
+                )}
+            </Group>
+            <Collapse
+                expanded={opened}
+                id={bodyId}
+            >
+                <Stack
+                    gap={2}
+                    className={classes.sidebarGroupBody}
+                >
+                    {pages.map((page) => (
+                        <Anchor
+                            key={page.href}
+                            href={page.href}
+                            underline="never"
+                            className={classes.railLink}
+                        >
+                            {page.label}
+                        </Anchor>
+                    ))}
+                </Stack>
+            </Collapse>
+        </Box>
+    );
+}
+
+/** The pages of a section's menu, or of Get started, as one flat list. */
+function pagesOf(entry: NavEntry, start: NavSection[] | null): DrawerLink[] {
+    if (isMenuGroup(entry)) {
+        return flattenMenuItems(entry).map((item) => ({ label: item.label, href: item.href }));
+    }
+
+    return (start ?? []).flatMap((section) =>
+        [...(section.landing ? [section.landing] : []), ...section.links]
+            .filter((link) => docsHref(link.path) !== entry.href)
+            .map((link) => ({ label: link.title, href: docsHref(link.path) })),
+    );
+}
+
 /** The rail as the menu drawer shows it below `lg`. */
 export function MobileNav({ pageNavigation }: MobileNavProps) {
     const { urlPathname } = usePageContext();
@@ -88,15 +190,13 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
     // The switch changes what the menu shows without leaving the page, so the
     // other product's sections and pages can be browsed in place.
     const [viewed, setViewed] = useState<ProductId>(current);
+    const navLinks = navLinksForProduct(viewed);
+    const activeHref = useActiveOverviewHref(viewed === current ? navLinks : []);
     const pageSections =
         viewed === current && pageNavigation && pageNavigation.navigation.length > 0
             ? pageNavigation.navigation
             : null;
-    // Get started has no row in Overview: its pages are listed below, unless
-    // the page being read is one of them and its own sidebar lists them.
-    const startSections = pageSections?.some((section) => section.title === "Get started")
-        ? null
-        : (pageNavigation?.start?.[viewed] ?? null);
+    const start = pageNavigation?.start?.[viewed] ?? null;
 
     return (
         <Stack
@@ -104,31 +204,30 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
             pb="lg"
             // The accent follows the product being viewed.
             data-product={viewed}
+            data-surreal-accent={viewed === "agent-memory" ? "memory" : "database"}
         >
             <RailModel
                 onSelect={setViewed}
                 selected={viewed}
             />
-            <RailOverview
-                product={viewed}
-                withoutStart
-            />
-            {startSections && startSections.length > 0 && (
-                <Box
-                    component="nav"
-                    aria-label="Get started"
-                >
-                    <RailHeading>Get started</RailHeading>
-                    <Stack gap="lg">
-                        {startSections.map((section) => (
-                            <SidebarSection
-                                key={section.title}
-                                section={section}
-                            />
-                        ))}
-                    </Stack>
-                </Box>
-            )}
+            <Box
+                component="nav"
+                aria-label="Sections"
+            >
+                <RailHeading action={viewed === "surrealdb" ? <VersionMenu /> : undefined}>
+                    Overview
+                </RailHeading>
+                <Stack gap={2}>
+                    {navLinks.map((entry) => (
+                        <DrawerGroup
+                            key={entry.label}
+                            entry={entry}
+                            pages={pagesOf(entry, start)}
+                            active={entry.href === activeHref}
+                        />
+                    ))}
+                </Stack>
+            </Box>
             {pageSections && (
                 <Box
                     component="nav"
