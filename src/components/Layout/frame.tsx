@@ -3,9 +3,8 @@ import { useDisclosure } from "@mantine/hooks";
 import { useEffect, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import { Footer } from "~/components/Footer";
-import type { NavSection } from "~/utils/navigation";
 import { Header, MobileNav } from "./header";
-import { PageNavigationProvider } from "./mobile-menu";
+import { type MobilePageNavigation, PageNavigationProvider } from "./mobile-menu";
 import { navLinksForPath } from "./nav";
 import { getProductFromPath } from "./products";
 import classes from "./style.module.scss";
@@ -26,7 +25,7 @@ import classes from "./style.module.scss";
  */
 export function PageFrame({ children }: { children: React.ReactNode }) {
     const [menuOpened, { toggle: toggleMenu, close: closeMenu }] = useDisclosure();
-    const [pageNavigation, setPageNavigation] = useState<NavSection[] | null>(null);
+    const [pageNavigation, setPageNavigation] = useState<MobilePageNavigation | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const { urlPathname } = usePageContext();
 
@@ -87,10 +86,7 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
                 classNames={{ content: classes.drawerContent, header: classes.drawerHeader }}
             >
                 <Box ref={menuRef}>
-                    <MobileNav
-                        navLinks={navLinks}
-                        pageNavigation={pageNavigation}
-                    />
+                    <MobileNav pageNavigation={pageNavigation} />
                 </Box>
             </Drawer>
             <PageNavigationProvider value={setPageNavigation}>{children}</PageNavigationProvider>

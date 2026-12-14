@@ -12,7 +12,7 @@ import {
     iconLangMojo,
 } from "@surrealdb/ui";
 import rustDark from "~/assets/img/icon/brand/rust-dark.svg";
-import { getProductFromPath } from "~/utils/product";
+import { getProductFromPath, type ProductId } from "~/utils/product";
 
 export interface NavItem {
     label: string;
@@ -259,8 +259,13 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                     {
                         label: "Protocols and APIs",
                         href: "/docs/reference/protocols",
+                        description: "REST, HTTP, RPC, CBOR and Postgres wire protocols.",
+                    },
+                    {
+                        label: "Server reference",
+                        href: "/docs/reference/server",
                         description:
-                            "REST, HTTP, RPC, CBOR and Postgres wire protocols, and the error format they share.",
+                            "Environment variables, errors, and what SurrealQL reports about the system.",
                     },
                 ],
             },
@@ -624,7 +629,10 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
  * Product is the only thing that varies, and the path already determines that.
  */
 export function navLinksForPath(pathname: string): NavEntry[] {
-    return getProductFromPath(pathname) === "agent-memory"
-        ? AGENT_MEMORY_NAV_LINKS
-        : SURREALDB_NAV_LINKS;
+    return navLinksForProduct(getProductFromPath(pathname));
+}
+
+/** The top navigation of a product. */
+export function navLinksForProduct(product: ProductId): NavEntry[] {
+    return product === "agent-memory" ? AGENT_MEMORY_NAV_LINKS : SURREALDB_NAV_LINKS;
 }

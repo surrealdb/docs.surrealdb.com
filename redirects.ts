@@ -1362,6 +1362,14 @@ function shortPageFoldRedirects(): Redirect[] {
             destination: "/operate/self-hosted/deployment-models#storage-engines",
             statusCode: 301,
         },
+        // Choosing a multi-tenant layout was merged into the page that explains
+        // what namespaces and databases hold, so one page answers both.
+        {
+            source: "/learn/schema-management/multi-tenancy/choosing-a-layout",
+            destination:
+                "/docs/learn/schema-management/multi-tenancy/namespace-and-database-architecture#the-three-layouts",
+            statusCode: 301,
+        },
     ];
 }
 
@@ -1663,7 +1671,25 @@ function embeddingLanguageRedirects(): Redirect[] {
     });
 }
 
+/**
+ * The environment variables, the error format and the system information moved
+ * out of the CLI, protocols and SurrealQL sections into the server reference.
+ * The by-version chart took the name of what it charts.
+ */
+function serverReferenceRedirects(): Redirect[] {
+    return [
+        ["reference/cli/db/environment-variables", "reference/server/environment-variables"],
+        ["reference/cli/db/version-history", "reference/server/environment-variables-by-version"],
+        ["reference/protocols/errors", "reference/server/errors"],
+    ].map(([from, to]) => ({
+        source: `/${from}`,
+        destination: `/${to}`,
+        statusCode: 301,
+    }));
+}
+
 const baseRedirects: Redirect[] = [
+    ...serverReferenceRedirects(),
     ...authDiscoveryRedirects(),
     ...overviewConsolidationRedirects(),
     ...timeSeriesGuideRedirects(),
@@ -1808,7 +1834,7 @@ const baseRedirects: Redirect[] = [
     },
     {
         source: "/docs/learn/querying/graphql/via-surrealist",
-        destination: "/docs/learn/querying/graphql/via-studio",
+        destination: "/docs/learn/querying/graphql/overview",
         statusCode: 301,
     },
     {
@@ -1818,12 +1844,27 @@ const baseRedirects: Redirect[] = [
     },
     {
         source: "/learn/querying/graphql/via-surrealist",
-        destination: "/learn/querying/graphql/via-studio",
+        destination: "/learn/querying/graphql/overview",
         statusCode: 301,
     },
     {
         source: "/learn/querying/surrealql/executing-queries/via-surrealist",
         destination: "/learn/querying/surrealql/executing-queries/via-studio",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/graphql/via-studio",
+        destination: "/docs/learn/querying/graphql/overview",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/surrealql/writing-surrealql",
+        destination: "/docs/learn/querying/surrealql/executing-queries",
+        statusCode: 301,
+    },
+    {
+        source: "/learn/querying/concepts-and-guides/parameterised-queries",
+        destination: "/docs/learn/querying/concepts-and-guides/parameters-in-queries",
         statusCode: 301,
     },
     ...enterpriseConsolidationRedirects(),

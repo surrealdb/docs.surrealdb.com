@@ -29,6 +29,7 @@ export const DOCUMENT_PREFIXES = [
     "/docs/parentheses/",
     "/docs/showcase/",
     "/docs/start-builder/",
+    "/docs/system-info/",
 ];
 
 /**

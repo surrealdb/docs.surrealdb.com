@@ -156,24 +156,86 @@ function hasActiveDescendant(urlPathname: string, links: NavLinkItem[]): boolean
     return false;
 }
 
+/**
+ * A page that has pages under it. Its text links to the page, and a separate
+ * button opens or closes the pages under it without leaving the current one.
+ * It is open while the current page is inside it, and stays open once the
+ * reader has opened it.
+ */
+function SidebarNavBranch({
+    link,
+    active,
+    current,
+    children,
+}: {
+    link: NavLinkItem;
+    active: boolean;
+    current: boolean;
+    children: React.ReactNode;
+}) {
+    const [opened, setOpened] = useState(current);
+    const bodyId = useId();
+    const reducedMotion = useReducedMotion();
+
+    useEffect(() => {
+        if (current) setOpened(true);
+    }, [current]);
+
+    return (
+        <Box>
+            <Group
+                gap={0}
+                wrap="nowrap"
+                align="center"
+            >
+                <NavLink
+                    className={classes.sidebarNavLink}
+                    label={link.title}
+                    href={docsHref(link.path)}
+                    aria-current={active ? "page" : undefined}
+                    active={active}
+                    py="xs"
+                    flex={1}
+                />
+                <ActionIcon
+                    variant="transparent"
+                    className={classes.sidebarToggle}
+                    size="sm"
+                    onClick={() => setOpened((value) => !value)}
+                    aria-expanded={opened}
+                    aria-controls={bodyId}
+                    aria-label={`${opened ? "Close" : "Open"} ${link.title}`}
+                >
+                    <Icon
+                        path={iconChevronDown}
+                        size="sm"
+                        className={classes.sidebarChevron}
+                        data-open={opened || undefined}
+                    />
+                </ActionIcon>
+            </Group>
+            <Collapse
+                expanded={opened}
+                id={bodyId}
+                transitionDuration={reducedMotion ? 0 : 250}
+                transitionTimingFunction="cubic-bezier(0.16, 1, 0.3, 1)"
+            >
+                <Box pl={16}>{children}</Box>
+            </Collapse>
+        </Box>
+    );
+}
+
 function SidebarNavLink({ link }: { link: NavLinkItem }) {
     const { urlPathname } = usePageContext();
     const active = normalize(urlPathname) === normalize(link.path);
 
     if (link.children?.length) {
-        const expanded = active || hasActiveDescendant(urlPathname, link.children);
-
         return (
-            <NavLink
-                className={classes.sidebarNavLink}
-                label={link.title}
-                href={docsHref(link.path)}
-                childrenOffset={16}
-                opened={expanded}
-                aria-expanded={expanded}
-                aria-current={active ? "page" : undefined}
+            <SidebarNavBranch
+                link={link}
                 active={active}
-                py="xs"
+                current={active || hasActiveDescendant(urlPathname, link.children)}
             >
                 {link.children.map((child) => (
                     <SidebarNavLink
@@ -181,7 +243,7 @@ function SidebarNavLink({ link }: { link: NavLinkItem }) {
                         link={child}
                     />
                 ))}
-            </NavLink>
+            </SidebarNavBranch>
         );
     }
 

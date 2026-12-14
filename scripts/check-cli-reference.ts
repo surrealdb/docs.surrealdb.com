@@ -37,7 +37,7 @@ import { join } from "node:path";
 import { DISTRIBUTED_STORAGE_FLAGS, HIDDEN_FLAGS, INTERNAL } from "./lib/cli-exemptions";
 
 const ROOT = join(import.meta.dir, "..");
-const ENV_PAGE = "src/content/reference/cli/db/environment-variables.mdx";
+const ENV_PAGE = "src/content/reference/server/environment-variables.mdx";
 const COMMANDS = "src/content/reference/cli/db/commands";
 
 /**

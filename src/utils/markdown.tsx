@@ -18,9 +18,12 @@ import { Edition } from "~/components/Edition";
 import { FolderCards } from "~/components/FolderCards";
 import { IconBox } from "~/components/IconBox";
 import { OptionsTable } from "~/components/OptionsTable";
+import { QueryMethods } from "~/components/QueryMethods";
+import { SdkCards } from "~/components/SdkCards";
 import { SectionCards } from "~/components/SectionCards";
 import { ShowcaseCard } from "~/components/ShowcaseCard";
 import { Since } from "~/components/Since";
+import { StatementPicker } from "~/components/StatementPicker";
 import { SurrealistMini } from "~/components/SurrealistMini";
 import { Synopsis } from "~/components/Synopsis";
 import { Tabs } from "~/components/Tabs";
@@ -341,6 +344,9 @@ export function registerMarkdownComponents(): MarkdownComponents {
     return mergeMarkdownComponents({
         AgentBanner: { component: AgentBanner, block: true },
         AgentPicker: { component: AgentPicker, block: true },
+        QueryMethods: { component: QueryMethods, block: true },
+        StatementPicker: { component: StatementPicker, block: true },
+        SdkCards: { component: SdkCards, block: true },
         AgentPrompt: { component: AgentPrompt, block: true },
         IconBox: { component: IconBox, block: true },
         Boxes: { component: Boxes, block: true, preserveNewlines: false },

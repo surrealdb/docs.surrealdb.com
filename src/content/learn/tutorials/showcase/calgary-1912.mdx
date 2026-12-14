@@ -1,0 +1,130 @@
+---
+position: 2
+title: "Getting about Calgary, 1912"
+description: "A route planner for Calgary in 1912 that uses weighted recursive graph queries in SurrealDB to find the quickest, shortest, flattest or least-changing way to travel on foot, by streetcar, by bicycle or by horse and buggy."
+---
+
+# Getting about Calgary, 1912
+
+This demo plans journeys across the centre of Calgary as it was in 1912 and 1913, when the city ran its own streetcars and most people walked. You click any street crossings on the map to add numbered stops, click a stop to remove it or drag it to move it, choose how you are travelling and what matters most, and the page draws the route with its time, distance, climb and number of streetcar boardings. The map follows the street grid of the [Calgary 1912 game](/docs/agent-memory/cookbooks/showcase), with the Canadian Pacific tracks on Ninth Avenue and the Bow River along the top.
+
+Under the controls the page shows the SurrealQL query that finds the route, and the highlighted parts of it change as you change the destination, the preference and the way of travelling. This is the quickest way to see how the weighting works.
+
+The same pair of places gives different routes for different preferences. A route that is quickest can climb the hill that a flatter route goes around, and the route with the fewest transfers can be a longer walk.
+
+SurrealDB 4.1 or later is needed to run the queries below. The page finds routes in your browser with the same weights as those queries, because the WebAssembly engine does not support weighted recursion yet. Every route it can give between the named places also matches the one SurrealDB returns for the same query, apart from the order of equally good routes.
+
+<DemoEmbed title="Getting about Calgary, 1912" height={760} pages={[{ "label": "Getting about Calgary, 1912", "src": "/docs/showcase/calgary-1912/calgary" }]} />
+
+## Things to try
+
+| To see                                    | Do this                                                                                                   |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| A route that depends on the preference    | Pick **Riverside** and **Aull Block**, choose **On foot**, then switch between **Quickest** and **Least climbing**. |
+| A streetcar journey with a transfer       | Pick **Bowness** and **Mount Royal** and choose **On foot and by streetcar**.                             |
+| A journey that continues by train         | Tick **I am continuing beyond Calgary by train** and pick any start point. The end point becomes the Canadian Pacific depot. |
+| A different way of travelling             | Keep the same two points and switch between **On foot**, **Bicycle** and **Horse and buggy**.              |
+
+## What is approximate
+
+The streetcar lines are drawn from a 1913 street map of the city and are approximate, so a stop or a street may be a block out. The speeds, the waiting time for a car, the heights and the places where the railway can be crossed are assumptions chosen to be plausible, not records. Walking is about 5 km/h, a bicycle or a horse and buggy about 12 km/h, and a streetcar about 18 km/h including its stops.
+
+## How it is built
+
+Every place is a `place` record, and each way of travelling is its own relation between places, so a query chooses a mode by naming the relations it may follow. A streetcar journey uses `board`, `ride` and `alight` relations that pass through a `platform` record for each stop on a line, which is what makes a transfer something a query can count.
+
+| Relation  | Connects                               | Fields                                        |
+| --------- | -------------------------------------- | --------------------------------------------- |
+| `walk`    | Neighbouring places                    | `metres`, `ascent`, `minutes`                 |
+| `bike`    | Neighbouring places                    | `metres`, `ascent`, `minutes`                 |
+| `cab`     | Neighbouring places                    | `metres`, `ascent`, `minutes`                 |
+| `board`   | A place to the platform of a line      | `changes`, `minutes` (the wait for a car)     |
+| `ride`    | One platform to the next on a line     | `metres`, `minutes`                           |
+| `alight`  | A platform back to its place           | `changes`, `minutes`                          |
+
+A recursive `+shortest` query finds a cheapest path to a target. A lookup marker such as `$e` names the relation followed at each step, and `+weight` turns that into a cost. This example has two routes from a depot to a library, one over a hill and one around it:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[place:hill, place:library]"
+
+*/
+CREATE place:depot, place:market, place:library, place:hill;
+RELATE place:depot->walk->place:market SET minutes = 12, ascent = 0;
+RELATE place:market->walk->place:library SET minutes = 10, ascent = 0;
+RELATE place:depot->walk->place:hill SET minutes = 6, ascent = 22;
+RELATE place:hill->walk->place:library SET minutes = 7, ascent = 0;
+
+-- Quickest: the weight is the minutes each step takes
+place:depot.{..+shortest=place:library+weight=($e.minutes)}(->($e = walk)->place);
+```
+
+```surql title="Output"
+[place:hill, place:library]
+```
+
+Changing only the weight gives the flattest route instead. Adding the minutes divided by a large number breaks ties between routes with the same climb:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[place:market, place:library]"
+
+*/
+CREATE place:depot, place:market, place:library, place:hill;
+RELATE place:depot->walk->place:market SET minutes = 12, ascent = 0;
+RELATE place:market->walk->place:library SET minutes = 10, ascent = 0;
+RELATE place:depot->walk->place:hill SET minutes = 6, ascent = 22;
+RELATE place:hill->walk->place:library SET minutes = 7, ascent = 0;
+
+-- Least climbing: the weight is the metres climbed
+place:depot.{..+shortest=place:library+weight=($e.ascent + $e.minutes / 1000)}(->($e = walk)->place);
+```
+
+```surql title="Output"
+[place:market, place:library]
+```
+
+The four preferences in the demo are four weights over the same graph:
+
+| Preference        | Weight                                  |
+| ----------------- | --------------------------------------- |
+| Shortest distance | `$e.metres`                             |
+| Quickest          | `$e.minutes`                            |
+| Fewest transfers  | `$e.changes * 30 + $e.minutes`          |
+| Least climbing    | `$e.ascent + $e.metres / 1000000`       |
+
+A transfer costs 30 minutes in the third weight, so a route avoids a boarding unless it saves more than half an hour. The choice of how you are travelling is the list of relations in the marker. A journey on foot is `->($e = walk)->?`, and a journey on foot and by streetcar is `->($e = walk, board, alight, ride)->?`.
