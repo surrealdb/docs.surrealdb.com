@@ -87,10 +87,7 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
                 classNames={{ content: classes.drawerContent, header: classes.drawerHeader }}
             >
                 <Box ref={menuRef}>
-                    <MobileNav
-                        navLinks={navLinks}
-                        pageNavigation={pageNavigation}
-                    />
+                    <MobileNav pageNavigation={pageNavigation} />
                 </Box>
             </Drawer>
             <PageNavigationProvider value={setPageNavigation}>{children}</PageNavigationProvider>

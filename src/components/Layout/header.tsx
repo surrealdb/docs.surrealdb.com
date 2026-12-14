@@ -40,9 +40,10 @@ import {
     type NavItem,
     type NavMenuBadge,
     type NavMenuGroup,
+    navLinksForProduct,
 } from "./nav";
 import { ProductSwitcherSegmented, ProductWordmark } from "./product-switcher";
-import { getProductFromPath, PRODUCTS } from "./products";
+import { getProductFromPath, PRODUCTS, type ProductId } from "./products";
 import { SidebarSection } from "./sidebar";
 import classes from "./style.module.scss";
 
@@ -738,16 +739,23 @@ export function Header({ navLinks, opened, onToggle }: HeaderProps) {
 }
 
 export interface MobileNavProps {
-    navLinks: NavEntry[];
     /** The sidebar of the page being read, shown first when there is one. */
     pageNavigation?: NavSection[] | null;
 }
 
-export function MobileNav({ navLinks, pageNavigation }: MobileNavProps) {
+export function MobileNav({ pageNavigation }: MobileNavProps) {
     const product = useCurrentProduct();
+    // The switch shows the other product's sections without leaving the menu,
+    // so a reader can pick a page there. The menu closes with a navigation, and
+    // opens on the product of the current page.
+    const [viewed, setViewed] = useState<ProductId>(product.id);
+    const navLinks = navLinksForProduct(viewed);
     const activeHref = useActiveHref(navLinks);
 
-    const pageSections = pageNavigation && pageNavigation.length > 0 ? pageNavigation : null;
+    const pageSections =
+        viewed === product.id && pageNavigation && pageNavigation.length > 0
+            ? pageNavigation
+            : null;
 
     return (
         <Stack
@@ -785,9 +793,13 @@ export function MobileNav({ navLinks, pageNavigation }: MobileNavProps) {
                     >
                         Sign in
                     </Button>
-                    {product.id === "surrealdb" && <VersionMenu />}
+                    {viewed === "surrealdb" && <VersionMenu />}
                 </Group>
-                <ProductSwitcherSegmented current={product.id} />
+                <ProductSwitcherSegmented
+                    current={product.id}
+                    selected={viewed}
+                    onSelect={setViewed}
+                />
             </Stack>
             {/* Every section of the docs comes first, below the product
                     switch, and the part this page belongs to follows. */}
