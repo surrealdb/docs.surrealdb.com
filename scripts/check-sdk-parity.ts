@@ -92,7 +92,6 @@ const KNOWN_GAPS: Record<string, Record<string, string>> = {
         swift: "Not written yet.",
     },
     "error-handling": {
-        dotnet: "Not written yet.",
         swift: "Not written yet.",
     },
     "multiple-sessions": {
