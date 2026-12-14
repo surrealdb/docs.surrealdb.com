@@ -1,0 +1,123 @@
+---
+position: 2
+title: What a transaction does not cover
+description: "The features that act outside a transaction: sequences, files in a bucket, http requests and async events. What a cancelled transaction leaves behind and why each one works that way."
+---
+
+# What a transaction does not cover
+
+A SurrealDB [transaction](/docs/learn/querying/concepts-and-guides/transactions) is ACID by default: everything it writes to the database commits together or not at all. A few features reach outside that boundary. None of them breaks the guarantee, because each one acts on something other than the database's own records, or the person who writes the query opts out of the transaction on purpose. This page lists them, gives the reason for each, and shows what a cancelled transaction leaves behind.
+
+| Feature | After a `CANCEL` or an error | Why it works this way |
+| --- | --- | --- |
+| Records, indexes, `DEFINE` statements and synchronous events | Rolled back | They are the data the transaction protects |
+| [Sequences](#sequences) | The value is used up | Every writer on every node must get a value that no one else gets |
+| [Files in a bucket](#files-in-a-bucket) | Kept | A file system or object store has no transaction for the database to roll back |
+| [`http::` requests](#requests-to-other-systems) | Already sent | The request has left the server |
+| [`ASYNC` events](#async-events) | None queued by a cancelled transaction; one that was queued runs on its own | The query's author chooses it, to keep writes fast |
+| [API handlers](#api-handlers) | The handler's own writes are rolled back | The handler is inside the transaction, so a failure undoes only its own part |
+
+## A cancelled transaction, step by step
+
+The first two statements in the transaction below take an order number from a sequence and write a receipt file. The third creates the order record. After the `CANCEL`, the record is gone, the sequence has moved on and the file exists:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = "The query was not executed due to a cancelled transaction"
+
+[[test.results]]
+error = "The query was not executed due to a cancelled transaction"
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[]"
+
+[[test.results]]
+value = "1"
+
+[[test.results]]
+value = "true"
+
+*/
+DEFINE SEQUENCE order_numbers;
+DEFINE TABLE purchase SCHEMALESS;
+DEFINE BUCKET receipts BACKEND "memory";
+
+BEGIN;
+CREATE purchase:1 SET number = sequence::nextval('order_numbers');
+f"receipts:/purchase-1.txt".put("Order received");
+CANCEL;
+
+SELECT * FROM purchase;
+//- []
+
+sequence::nextval('order_numbers');
+//- 1
+
+f"receipts:/purchase-1.txt".exists();
+//- true
+```
+
+The `CREATE` and the file write report that the transaction was cancelled, yet the file is there and the sequence returns `1` because the cancelled transaction already used `0`. The sections below cover each case.
+
+## Sequences
+
+A sequence gives every caller a number that no other caller receives, on one node or across a cluster. To do that, a value is never handed back. If a transaction takes `0` and then cancels, the next caller gets `1`, because another transaction may already have been given a later number while the first was running. Returning `0` to the pool would need every writer to coordinate with every other writer.
+
+The consequence is that a sequence can have gaps. It guarantees that numbers are unique and increasing, and it cannot guarantee that numbers 1 to 3 were all used by a committed record. Where a number must have no gaps, such as a count that has to match the records, keep it in a record that a transaction updates, and use a sequence for identifiers. [Sequences](/docs/learn/querying/concepts-and-guides/sequences) covers batch sizes and the other options.
+
+## Files in a bucket
+
+A [bucket](/docs/reference/query-language/statements/define/bucket) stores files on a disk, in object storage or in memory. Those systems keep a file the moment it is written and have no way to take part in a database transaction, so a `CANCEL` or an error cannot remove it. Deleting a file that a transaction wrote is an ordinary operation that you run yourself.
+
+The same property helps in one case. A write to a bucket is a way to keep a record of what happened, such as an audit entry, even when the surrounding transaction fails.
+
+## Requests to other systems
+
+An [`http::`](/docs/reference/query-language/functions/database-functions/http) function sends a request to a server that has no connection to the database's transaction. Once the request is sent, nothing can recall it. If the transaction cancels, the other system has still received the request. If the transaction is retried after a write conflict, [as described under write conflicts and retries](/docs/learn/querying/concepts-and-guides/transactions#write-conflicts-and-retries), the request is sent again.
+
+## Async events
+
+A normal [event](/docs/reference/query-language/statements/define/event) runs inside the transaction that triggered it, so its writes commit or roll back with everything else. An event defined with `ASYNC` is different by choice. Its author accepts that it runs later, after the transaction commits and in a transaction of its own, so that a slow event does not make the original write slow.
+
+An async event is queued in the triggering transaction. A cancelled transaction therefore queues nothing, and the event never runs. After the commit, the event runs separately:
+
+- If the event fails, the original write stays, and the event's own writes are rolled back.
+- The event can run more than once, so its side effects should be safe to repeat.
+- It sees the database as it is when it runs, which may be later than the change that triggered it.
+
+[Async events](/docs/reference/query-language/statements/define/event#async-events) lists the processing interval and the retry options.
+
+## API handlers
+
+A handler for a [`DEFINE API`](/docs/reference/query-language/statements/define/api#when-a-handler-fails) endpoint runs inside the transaction of its request, so it is covered by the transaction. A handler that fails answers with an error response and rolls back only its own writes, while the transaction around it carries on. A handler cannot open a transaction of its own, because `BEGIN` is only allowed as a top-level statement.
+
+A handler therefore cannot keep a table write after it fails. It can keep a file written to a bucket, for the reasons above.
+
+## Doing outside work safely
+
+Treat anything in the sections above as a step that you cannot undo, and place it with that in mind:
+
+- Run it after the commit, from the application or from an async event, so that it happens only for changes that stuck.
+- Make it safe to repeat, because a retried transaction or an at-least-once event runs it again. [Idempotent operations](/docs/learn/querying/concepts-and-guides/idempotent-operations) shows patterns for that.
+- Expect to clean up yourself. A cancelled transaction does not remove a file or recall a request, and a sequence value stays used.
+
+## See also
+
+- [Transaction statements in SurrealQL](/docs/reference/query-language/language-primitives/transactions)

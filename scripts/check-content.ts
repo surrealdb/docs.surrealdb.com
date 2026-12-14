@@ -27,6 +27,10 @@
  * - **alt**: an image with no alt text, which is all the `.md` endpoints serve.
  * - **since**: a `<Since>` badge anywhere but directly under a heading, directly
  *   under the frontmatter or in a table cell.
+ * - **version**: a version named in Learn, as a `<Since>` badge, a "From 4.0"
+ *   or "Before 4.0" phrase, a "(3.1+)" label, or a mention of an earlier release.
+ *   Learn describes the latest release, and Reference and the upgrade guide
+ *   carry the history.
  * - **tabs**: a group of version tabs with the older version first, or a
  *   `surrealdb-version` group whose labels the version menu cannot match.
  * - **link-once**: a link repeated in the prose of a short page, or of one
@@ -759,6 +763,45 @@ function checkMenu(file: string, lines: Line[]) {
  * Previous and Next, so a link to it adds nothing, and a list that holds only
  * such links is removed.
  */
+/** Phrases that name another release in a Learn page. */
+const VERSION_PHRASES: [RegExp, string][] = [
+    [/<Since\b/, "a `<Since>` badge"],
+    [
+        /\b(?:from|before|since|prior to|until)\s+(?:SurrealDB\s+|version\s+)?v?\d+\.\d+/i,
+        "a phrase that dates the feature",
+    ],
+    [/\bv?\d+\.\d+(?:\.\d+)?\+(?![\w])/, "a version with a plus sign"],
+    [/(?<!run )\b(?:in|on)\s+(?:SurrealDB\s+)?v?[234]\.(?:x|\d+)\b/i, "a named release"],
+    [
+        /\b(?:earlier|older|previous|prior)\s+(?:versions?|releases?)\b(?! of)/i,
+        "an earlier release",
+    ],
+    [/SurrealDB\s+\d+\.\d+(?:\.\d+)?\s+and\s+later/i, "a version range"],
+];
+
+/**
+ * Learn describes the latest release. A version named there belongs in
+ * Reference, or in the upgrade guide when it is a migration. A line that links to
+ * the upgrade guide is the pointer to it, so it is left alone.
+ */
+function checkVersions(file: string, lines: Line[]) {
+    if (!/^src\/content\/learn\//.test(file)) return;
+    for (const l of lines) {
+        if (l.kind !== "prose" || l.text.includes("/docs/operate/upgrading")) continue;
+        const text = mask(l.text);
+        for (const [pattern, what] of VERSION_PHRASES) {
+            if (!pattern.test(text)) continue;
+            report(
+                file,
+                l.number,
+                "version",
+                `Learn describes the latest release, but this line has ${what}. Move the version to the Reference page for the feature, or to the upgrade guide for a migration, and state the current behaviour here.`,
+            );
+            break;
+        }
+    }
+}
+
 function checkSeeAlso(file: string, lines: Line[]) {
     if (!/^src\/content\/(?:learn|integrate|operate)\//.test(file)) return;
     const prose = lines.filter((l) => l.kind === "prose");
@@ -831,6 +874,7 @@ for (const file of files) {
     checkComponents(file, lines);
     checkMenu(file, lines);
     checkSeeAlso(file, lines);
+    checkVersions(file, lines);
 }
 
 findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);

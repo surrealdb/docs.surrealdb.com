@@ -1,0 +1,895 @@
+---
+position: 14
+title: Build a word lookup for a language learner
+description: "Store each word of a German text as a record, link every inflected form to its dictionary form with a record reference, and search the lines of a play for every form of a clicked word, with roots, English meanings and Wiktionary links."
+---
+
+This tutorial builds the lookup behind a reading app for someone who is learning German. A reader selects a word in a text, and the app shows its dictionary form, its English meanings and a link to its Wiktionary entry. It also lists the other lines of the text that use the same word in any of its forms. Each word is a record, and each inflected form holds a reference to its dictionary form. The tutorial is for readers who know basic SurrealQL, and its text is Goethe's *Faust*.
+
+When you finish, you will have a function that returns the root, the English meanings and a Wiktionary link for each word of a selection, and a function that returns every line of a text that uses a word or any other form of it. You will also have run both on the whole of *Faust*, Part I.
+
+The passage below is the opening monologue of *Faust* (lines 362 to 373). Select a word to see its dictionary form, its meanings, a Wiktionary link, and the other lines of the whole play that use any form of the same word. The results were produced by the functions built on this page, run on the full text and saved with the page.
+
+<DemoEmbed title="Word lookup" height={620} pages={[{ "label": "Word lookup", "src": "/docs/showcase/word-lookup/word-lookup" }]} />
+
+## Why words are records
+
+A [full-text index](/docs/learn/data-models/full-text-search/overview) matches the tokens that an analyzer produces, and a stemming filter cuts each token to a stem. A stem is a search key and not a dictionary form. The German stemmer gives the same stem for some forms of a verb and a different one for others:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['schwieg', 'schweig', 'schwieg']"
+
+*/
+DEFINE ANALYZER stems TOKENIZERS blank FILTERS lowercase, snowball(german);
+
+search::analyze('stems', 'schwieg schweigen schwiegen');
+```
+
+```surql title="Output"
+['schwieg', 'schweig', 'schwieg']
+```
+
+The infinitive `schweigen` and its past tense `schwieg` get different stems, so a search for one form never finds the other. A search on the literal text has the same limit. A dictionary links the forms, and the entry for the dictionary form holds what a learner wants: the meanings and the conjugation table. Storing each word as a record gives the dictionary a place to live. A form names its root in a field, and a [record reference](/docs/reference/query-language/language-primitives/record-references) makes that link searchable in both directions.
+
+| Part                                 | Stored as                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------ |
+| A word in a language                 | A record in a table named after the language, such as `de:schwieg` or `en:he`        |
+| The root of an inflected form        | A `root` field on the form, such as `[de:schweigen]` on `de:schwieg`                 |
+| The English meaning of a root        | A `means` field on the dictionary form, such as `[en:be]` on `de:sein`               |
+| A line of a text                     | A `line` record whose `words` field is computed from its body                        |
+| The translation of a whole selection | A cached record keyed by the language and the selected text                          |
+
+This demo requires the [Surreal CLI](/docs/reference/cli) to run the whole play at the end. The numbered steps run in the browser or in any SurrealQL shell.
+
+## 1. Define the word tables
+
+Each language gets a table, and the table name is the language code. A line gets an analyzer named after the same code, so that a function can pick the right one from the language of the line.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE ANALYZER lang_de TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE ANALYZER lang_en TOKENIZERS blank, punct FILTERS lowercase;
+
+DEFINE TABLE en SCHEMAFULL;
+DEFINE FIELD pos ON en TYPE option<string>;
+
+DEFINE TABLE de SCHEMAFULL;
+DEFINE FIELD headword ON de TYPE option<string>;
+DEFINE FIELD pos ON de TYPE option<string>;
+DEFINE FIELD form ON de TYPE option<string>;
+DEFINE FIELD root ON de TYPE option<array<record<de>>> REFERENCE;
+DEFINE FIELD means ON de TYPE option<array<record<en>>> REFERENCE;
+```
+
+The analyzers only lowercase the tokens, because a stemming filter would remove the endings that distinguish one form from another. The `headword` field holds the written form of a dictionary entry, with the capital letter of a noun, because a Wiktionary address needs it and a record key is lowercase. The `root` field is an array because a form can have more than one root: `im` is `in` and `dem`. Both `root` and `means` are `REFERENCE` fields, so SurrealDB keeps a backlink from each target to the records that point at it. A backlink reads only from a table that exists, which is why the `en` table is defined here even though its records carry no fields yet.
+
+## 2. Add dictionary entries
+
+A dictionary form carries its meanings. An inflected form carries its root and a description of the form, and takes its meanings from the root. A word that is its own dictionary form, such as `de:ich`, has no root.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[de:stehen]"
+
+*/
+-- Setup from the example above
+DEFINE ANALYZER lang_de TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE ANALYZER lang_en TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE TABLE en SCHEMAFULL;
+DEFINE FIELD pos ON en TYPE option<string>;
+DEFINE TABLE de SCHEMAFULL;
+DEFINE FIELD headword ON de TYPE option<string>;
+DEFINE FIELD pos ON de TYPE option<string>;
+DEFINE FIELD form ON de TYPE option<string>;
+DEFINE FIELD root ON de TYPE option<array<record<de>>> REFERENCE;
+DEFINE FIELD means ON de TYPE option<array<record<en>>> REFERENCE;
+
+CREATE de:sein SET headword = 'sein', pos = 'verb', means = [en:`to be`];
+CREATE de:bin SET form = 'present, 1st person singular', root = [de:sein];
+CREATE de:ist SET form = 'present, 3rd person singular', root = [de:sein];
+CREATE de:klug SET headword = 'klug', pos = 'adjective', means = [en:clever, en:wise];
+CREATE de:stehen SET headword = 'stehen', pos = 'verb', means = [en:stand];
+CREATE de:steh SET form = 'present, 1st person singular', root = [de:stehen];
+CREATE de:ich SET headword = 'ich', pos = 'pronoun', means = [en:I];
+CREATE de:arm SET headword = 'arm', pos = 'adjective', means = [en:poor];
+CREATE de:armer SET form = 'nominative masculine, weak', root = [de:arm];
+CREATE de:tor SET headword = 'Tor', pos = 'noun', means = [en:fool];
+
+de:steh.root;
+```
+
+```surql title="Output"
+[de:stehen]
+```
+
+The English words are records of the `en` table too, so `en:clever` and ``en:`to be` `` are values you can search from. An English record does not have to exist before a `means` field names it.
+
+## 3. Turn lines into word records
+
+A line holds its language and its body. Its `words` field is computed from the body each time the line is written, so the words stay correct when the body changes. A record ID can be an array, and `line:['faust', 366]` is line 366 of the work `faust`, so the lines of a work sort in reading order.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[de:da, de:steh, de:ich, de:nun, de:armer, de:tor]"
+
+*/
+-- Setup from the example above
+DEFINE ANALYZER lang_de TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE ANALYZER lang_en TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE TABLE en SCHEMAFULL;
+DEFINE FIELD pos ON en TYPE option<string>;
+DEFINE TABLE de SCHEMAFULL;
+DEFINE FIELD headword ON de TYPE option<string>;
+DEFINE FIELD pos ON de TYPE option<string>;
+DEFINE FIELD form ON de TYPE option<string>;
+DEFINE FIELD root ON de TYPE option<array<record<de>>> REFERENCE;
+DEFINE FIELD means ON de TYPE option<array<record<en>>> REFERENCE;
+
+DEFINE TABLE line SCHEMAFULL;
+DEFINE FIELD lang ON line TYPE 'en' | 'de';
+DEFINE FIELD speaker ON line TYPE option<string>;
+DEFINE FIELD body ON line TYPE string;
+DEFINE FIELD words ON line TYPE array<record<en | de>> REFERENCE VALUE
+	array::distinct(
+		search::analyze('lang_' + $this.lang, $this.body)
+			.filter(|$t| $t.is_alpha())
+			.map(|$t| type::record($this.lang, $t))
+	);
+
+CREATE line:['faust', 366] SET lang = 'de', speaker = 'Faust', body = 'Da steh ich nun, ich armer Tor!';
+
+line:['faust', 366].words;
+```
+
+```surql title="Output"
+[de:da, de:steh, de:ich, de:nun, de:armer, de:tor]
+```
+
+Three parts of the `VALUE` expression do the work:
+
+- **`search::analyze()`** runs the analyzer for the line's language, and `'lang_' + $this.lang` picks it.
+- **`.filter(|$t| $t.is_alpha())`** drops the punctuation, which the `punct` tokenizer keeps as tokens of their own.
+- **`type::record($this.lang, $t)`** turns each token into a record ID in the table of the language. A word needs no record of its own to be named here, and `de:da` is in the list although this dictionary has no entry for it.
+
+Because the field is a `REFERENCE`, every word now has a backlink to the lines that contain it.
+
+## 4. Look up a selection
+
+A function turns a selection into the data for the app. For each word it returns the roots, the English meanings of the roots (or of the word itself when it has no root), and a Wiktionary link for each head word. A word that is missing from the dictionary still comes back with a link, so the reader can look it up by hand.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		english: [en:I],
+		root: [],
+		wiktionary: ['https://en.wiktionary.org/wiki/ich#German'],
+		word: de:ich
+	},
+	{
+		english: [en:poor],
+		root: [de:arm],
+		wiktionary: ['https://en.wiktionary.org/wiki/arm#German'],
+		word: de:armer
+	},
+	{
+		english: [en:fool],
+		root: [],
+		wiktionary: ['https://en.wiktionary.org/wiki/Tor#German'],
+		word: de:tor
+	}
+]'''
+
+*/
+-- Setup from the example above
+DEFINE ANALYZER lang_de TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE ANALYZER lang_en TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE TABLE en SCHEMAFULL;
+DEFINE FIELD pos ON en TYPE option<string>;
+DEFINE TABLE de SCHEMAFULL;
+DEFINE FIELD headword ON de TYPE option<string>;
+DEFINE FIELD pos ON de TYPE option<string>;
+DEFINE FIELD form ON de TYPE option<string>;
+DEFINE FIELD root ON de TYPE option<array<record<de>>> REFERENCE;
+DEFINE FIELD means ON de TYPE option<array<record<en>>> REFERENCE;
+CREATE de:ich SET headword = 'ich', pos = 'pronoun', means = [en:I];
+CREATE de:arm SET headword = 'arm', pos = 'adjective', means = [en:poor];
+CREATE de:armer SET form = 'nominative masculine, weak', root = [de:arm];
+CREATE de:tor SET headword = 'Tor', pos = 'noun', means = [en:fool];
+
+DEFINE TABLE language SCHEMAFULL;
+DEFINE FIELD name ON language TYPE string;
+CREATE language:de SET name = 'German';
+
+DEFINE FUNCTION fn::lookup($lang: string, $selection: string) -> array<object> {
+	LET $name = type::record('language', $lang).name;
+	RETURN search::analyze('lang_' + $lang, $selection)
+		.filter(|$t| $t.is_alpha())
+		.map(|$t| {
+			LET $word = type::record($lang, $t);
+			LET $roots = $word.root ?? [];
+			LET $heads = IF $roots.len() > 0 { $roots } ELSE { [$word] };
+			RETURN {
+				word: $word,
+				root: $roots,
+				english: array::distinct(array::flatten($heads.map(|$h| $h.means ?? []))),
+				wiktionary: $heads.map(|$h| 'https://en.wiktionary.org/wiki/' + ($h.headword ?? record::id($h)) + '#' + $name)
+			};
+		});
+};
+
+fn::lookup('de', 'ich armer Tor');
+```
+
+```surql title="Output"
+[
+	{
+		english: [en:I],
+		root: [],
+		wiktionary: ['https://en.wiktionary.org/wiki/ich#German'],
+		word: de:ich
+	},
+	{
+		english: [en:poor],
+		root: [de:arm],
+		wiktionary: ['https://en.wiktionary.org/wiki/arm#German'],
+		word: de:armer
+	},
+	{
+		english: [en:fool],
+		root: [],
+		wiktionary: ['https://en.wiktionary.org/wiki/Tor#German'],
+		word: de:tor
+	}
+]
+```
+
+`armer` shows `arm` as its root, and the Wiktionary link points at the entry for `arm`, the page that holds the meanings and the declension. `ich` and `tor` are dictionary forms, so their links point at themselves, and the link for `tor` uses the headword `Tor` with its capital letter.
+
+## 5. Find the other lines that use a word
+
+A reading app lets a reader see more examples of a word in the same text. A search on the literal text finds only the form that was clicked. A search through the dictionary starts from the root, collects every form that points at it, and returns the lines that contain any of those forms.
+
+The function has three steps. It finds the root of the clicked word, or the word itself when it has none. It reads the backlinks of the root to get every form with that root. Then it reads the backlinks of each form to get the lines.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		body: 'Und bin so klug als wie zuvor;',
+		matched: [de:bin],
+		n: 367,
+		speaker: 'Faust'
+	},
+	{
+		body: 'Ich bin es, bin Faust, bin deinesgleichen!',
+		matched: [de:bin],
+		n: 515,
+		speaker: 'Faust'
+	},
+	{
+		body: 'Ist es Schatten? ist es Wirklichkeit?',
+		matched: [de:ist],
+		n: 1283,
+		speaker: 'Faust'
+	}
+]'''
+
+*/
+-- Setup from the example above
+DEFINE ANALYZER lang_de TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE ANALYZER lang_en TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE TABLE en SCHEMAFULL;
+DEFINE FIELD pos ON en TYPE option<string>;
+DEFINE TABLE de SCHEMAFULL;
+DEFINE FIELD headword ON de TYPE option<string>;
+DEFINE FIELD pos ON de TYPE option<string>;
+DEFINE FIELD form ON de TYPE option<string>;
+DEFINE FIELD root ON de TYPE option<array<record<de>>> REFERENCE;
+DEFINE FIELD means ON de TYPE option<array<record<en>>> REFERENCE;
+CREATE de:sein SET headword = 'sein', pos = 'verb', means = [en:`to be`];
+CREATE de:bin SET form = 'present, 1st person singular', root = [de:sein];
+CREATE de:ist SET form = 'present, 3rd person singular', root = [de:sein];
+DEFINE TABLE line SCHEMAFULL;
+DEFINE FIELD lang ON line TYPE 'en' | 'de';
+DEFINE FIELD speaker ON line TYPE option<string>;
+DEFINE FIELD body ON line TYPE string;
+DEFINE FIELD words ON line TYPE array<record<en | de>> REFERENCE VALUE
+	array::distinct(
+		search::analyze('lang_' + $this.lang, $this.body)
+			.filter(|$t| $t.is_alpha())
+			.map(|$t| type::record($this.lang, $t))
+	);
+CREATE line:['faust', 366] SET lang = 'de', speaker = 'Faust', body = 'Da steh ich nun, ich armer Tor!';
+CREATE line:['faust', 367] SET lang = 'de', speaker = 'Faust', body = 'Und bin so klug als wie zuvor;';
+CREATE line:['faust', 515] SET lang = 'de', speaker = 'Faust', body = 'Ich bin es, bin Faust, bin deinesgleichen!';
+CREATE line:['faust', 1283] SET lang = 'de', speaker = 'Faust', body = 'Ist es Schatten? ist es Wirklichkeit?';
+
+DEFINE FUNCTION fn::same_word($word: string) -> array<object> {
+	LET $start = type::record('de', string::lowercase($word));
+	LET $roots = $start.root ?? [$start];
+	LET $forms = array::distinct(array::concat($roots, array::flatten($roots.map(|$r| $r<~(de FIELD root)))));
+	LET $lines = array::distinct(array::flatten($forms.map(|$f| $f<~line)));
+	RETURN SELECT record::id(id)[1] AS n, speaker, body, words.filter(|$w| $w IN $forms) AS matched FROM $lines ORDER BY id;
+};
+
+fn::same_word('ist');
+```
+
+```surql title="Output"
+[
+	{
+		body: 'Und bin so klug als wie zuvor;',
+		matched: [de:bin],
+		n: 367,
+		speaker: 'Faust'
+	},
+	{
+		body: 'Ich bin es, bin Faust, bin deinesgleichen!',
+		matched: [de:bin],
+		n: 515,
+		speaker: 'Faust'
+	},
+	{
+		body: 'Ist es Schatten? ist es Wirklichkeit?',
+		matched: [de:ist],
+		n: 1283,
+		speaker: 'Faust'
+	}
+]
+```
+
+A click on `ist` returns the line that contains `ist` and the two lines that contain `bin`, because both forms have the root `sein`. The `matched` field names the forms that were found in each line, so the app can highlight them. The backlink `$r<~(de FIELD root)` names the field because a record can be referenced through more than one field.
+
+## 6. Search in both directions
+
+The `<~` operator reads a backlink: `de:sein<~de` is the `de` records that hold a reference to `de:sein`. The same operator answers the questions the app asks of the dictionary, and tells you how much of a line the dictionary covers.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[de:bin, de:ist]"
+
+[[test.results]]
+value = "[de:klug]"
+
+[[test.results]]
+value = "['da', 'nun']"
+
+*/
+-- Setup from the example above
+DEFINE ANALYZER lang_de TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE ANALYZER lang_en TOKENIZERS blank, punct FILTERS lowercase;
+DEFINE TABLE en SCHEMAFULL;
+DEFINE FIELD pos ON en TYPE option<string>;
+DEFINE TABLE de SCHEMAFULL;
+DEFINE FIELD headword ON de TYPE option<string>;
+DEFINE FIELD pos ON de TYPE option<string>;
+DEFINE FIELD form ON de TYPE option<string>;
+DEFINE FIELD root ON de TYPE option<array<record<de>>> REFERENCE;
+DEFINE FIELD means ON de TYPE option<array<record<en>>> REFERENCE;
+CREATE de:sein SET headword = 'sein', pos = 'verb', means = [en:`to be`];
+CREATE de:bin SET form = 'present, 1st person singular', root = [de:sein];
+CREATE de:ist SET form = 'present, 3rd person singular', root = [de:sein];
+CREATE de:klug SET headword = 'klug', pos = 'adjective', means = [en:clever, en:wise];
+CREATE de:stehen SET headword = 'stehen', pos = 'verb', means = [en:stand];
+CREATE de:steh SET form = 'present, 1st person singular', root = [de:stehen];
+CREATE de:ich SET headword = 'ich', pos = 'pronoun', means = [en:I];
+CREATE de:arm SET headword = 'arm', pos = 'adjective', means = [en:poor];
+CREATE de:armer SET form = 'nominative masculine, weak', root = [de:arm];
+CREATE de:tor SET headword = 'Tor', pos = 'noun', means = [en:fool];
+DEFINE TABLE line SCHEMAFULL;
+DEFINE FIELD lang ON line TYPE 'en' | 'de';
+DEFINE FIELD speaker ON line TYPE option<string>;
+DEFINE FIELD body ON line TYPE string;
+DEFINE FIELD words ON line TYPE array<record<en | de>> REFERENCE VALUE
+	array::distinct(
+		search::analyze('lang_' + $this.lang, $this.body)
+			.filter(|$t| $t.is_alpha())
+			.map(|$t| type::record($this.lang, $t))
+	);
+CREATE line:['faust', 366] SET lang = 'de', speaker = 'Faust', body = 'Da steh ich nun, ich armer Tor!';
+
+-- Every known form of a verb
+de:sein<~de;
+//- [de:bin, de:ist]
+
+-- The German words that mean "clever"
+en:clever<~de;
+//- [de:klug]
+
+-- The words of a line that have no dictionary record
+line:['faust', 366].words.filter(|$w| !record::exists($w)).map(|$w| record::id($w));
+//- ['da', 'nun']
+```
+
+## 7. Add a translation of the whole selection
+
+A word-by-word lookup cannot translate `Es möchte kein Hund so länger leben` as a sentence, because the meaning of a phrase depends on the words around it. A language model can translate the whole selection. The application asks the model once for each selection and stores the answer, so the same selection costs one model call however often readers choose it.
+
+The cache is a table keyed by the language and the selected text. An array record ID keeps both in the key, so a lookup needs no query:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+match = "$result = 'I, poor fool' OR $error = 'I, poor fool'"
+
+*/
+DEFINE TABLE translation SCHEMAFULL;
+DEFINE FIELD result ON translation TYPE string;
+
+CREATE translation:['de', 'ich armer Tor'] SET result = 'I, poor fool';
+
+translation:['de', 'ich armer Tor'].result;
+```
+
+```surql title="Output"
+'I, poor fool'
+```
+
+On a click, the application reads the record for the selection. When it is missing, the application sends the selection to the model, optionally with the output of `fn::lookup()` as context, and creates the record. The application makes the model call.
+
+## Run it on the whole play
+
+Three files hold the whole of *Faust*, Part I:
+
+| File                                                                            | Holds                                                                          | Size   |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------ |
+| [schema.surql](https://surrealdb.com/docs/language-lookup/schema.surql)         | The tables, the analyzers and the two functions from this page                 | 3 KB   |
+| [dictionary.surql](https://surrealdb.com/docs/language-lookup/dictionary.surql) | 6,166 dictionary entries: 2,951 forms with their roots and 3,599 with meanings | 620 KB |
+| [faust.surql](https://surrealdb.com/docs/language-lookup/faust.surql)           | 4,934 lines, each with its scene and speaker                                   | 700 KB |
+
+Each file stays below the 1 MiB that the `/sql` endpoint accepts by default (see the [`SURREAL_HTTP_MAX_SQL_BODY_SIZE`](/docs/reference/server/environment-variables) setting), so they load one after another.
+
+1. Start SurrealDB in memory:
+
+	```bash
+	surreal db start memory --user root --pass secret
+	```
+
+2. In a second terminal, download each file and send it to the `/sql` endpoint, in this order:
+
+	```bash
+	for f in schema dictionary faust; do
+		curl -sO https://surrealdb.com/docs/language-lookup/$f.surql
+		curl -s -X POST http://localhost:8000/sql -u root:secret -H 'Accept: application/json' -H 'surreal-ns: demo' -H 'surreal-db: lookup' --data-binary @$f.surql -o /dev/null
+	done
+	```
+
+	Use the `/sql` endpoint and not `surreal db import`. An import skips field processing, so the `words` field of each line would not be computed. The whole load takes a few seconds.
+
+3. Open a SurrealQL shell on the same database:
+
+	```bash
+	surreal db sql --endpoint http://localhost:8000 --username root --password secret --namespace demo --database lookup
+	```
+
+A reader who clicks `schwieg` in Gretchen's account of her baby sister gets the other forms of `schweigen` from the whole play:
+
+```surql notest
+fn::same_word('schwieg');
+```
+
+```surql title="Output"
+[
+	{
+		body: 'Bald, wenn es nicht schwieg, vom Bett aufstehen',
+		matched: [de:schwieg],
+		n: 3326,
+		speaker: 'Margarete'
+	},
+	{
+		body: 'Es schweigt der Wind, es flieht der Stern,',
+		matched: [de:schweigt],
+		n: 4259,
+		speaker: 'Beide Chöre'
+	}
+]
+```
+
+The second line uses `schweigt`, a form that a search for the literal text `schwieg` does not find. A word that the play uses often shows the effect more strongly. The count of lines for `gehen` includes every line with `geht`, `ging`, `gehe` and the other forms that have the root `gehen`:
+
+```surql notest
+fn::same_word('gehen').len();
+//- 112
+```
+
+## Where the model strains
+
+- **Words that split:** `Bilde mir nicht ein` contains the separable verb `einbilden`, but `bilde` and `ein` are separate tokens. The dictionary links `bilde` to `bilden`, and a click does not offer `einbilden`. A language model could find the pairs in a line.
+- **Contractions:** `im` has two roots, `in` and `der`, which is the case the `root` array is for.
+- **One form for several words:** `weiß` is a form of `wissen` in `ich weiß`, and an adjective meaning "white". The lookup offers the roots, and the translation of the whole selection resolves which one the line uses.
+- **Capital letters:** the analyzer lowercases every token, so the noun `Essen` and the verb `essen` share one record, and the `headword` holds the first of them. A search for a word finds both.
+- **Coverage and ranking:** 5,199 of the 6,067 distinct word forms in the play have a record, which covers 96.6% of the words in the text. The forms without a record are mostly names, Latin and rare compounds. Where Wiktionary gives several roots for a form, the file keeps the two that most forms in the play share, and the meanings come in the order Wiktionary lists them.
+
+## Data and text
+
+The text is Goethe's *Faust. Der Tragödie erster Teil*, from the [Project Gutenberg edition](https://www.gutenberg.org/ebooks/2229), which is in the public domain. The spelling is modernised for this page: `ß` after a short vowel is written `ss`, shortened forms are written out (`ew’ge` as `ewige` and `wir’s` as `wir es`), and old forms such as `zehen` and `geschehn` are updated.
+
+The roots and the English meanings come from [Wiktionary](https://en.wiktionary.org/), through the [Wiktextract](https://github.com/tatuylonen/wiktextract) extraction published at [kaikki.org](https://kaikki.org/). Wiktionary's text is available under the Creative Commons Attribution-ShareAlike licence, so the dictionary file carries the same licence. About thirty very common words, such as `sein`, `es` and `auf`, have meanings written by hand, because their first Wiktionary senses describe grammar and not meaning.
+
+## How this differs from an index
+
+The `words` field and its backlinks are an inverted index in the usual sense: a mapping from each word to the records that contain it, kept up to date as records are written. It differs from [`DEFINE INDEX`](/docs/reference/query-language/statements/define/indexes) in four ways:
+
+| Aspect         | Records and references                                                     | `DEFINE INDEX ... FULLTEXT`                                         |
+| -------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Use in a query | You write the lookup yourself, as `word<~line`                             | The query planner uses the index for a `WHERE` condition with `@@`  |
+| Ranking        | None. Store a count on a relation if you need one                          | BM25 scores and highlighting                                        |
+| Visible data   | Each word is a record with fields, relations and permissions of its own    | The index is internal and has no records to read                    |
+| Storage        | The `words` array is stored on every line, plus one backlink for each word | Postings are stored outside the record                              |
+
+Use the records when the words are data in their own right, as in a dictionary, where a word has a root, meanings and a language. Use an index when the task is to find and rank text that matches a phrase. The two combine, and a line can have a full-text index for searching its body and a `words` field for its dictionary links.
+
+## See also
+
+- [Analyzers and tokenizers](/docs/learn/data-models/full-text-search/analyzers-and-tokenizers) explains the filters used by `lang_de`, including `snowball`.
+- The [`search` functions](/docs/reference/query-language/functions/database-functions/search) reference documents `search::analyze()`.
