@@ -12,6 +12,9 @@ import { join } from "node:path";
 import matter from "gray-matter";
 import { RecordId } from "surrealdb";
 import { AGENTS } from "../../src/utils/agents";
+import { QUERY_METHODS } from "../../src/utils/query-methods";
+import { SDKS } from "../../src/utils/sdks";
+import { PICKER_STATEMENTS } from "../../src/utils/statement-picker";
 import { connectDb } from "../src/db";
 import { buildSlug, buildUrl, CONTENT_DIR, discoverCollections, walkMarkdown } from "./crawler";
 
@@ -25,6 +28,16 @@ import { buildSlug, buildUrl, CONTENT_DIR, discoverCollections, walkMarkdown } f
  */
 const COMPONENT_LINKS: { tag: string; targets: () => string[] }[] = [
     { tag: "<AgentPicker", targets: () => AGENTS.map((a) => `/docs/agents/${a.id}`) },
+    { tag: "<SdkCards", targets: () => SDKS.map((sdk) => sdk.href) },
+    {
+        tag: "<QueryMethods",
+        targets: () =>
+            QUERY_METHODS.map((method) => method.href).filter((href) => href.startsWith("/docs")),
+    },
+    {
+        tag: "<StatementPicker",
+        targets: () => Object.values(PICKER_STATEMENTS).map((statement) => statement.href),
+    },
     {
         tag: "<AgentBanner",
         targets: () => ["/docs/agents", ...AGENTS.map((a) => `/docs/agents/${a.id}`)],

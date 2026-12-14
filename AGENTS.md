@@ -29,7 +29,7 @@ bun run check:rust-snippets # type-check the Rust SDK examples against the SDK
 bun run check:php-snippets # analyse the PHP SDK examples against the SDK
 ```
 
-Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
+Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one, and a `See also` link to a page in the same section), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
 
 The [README](README.md) lists every `bun run` command, what CI runs, and what makes each job fail. A change that adds, removes or renames a script in `package.json`, changes a CI workflow, or changes a step a contributor follows also updates the README, in the same change.
 
@@ -190,6 +190,7 @@ meaning has to be memorised, not about verbs that take a particle.
 Two rules the tables cannot express:
 
 - **Do not use a physical-action verb metaphorically.** Write "use X when…", not "reach for X when…".
+- **Do not give software wants or beliefs.** Write "a query uses a capability", "the API takes the month first" and "read security before an application that holds user data goes live", not "a query wants to use", "the API wants" or "anything that holds user data wants security". Technical verbs such as `rejects` and `expects` are fine, because they describe what the software checks.
 - **Do not trade one tic for another.** `worth X-ing` is what tends to appear once bare imperatives are removed, turning "Look at the values" into "The values are worth a look". Both are avoidable: "The values here are strings, a number, an array and a date."
 
 None of this asks for formal or robotic prose. Ordinary, concise English with
@@ -352,6 +353,27 @@ the most specialised, so a reader who stops early has read what they are most
 likely to need. The opening paragraph, `Requirements` and syntax stay at the
 top, and `See also` or related-pages lists stay at the end.
 
+A page that does not teach a concept, such as a hub, an index or an overview,
+has no difficulty to climb, so its sections go in order of how directly they
+answer the page's own question. The test for each heading is whether "this is
+part of <the page's title>" is true. A section for which it is false is about
+a different subject, such as the other products on a section hub: it goes last,
+under `## Related sections` on a hub, and under `## See also` on any other
+page. The same test catches an off-topic section in the middle of a guide or
+reference page, such as a "Coming from X" note ahead of the sections every
+reader needs. A section that gives the route for a reader with a task, such as
+where to start, is the page's task menu and stays directly under the opening
+paragraph. A decision at the end that recaps the sections above it, such as a
+table of when to use each mode, depends on them and stays after them. A choice
+between this page's route and another one, such as "When to use MCP or the SDK
+instead", is about a different subject and goes last.
+
+**Next steps.** A `## Next steps` section is for a different task that follows from the page: install, then connect, then sign in. A list of related reading is `## See also`, and a list of the page's own children is the task menu under the opening paragraph. A concept page needs neither at its foot, because Previous and Next and the sidebar already lead on, and a link the body already made is not repeated.
+
+**See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
+
+In Learn, Integrate and Operate, a `## See also` list never links a page in the same section, meaning the same folder. The sidebar and Previous and Next already lead there, so such a link points at a page the reader reaches anyway. What a See also is for is the page in another part of the docs, such as the reference for a clause that a guide has explained. When removing the same-section links leaves none, the page has no See also. `bun run check:content` warns about each such link.
+
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
 are on a version that has it. A new feature that is now the recommended way to
@@ -366,6 +388,46 @@ stays beside the section it qualifies, however far down that section sits.
 
 Reordering breaks no links, because anchors come from heading text, but check
 each moved section for references to content that is no longer above it.
+
+**Learn describes the latest release only.** A page under `learn/` teaches
+the current version and names no other. It has no `<Since>` badge, no "From
+SurrealDB 4.0, …" or "Before 4.0, …" sentence, no "(3.1+)" in a heading or a
+table cell, no version tab group and no workaround for an older release. A
+reader on an older version finds that in Reference, and a reader moving between
+versions finds it in the upgrade guide. A page that needs a minimum release states it once as
+a prerequisite ("SurrealDB 4.0 or later").
+
+When a mention of another version turns up in Learn, the fact moves before the
+words leave:
+
+1. Find the Reference page that documents the feature: the statement, clause,
+   function, flag or protocol page. If it already gives the version, in a
+   `<Since>` badge, a sentence or a note, delete the mention from Learn.
+2. If it does not, write the fact there first, in the form this guide gives for
+   Reference: a badge under the heading for a feature or section, a plain
+   sentence for part of a section, and a `> [!NOTE]` that starts "Before
+   SurrealDB X.Y, …" for old behaviour that a reader on that release still sees.
+   Check the version against the engine tags (`git tag --contains` in
+   `~/surrealdb`) or a release binary, and run the example if it changed.
+3. If the change is a migration, such as a rename, a removed feature or a rule
+   that now rejects what used to work, it belongs in the
+   [3.x to 4.x upgrade guide](src/content/operate/upgrading/3x-to-4x.mdx), where
+   it is chronological by design. Reference links to it.
+4. Then edit the Learn sentence so that it states the current behaviour alone.
+   Remove the sentence, not just its version: "A `CANCEL` inside an `IF` rolled
+   nothing back" is history, and "`CANCEL` is only allowed as a top-level
+   statement" is the rule.
+
+A figure that draws both versions, such as a chart of the old and new curve,
+moves to the Reference page that carries the comparison, and one that draws only
+the current behaviour stays in Learn. Where a heading carries a version, its
+anchor changes when the version leaves, so run `bun run check:links`.
+
+A change documented before its release follows the next rule instead: Learn
+describes it with no marker, and the `Latest` marker goes on the Reference page.
+A sentence that says what a setting or default is today is not a version
+mention. "SurrealKV is the recommended engine" stays, and "RocksDB was the
+recommended engine before 4.0" goes.
 
 **Version markers.** `<Since v="…" />` renders as a badge, and a badge reads as
 a label for the block it heads. It goes in one of three places only: on its own
@@ -394,7 +456,9 @@ binary, then replace `Latest` with the version it shipped in and send those
 changes in a pull request of their own. A change that did not ship keeps its
 marker.
 
-**Version tabs.** Where `<Tabs>` holds one tab per version, the newest version
+**Version tabs.** Version tabs belong in Reference and in the upgrade guides,
+never in Learn: see **Learn describes the latest release only**. Where
+`<Tabs>` holds one tab per version, the newest version
 comes first, because the first tab is the one shown and the newest release is
 what a reader downloads. "SurrealDB 3.1 and later" goes before "Before
 SurrealDB 3.1". In October 2026, 11 of 46 version tab groups put the older
@@ -408,9 +472,8 @@ exactly as written in `MAJOR_VERSIONS` (`src/utils/major-version.ts`). The
 version menu in the header selects those labels in every such group on the page
 and on later pages, so a group with any other spelling ignores it. A difference
 inside one major version is a `<Since>` badge or a sentence, not a tab. The badge
-hides itself at or below the `.0.0` of the version the reader selected, so a
-`v4.0.0` badge shows only to a reader on 3.x, and a `v3.0.0` badge shows to
-nobody.
+shows to every reader, whichever version they selected, because it records when
+a feature was added.
 
 **Spelled-out defaults.** A clause that only restates the default belongs on the
 page teaching that clause, and nowhere else. `DEFINE INDEX … HNSW DIMENSION 4
@@ -720,6 +783,8 @@ thing, not when it passes a word count.
 
 **Long pages carry a task menu.** A page of 3,000 words or more of prose gets a short table that maps the tasks readers arrive with to the sections that answer them: one row for each task, with the task in the reader's words, the form or clause that does it, and a link to its section. Write the rows from the questions readers ask, not from the headings in order, because the page aside already lists the headings. Where the menu goes depends on what a reader came to do. On most pages it goes directly under the opening paragraph, before the first `##`, as on the `RELATE` page, because a reader who arrives with a task wants the route to it first. On a page that opens with an index to scan for a name, such as a list of functions or operators, the reader who knows the name should reach it at once, and one who has scrolled past the index is browsing, so the menu goes in a `## Common tasks` section directly after the index. A first section that is itself the menu, or an opening table of the page's own options as on the environment variables page, counts. Simulated readers lost the `DEFINE FIELD`, `RELATE` and HTTP protocol pages across four to six unrelated questions each, and found the section by name once they had been pointed at it. A page over 6,000 words also needs a reason to stay one page: a reference index that readers search within is one, a page that has stopped being about one thing is not. `bun run check:content` warns when a page that a change touches is over 3,000 words and has no task table before its second `##` or in a `## Common tasks` section.
 
+**A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
+
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
 "Python quickstart" against "Python SDK", "Authenticating surreal cloud" against
@@ -897,8 +962,8 @@ When you need to write new documentation or update existing articles, make use o
 
 Settings are documented in two places, and a change to one usually needs the other:
 
-- The [environment variables](src/content/reference/cli/db/environment-variables.mdx) page and the command pages describe each setting in the current release.
-- The [version history chart](src/content/reference/cli/db/version-history.mdx) shows which `SURREAL_` variables and `surreal db` flags each release had, with their first and last versions and their defaults. Its data is `public/cli-history/data.json`, which `public/cli-history/history.html` and `history.js` render.
+- The [environment variables](src/content/reference/server/environment-variables.mdx) page and the command pages describe each setting in the current release.
+- The [version history chart](src/content/reference/server/environment-variables-by-version.mdx) shows which `SURREAL_` variables and `surreal db` flags each release had, with their first and last versions and their defaults. Its data is `public/cli-history/data.json`, which `public/cli-history/history.html` and `history.js` render.
 
 The chart covers tagged releases only, read from the source at each tag, so it changes when a release is tagged rather than when a page is edited. After a release, regenerate it:
 
@@ -912,6 +977,34 @@ bun run generate:cli-history
 `bun run check:cli-reference`, which CI also runs, compares the pages with the newest stable release in `data.json`. Every `SURREAL_` variable in that release needs a row on the environment variables page, every row must name a variable some release has had, or carry a `<Since>` badge that names a version newer than that release, or `Latest`, in which case the check lists it as waiting and looks at it once that version is tagged, a row for a variable the release no longer has must give a version in the row or in its section's opening, and a numeric default must match the source. Every flag must be mentioned on its command's page. A variable or flag that is not a setting for users, such as one read at compile time, one only debug builds read, or a hidden flag, goes in `INTERNAL` or `HIDDEN_FLAGS` in `scripts/check-cli-reference.ts` with the reason. Every other setting is documented: there is no list for settings still to write up, so after regenerating the data for a new release, run the check and write a row for each new setting it reports in the same change. Take the description and default from the setting's doc comment at that tag, and add a `<Since>` badge with the version it first appeared in.
 
 When a page documents a setting as added, removed or changed in a version that is already tagged, check that the chart agrees. A setting that is documented on a branch for an unreleased version, such as `3.4` for 4.0, goes into the chart once that version is tagged.
+
+## System information
+
+The [system information](src/content/reference/server/system-information.mdx) page lists every key that SurrealQL itself reports: the `INFO FOR` statements, the session parameters (`$session`, `$auth`, `$token`, `$access`), the `session::` functions and the plan that `EXPLAIN` returns. The page and its chart are generated, not written by hand:
+
+```bash
+bun run generate:system-info             # the newest stable release
+bun run generate:system-info --all       # every stable release since 2.0.0
+```
+
+`scripts/system-info/generate.ts` runs each release with the `surreal` launcher (`surreal install db@X` puts a release beside the default and `surreal +X db` runs it), starts a server on a spare port, signs in as root and as a record user, runs the statements in `scripts/system-info/probe.ts` and keeps the keys and their types, never the values. The result is `public/system-info/data.json`, which `public/system-info/history.html` renders and `scripts/system-info/page.ts` turns into the page. Only the newest release is probed in CI, which runs `generate:system-info` and fails on `git diff --exit-code`, as it does for `llms.txt`.
+
+A key that a release adds needs a sentence in `scripts/system-info/descriptions.ts`, and the script stops until it has one. Do not edit the page by hand: the next run overwrites it. Change the sentence, the section text in `page.ts` or the statements in `probe.ts` instead. A new kind of report, such as another predefined parameter, is a new entry in `PARAMETERS`, `INFO` or `EXPLAIN` in `probe.ts`. The data is only as complete as the statements that probe it, so when a release adds a `DEFINE` statement, add it to `SETUP` for its keys to appear in the `STRUCTURE` variants.
+
+### Error kinds and codes
+
+The [error kinds and codes](src/content/reference/server/error-reference.mdx) page lists every kind, reason and wire code that an error can carry. It is generated like the system information page:
+
+```bash
+bun run generate:errors             # the newest stable release
+bun run generate:errors --all       # every stable release since 3.0.0
+```
+
+`scripts/errors/extract.ts` reads `surrealdb/types/src/error.rs` at each tag, with the doc comment of each kind and reason as its meaning, and `generate.ts` writes `public/errors/data.json` and the page. A release that adds a kind, reason or code changes the page, and CI fails on `git diff --exit-code` until the change is committed. Do not edit the page by hand: change `KIND_MEANINGS` or `CODE_NAMES` in `generate.ts`, or the doc comment in the engine, instead. The hand-written [Errors](src/content/reference/server/errors.mdx) page keeps the shape of an error and how to handle each one, and links to the generated lists.
+
+### Capabilities names
+
+The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the guide's route names table or its `--allow-experimental` option lacks a name, or lists one the release does not accept. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
 
 ## Deployment targets
 
@@ -1051,7 +1144,7 @@ two aligned when adding a section or moving a page:
 | Learn       | `learn/*`: database basics, querying, schema, data models, security, tutorials and demos | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the cookbooks and showcase in the menu |
 | Integrate   | `integrate/*`: integrations, AI agents, embedding, migrating              | Integrations and migration guides                                        |
 | Operate     | `operate/*`: Cloud instances, Earth, organisations, enterprises, observability, self-hosting, upgrading | `agent-memory/operate`: Enterprise deployments and configuration |
-| Reference   | SurrealQL, protocols, CLI, Studio, SDKs                                   | REST API, MCP tools, CLI, SDKs, configuration                            |
+| Reference   | SurrealQL, protocols, server reference, CLI, Studio, SDKs                 | REST API, MCP tools, CLI, SDKs, configuration                            |
 
 A page goes in the section whose job it does in the other product too:
 concepts and examples under Learn, connecting to code and tools under
@@ -1111,7 +1204,8 @@ through `SEGMENTS` in that file.
    a page between two others, add one to the position of every sibling after
    it, `__category.json` folders included, instead of using a fraction such as
    `5.5`.
-4. Never name a file after the folder it sits in. `authentication/authentication`
+4. The title of a folder's landing page contains the folder's label in the menu, which is the `title` in its `__category.json`. The page title may extend the label so that it stands alone in a browser tab or a search result (`Python` and `Python SDK`, `Graph` and `Graph model`), but it may not replace it: a reader who opens `Database basics` and finds a page titled `What is a database` cannot tell the two belong together. A menu label may drop a word that its parent already supplies, and the page title keeps it.
+5. Never name a file after the folder it sits in. `authentication/authentication`
    says the same word twice in the URL and reads as a mistake; if the page is the
    folder's landing page it is `index`, and otherwise it is named after itself.
 
@@ -1200,9 +1294,13 @@ every component in that file.
 | `<SurrealistMini query="…" />`   | Runnable query embed of a live editor.                        |
 | `<DemoEmbed pages={[…]} />`      | A page from `public/` in a frame, such as a showcase demo.    |
 | `<Details summary="…">`         | A block, such as a long example, closed under a summary line. |
+| `<QueryMethods />`               | Cards for the ways to query SurrealDB, from `src/utils/query-methods.ts`. |
+| `<SdkCards />`                   | Cards for the ten SDKs, from `src/utils/sdks.ts`.             |
 
 `<CodeWithOutput>` is absent from that table on purpose: `wrapOutputPairs` inserts
 it around an output pair while parsing, and no page writes it by hand.
+
+**A list that appears on several pages is one element.** The ways to query SurrealDB and the SDKs are each written once, in `src/utils/query-methods.ts` and `src/utils/sdks.ts`, and a page shows them with `<QueryMethods />` or `<SdkCards />`. A new SDK or wire protocol is one entry there, and every page that shows the list gains it. The raw `.md` endpoints render each as a bullet list, and `COMPONENT_LINKS` in `search/scripts/links.ts` counts their links in the link graph. A page does not copy the list by hand.
 
 > [!IMPORTANT]
 > Braced attribute values are parsed as **JSON**, not JavaScript. Object keys and

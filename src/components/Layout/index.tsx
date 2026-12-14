@@ -27,7 +27,7 @@ export function DefaultLayout({
 }: DefaultLayoutProps) {
     // Below `lg` the sidebar is reached from the header's menu, which shows
     // this page's part of the docs above the list of sections.
-    useMobilePageNavigation(data.navigation);
+    useMobilePageNavigation(data.navigation, data.startNavigation);
 
     const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
 

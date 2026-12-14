@@ -55,9 +55,11 @@ UNIQUE [ NULLS NOT DISTINCT ]
 | FULLTEXT ANALYZER @analyzer [ BM25 [(@k1, @b)] ] [ HIGHLIGHTS ]
 | HNSW DIMENSION @dimension [ TYPE @type ] [ DIST @distance ]
     [ EFC @efc ] [ M @m ]
+    [ QUANTIZER BINARY [ OVERSAMPLE @oversample ] ]
 | DISKANN DIMENSION @dimension [ TYPE @type ] [ DIST @distance ]
     [ DEGREE @degree ] [ L_BUILD @l_build ]
     [ ALPHA @alpha ] [ HASHED_VECTOR ]
+    [ QUANTIZER BINARY [ OVERSAMPLE @oversample ] ]
 | SPATIAL
 ```
 
@@ -137,7 +139,7 @@ SELECT * FROM post WHERE tags CONTAINSANY ['a', 'c'];
 An index declared as `FIELDS tags` is not used for `CONTAINS`, and the query scans the table instead. The field may still hold a string written before its type was declared, and `CONTAINS` on a string looks for a substring, which an element lookup cannot find. A `tags.*` index finds such a string for the plain form `tags CONTAINS 'a'`, as described in [Array-element composite indexes](#array-element-composite-indexes). The form `tags.* CONTAINS 'a'` takes each element of the field, and a string is indexed whole, so it does not find a substring inside a string.
 
 > [!WARNING]
-> Before SurrealDB 3.3.1, the query planner treated a `FIELDS tags` index on an array field as if each record held a single value, so a query could return different records with the index than without it. `count()` with `tags = 'a'` counted the records whose array held `'a'`, `tags = ['a', 'b']` returned nothing, a range such as `tags > 'a'` could return a record twice, and `ORDER BY tags` followed the order of the index entries. From 3.3.1 these return the same results as without the index on a field whose type is an array, such as `array<string>` or `option<array<string>>`, and the index does not need to be rebuilt. A field with no declared type, or a type that also allows a value that is not an array, keeps the earlier behaviour. So does a server started with [`SURREAL_PLANNER_STRATEGY`](/docs/reference/cli/db/environment-variables) set to `compute-only`.
+> Before SurrealDB 3.3.1, the query planner treated a `FIELDS tags` index on an array field as if each record held a single value, so a query could return different records with the index than without it. `count()` with `tags = 'a'` counted the records whose array held `'a'`, `tags = ['a', 'b']` returned nothing, a range such as `tags > 'a'` could return a record twice, and `ORDER BY tags` followed the order of the index entries. From 3.3.1 these return the same results as without the index on a field whose type is an array, such as `array<string>` or `option<array<string>>`, and the index does not need to be rebuilt. A field with no declared type, or a type that also allows a value that is not an array, keeps the earlier behaviour. So does a server started with [`SURREAL_PLANNER_STRATEGY`](/docs/reference/server/environment-variables) set to `compute-only`.
 
 #### Indexing a computed value
 
@@ -674,6 +676,9 @@ DEFINE INDEX unique_name ON user FIELDS name_key UNIQUE;
 ### Composite index
 
 A composite index spans multiple fields of a table. Composite indexes are mainly used to create a unique index when the definition of what is unique pertains to more than one field.
+
+> [!NOTE]
+> Before SurrealDB 2.2.0, the query planner used a composite index only for conditions on its first field. Range conditions on a field after an equality prefix use the index from 3.0.0.
 
 ```surql
 /**[test]
@@ -1374,7 +1379,115 @@ SELECT VALUE name FROM city
 The index does not serve every condition on a geometry:
 
 - `OUTSIDE`, and a `geo::distance` comparison with `>` or `>=`, read the whole table.
-- An ordering by distance, such as `ORDER BY distance LIMIT 3` on `geo::distance(location, $here) AS distance`, sorts every record. To find the nearest records with the index, add a radius to the `WHERE` clause, so that only the records inside it are sorted.
+- An ordering by distance that the [nearest-records scan](#nearest-records) cannot serve sorts every record. Before SurrealDB 4.1 no ordering by distance is served. To find the nearest records with the index in either case, add a radius to the `WHERE` clause, so that only the records inside it are sorted.
+
+#### Nearest records
+
+<Since v="v4.1.0" />
+
+An ordering by the distance to a point, with a `LIMIT`, finds the nearest records through the index instead of sorting the whole table:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['London', 'Brussels', 'Paris']"
+
+*/
+-- Setup from the example above
+DEFINE TABLE city SCHEMAFULL;
+DEFINE FIELD name ON city TYPE string;
+DEFINE FIELD location ON city TYPE geometry<point>;
+DEFINE INDEX city_location ON city FIELDS location SPATIAL;
+INSERT INTO city [
+	{ id: city:london, name: 'London', location: (-0.1276, 51.5072) },
+	{ id: city:paris, name: 'Paris', location: (2.3522, 48.8566) },
+	{ id: city:brussels, name: 'Brussels', location: (4.3517, 50.8503) },
+	{ id: city:amsterdam, name: 'Amsterdam', location: (4.9041, 52.3676) },
+	{ id: city:berlin, name: 'Berlin', location: (13.4050, 52.5200) },
+	{ id: city:tokyo, name: 'Tokyo', location: (139.6917, 35.6895) }
+] RETURN NONE;
+
+SELECT VALUE name FROM city
+	ORDER BY geo::distance(location, (-0.1276, 51.5072)) LIMIT 3;
+```
+
+```surql title="Output"
+['London', 'Brussels', 'Paris']
+```
+
+`EXPLAIN` shows a `SpatialNearestScan` that reads three records from the index, where a table scan would read all six:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "'ProjectValue [ctx: Db] [expr: name]\n    Limit [ctx: Db] [limit: 3]\n        Sort [ctx: Db] [sort_keys: geo::distance(location, (-0.1276f, 51.5072f)) ASC, keep: 3]\n            SpatialNearestScan [ctx: Db] [index: city_location, k: 3, center: (-0.1276, 51.5072)]\n'"
+
+*/
+-- Setup from the example above
+DEFINE TABLE city SCHEMAFULL;
+DEFINE FIELD name ON city TYPE string;
+DEFINE FIELD location ON city TYPE geometry<point>;
+DEFINE INDEX city_location ON city FIELDS location SPATIAL;
+INSERT INTO city [
+	{ id: city:london, name: 'London', location: (-0.1276, 51.5072) },
+	{ id: city:paris, name: 'Paris', location: (2.3522, 48.8566) },
+	{ id: city:brussels, name: 'Brussels', location: (4.3517, 50.8503) },
+	{ id: city:amsterdam, name: 'Amsterdam', location: (4.9041, 52.3676) },
+	{ id: city:berlin, name: 'Berlin', location: (13.4050, 52.5200) },
+	{ id: city:tokyo, name: 'Tokyo', location: (139.6917, 35.6895) }
+] RETURN NONE;
+
+EXPLAIN SELECT VALUE name FROM city
+	ORDER BY geo::distance(location, (-0.1276, 51.5072)) LIMIT 3;
+```
+
+```surql title="Output"
+'ProjectValue [ctx: Db] [expr: name]
+    Limit [ctx: Db] [limit: 3]
+        Sort [ctx: Db] [sort_keys: geo::distance(location, (-0.1276f, 51.5072f)) ASC, keep: 3]
+            SpatialNearestScan [ctx: Db] [index: city_location, k: 3, center: (-0.1276, 51.5072)]
+'
+```
+
+The index serves the ordering when all of these hold:
+
+- The point is written in the query, as a literal. The two arguments of `geo::distance` can be in either order, and the distance can be given an alias with `AS` and ordered by that alias.
+- The order is ascending and has a `LIMIT`, with no `START`.
+- The index is not a compound index, and the table has no permissions that limit what the user can select.
+
+A `WHERE` clause on other fields is allowed. A query that does not meet these conditions is still correct, and reads the table instead.
 
 #### Fields before the geometry
 
@@ -1607,11 +1720,13 @@ Used to determine the maximum level l for a new element during its insertion int
 > [!NOTE]
 > You can only provide TYPE, M, and EFC. SurrealDB automatically computes M0 and LM with the most appropriate value. If not specified, M AND EFC are set to 12 and 150, respectively.  Refer to the [Vector Search Cheat Sheet](/docs/learn/data-models/vector-search/vector-indexes#vector-search-cheat-sheet) for the parameters allowed.
 
+From SurrealDB 4.0, a KNN query on an index defined with `DIST JACCARD` or `DIST PEARSON` ranks records by the distance `1 - similarity`, so the nearest vector comes first. Before 4.0, these two metrics ordered the results by the similarity itself. An existing HNSW index with either metric was built on the earlier ordering and must be rebuilt with `REBUILD INDEX` before it returns nearest-first results.
+
 #### Memory cache usage for HNSW indexes
 
 <Since v="v3.0.0" />
 
-HNSW vector search caches element vectors in a bounded memory cache, reducing memory spikes and improving stability under load. The cache is a single budget **shared across every HNSW index** in the process, not a per-index allowance. It defaults to 256 MiB and can be modified via the `SURREAL_HNSW_CACHE_SIZE` [environment variable](/docs/reference/cli/db/environment-variables). The value is an integer number of bytes - for example, `268435456` for the 256 MiB default.
+HNSW vector search caches element vectors in a bounded memory cache, reducing memory spikes and improving stability under load. The cache is a single budget **shared across every HNSW index** in the process, not a per-index allowance. From SurrealDB 4.1 it defaults to one eighth of the memory available to the server, which a container limit lowers, and to at least 256 MiB. Before 4.1 it defaulted to 256 MiB. It can be modified via the `SURREAL_HNSW_CACHE_SIZE` [environment variable](/docs/reference/server/environment-variables). The value is an integer number of bytes - for example, `268435456` for 256 MiB.
 
 This budget covers the cached **vectors** only. As noted above, the HNSW graph itself is held in memory: it is loaded on first use and is not bounded by this setting, so it must be sized for separately. If the full graph will not fit in RAM, DISKANN below is the index designed for that case.
 
@@ -1649,6 +1764,7 @@ DEFINE INDEX diskann_pts
 | `L_BUILD` | `100` | Construction search-list size (`> 0`). |
 | `ALPHA` | `1.2` | DiskANN pruning parameter. |
 | `HASHED_VECTOR` | off | Same semantics as for HNSW - hash-stabilised vector - document keys. |
+| `QUANTIZER BINARY` | off | From SurrealDB 4.1. Searches on a sign-bit code of each vector. See [Binary quantisation](#binary-quantisation). |
 
 Queries use the **same** KNN operator shape as HNSW: `<|K, EF|>` (approximate) or `<|K, DIST|>` when the distance matches the index, letting the optimiser pick the DISKANN graph. The second number in the approximate form bounds the dynamic candidate list during search (analogous to HNSW `EF`).
 
@@ -1656,9 +1772,9 @@ Queries use the **same** KNN operator shape as HNSW: `<|K, EF|>` (approximate) o
 
 While HNSW's graph is held resident in memory, a DISKANN index is **key-value-backed**. The graph, its adjacency lists, and the full-precision element vectors are persisted in the key-value store (for example, on disk under SurrealKV) and remain the source of truth. Only a bounded in-memory cache holds the hot working set, while cold nodes and vectors are streamed from the key-value store on demand. A DISKANN index's resident memory is therefore bounded by the cache size rather than by the size of the dataset, which is what makes it suitable for larger-than-memory workloads.
 
-Vectors are stored at **full precision**, and every distance a query reports is computed from the full vector. From SurrealDB 4.0, a DISKANN index of `TYPE F32` or `TYPE F16` also keeps an 8-bit code of each vector, which adds one byte per dimension to each vector. A search compares candidates using these codes, then ranks its nearest results from the full vectors. An index defined before 4.0 has the codes only after [`REBUILD INDEX`](/docs/reference/query-language/statements/rebuild), and setting the [`SURREAL_DISKANN_QUANTIZED_SEARCH`](/docs/reference/cli/db/environment-variables#vector-search-config) environment variable to `false` makes a search compare full vectors throughout. Apart from the codes, the size of each vector depends only on the chosen `TYPE` (`F32`, `F16`, `I8`, or `U8`).
+Vectors are stored at **full precision**, and every distance a query reports is computed from the full vector. From SurrealDB 4.0, a DISKANN index of `TYPE F32` or `TYPE F16` also keeps an 8-bit code of each vector, which adds one byte per dimension to each vector. A search compares candidates using these codes, then ranks its nearest results from the full vectors. An index defined before 4.0 has the codes only after `REBUILD INDEX`, and setting the [`SURREAL_DISKANN_QUANTIZED_SEARCH`](/docs/reference/server/environment-variables#vector-search-config) environment variable to `false` makes a search compare full vectors throughout. Apart from the codes, the size of each vector depends only on the chosen `TYPE` (`F32`, `F16`, `I8`, or `U8`).
 
-The cache is a single budget **shared across every DISKANN index** in the process. It defaults to 256 MiB and can be capped with the `SURREAL_DISKANN_CACHE_SIZE` [environment variable](/docs/reference/cli/db/environment-variables#cache-config), the DISKANN counterpart of `SURREAL_HNSW_CACHE_SIZE`. The value is an integer number of bytes - for example, `268435456` for the 256 MiB default.
+The cache is a single budget **shared across every DISKANN index** in the process. From SurrealDB 4.1 it defaults to one eighth of the memory available to the server, which a container limit lowers, and to at least 256 MiB. Before 4.1 it defaulted to 256 MiB. It can be capped with the `SURREAL_DISKANN_CACHE_SIZE` [environment variable](/docs/reference/server/environment-variables#cache-config), the DISKANN counterpart of `SURREAL_HNSW_CACHE_SIZE`. The value is an integer number of bytes - for example, `268435456` for 256 MiB.
 
 #### Choosing HNSW or DISKANN
 
@@ -1670,6 +1786,56 @@ Use HNSW unless the index is too large for memory. HNSW keeps its graph in memor
 | Latency profile | Lowest latency when the graph is loaded in memory | Extra I/O for each node or vector that is not in the cache |
 | Vector element types | `F64`, `F32`, `F16`, `I64`, `I32`, `I16`, `I8` and `U8` | `F32`, `F16`, `I8` and `U8` only |
 | Deployment target | All builds, including 32-bit and WebAssembly | 64-bit native and WebAssembly builds, including the browser; not 32-bit x86 or Arm |
+
+### Binary quantisation
+
+From SurrealDB 4.1, an HNSW or DISKANN index can keep a binary code of each vector and search with it. The code holds one bit per dimension, recording whether that element is positive. A search compares codes by Hamming distance to choose `k` times `OVERSAMPLE` candidates, then ranks those candidates on the full vectors under the index's `DIST`. The distances a query returns are therefore the same as those of an index without the quantizer.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE INDEX doc_embedding ON document FIELDS embedding
+	HNSW DIMENSION 768 DIST COSINE QUANTIZER BINARY;
+```
+
+`OVERSAMPLE` sets how many candidates are ranked on the full vectors for each neighbour a query asks for. It defaults to `4` and takes a whole number from `1` to `255`. A higher value finds more of the true nearest neighbours, at the cost of more comparisons of full vectors:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE INDEX doc_embedding ON document FIELDS embedding
+	DISKANN DIMENSION 768 DIST COSINE QUANTIZER BINARY OVERSAMPLE 8;
+```
+
+The quantizer and `TYPE` change different things. `TYPE` sets how each vector is stored, and every distance is computed at that precision. `QUANTIZER BINARY` keeps each vector as it is and adds a code beside it of one bit per dimension, which is 96 bytes for a 768-dimension vector. The index therefore takes more storage, and in return a search reads less data and computes faster distances while it looks for candidates. The two can be combined, apart from `TYPE U8`, which is refused with `QUANTIZER BINARY needs a signed TYPE` because an unsigned element has no sign to record.
+
+Binary codes suit embeddings that are centred on zero, such as normalised embeddings, where the sign of each element carries most of its information. On a DISKANN index, the sign-bit code takes the place of the 8-bit code described under [Memory model and cache size](#memory-model-and-cache-size). An HNSW search uses the codes when nothing else narrows it, and walks the full vectors when another condition in the `WHERE` clause or a table permission filters the results.
+
+#### When to use binary quantisation
+
+The quantizer pays off when finding candidates is most of the work of a search, and when the signs of an embedding's elements carry enough of its meaning for the right candidates to reach the re-rank. That makes it a good fit for:
+
+- A large set of embeddings from a model with many dimensions, such as 1024 or more, that produces normalised vectors, as most text embedding models for retrieval do.
+- A DISKANN index larger than memory, where the code is the part a search reads at every step. A sign-bit code is an eighth of the size of the 8-bit code, so more of the index fits in the cache.
+- Queries that ask for the nearest records with no other condition, such as `WHERE embedding <|10,40|> $query`.
+
+Leave it off when:
+
+- The model has few dimensions, such as 384 or 512. With fewer signs to compare, the true nearest neighbours can miss the candidate list, and the re-rank cannot bring them back.
+- The elements are not centred on zero, such as image features that are almost all positive. Most vectors then get nearly the same code.
+- Storage is the constraint. The quantizer adds to the size of the index, while a smaller `TYPE` such as `F16` or `I8` reduces it.
+- Most searches on an HNSW index carry another condition or run under a table permission, because those searches walk the full vectors.
+- The table holds few enough vectors that an index without the quantizer already answers quickly.
+
+To decide for a particular model, define the index with and without `QUANTIZER BINARY`, run a sample of real queries against both, and compare how many of the same nearest records each returns. If the quantised index misses too many, raise `OVERSAMPLE`, for example to `8` or `16`. If it still misses them at `16`, the model's embeddings are a poor fit for binary codes. For measurements on published models, see Hugging Face's [embedding quantisation](https://huggingface.co/blog/embedding-quantisation) post and Qdrant's [binary quantisation with OpenAI embeddings](https://qdrant.tech/articles/binary-quantisation-openai).
 
 ### Brute Force method
 
@@ -1894,11 +2060,11 @@ INFO FOR INDEX test ON user;
 ```
 The indexing process consists of two stages: **initial** and **update**.
 
-1. **Initial Stage:**
+1. **Initial stage:**
 
    During this stage, SurrealDB indexes all existing records. The number of indexed records is represented by the `initial` property. While this stage is in progress, any new inserts, updates, or deletions are tracked as `pending`.
 
-2. **Update Stage:**
+2. **Update stage:**
 
    Once the initial stage is completed, SurrealDB begins indexing the pending records accumulated during the initial phase. At this point:
 
