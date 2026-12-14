@@ -6,7 +6,7 @@ description: "The date, time, timestamp and interval types in SurrealQL: literal
 
 <Since v="v4.0.0" />
 
-SurrealQL has four types for calendar and clock values that are not a single instant in UTC: `date` for a calendar day, `time` for a time of day, `timestamp` for a date and a time of day with no time zone, and `interval` for a calendar period such as one month and two days. This page describes each type, how it converts to and from the other types, and how it behaves in arithmetic and comparison. For an instant and for a fixed length of time, use [`datetime`](/docs/reference/query-language/language-primitives/data-types/datetimes) and [`duration`](/docs/reference/query-language/language-primitives/data-types/durations).
+SurrealQL has four types for calendar and clock values that are not a single instant in UTC: `date` for a calendar day, `time` for a time of day, `timestamp` for a date and a time of day with no time zone, and `interval` for a calendar period such as one month and two days. This page describes each type, how it converts to and from the other types, and how it behaves in arithmetic and comparison. A time of day can also carry a UTC offset, as the [`timetz`](#time-of-day-with-an-offset) type. For an instant and for a fixed length of time, use [`datetime`](/docs/reference/query-language/language-primitives/data-types/datetimes) and [`duration`](/docs/reference/query-language/language-primitives/data-types/durations).
 
 ```surql
 /**[test]
@@ -362,6 +362,97 @@ SELECT id, day + starts AS begins, day + starts + length AS ends FROM booking;
 
 The types also work inside `option<>`, `array<>`, `set<>` and unions such as `date | interval`, and in a `DEFAULT` clause, which is stored and displayed as the same literal. A field of any of these types can be indexed, including with a `UNIQUE` index.
 
+## Time of day with an offset
+
+<Since v="Latest" />
+
+A `timetz` is a time of day together with a fixed offset east of UTC, such as `pt'10:00:00+05'`. It has no date, so it is not a `datetime`, and the offset is part of the value: it is kept as written and never converted to another zone. The offset ranges from `-15:59:59` to `+15:59:59`, and a `pt'…'` literal is a `timetz` when it ends in an offset. `Z` is the offset `+00`.
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "pt'10:00:00+05'"
+
+[[test.results]]
+value = "pt'10:00:00+00'"
+
+[[test.results]]
+value = "pt'10:00:00-05:30'"
+
+[[test.results]]
+value = "'timetz'"
+
+*/
+pt'10:00:00+05';
+//- pt'10:00:00+05'
+
+pt'10:00:00Z';
+//- pt'10:00:00+00'
+
+pt'10:00:00-05:30';
+//- pt'10:00:00-05:30'
+
+type::of(pt'10:00:00+05');
+//- 'timetz'
+```
+
+Two values are equal only when the time and the offset both match, so `pt'10:00:00+05'` is not equal to `pt'05:00:00+00'`, although both name the same moment of the day in UTC. Values order by the UTC time of day that the clock names, and two that name the same time order by offset, with the zone further west after:
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "false"
+
+[[test.results]]
+value = "true"
+
+[[test.results]]
+value = "[pt'12:00:00+05', pt'07:00:00+00', pt'08:00:00+00']"
+
+*/
+pt'10:00:00+05' = pt'05:00:00+00';
+//- false
+
+pt'10:00:00+05' < pt'06:00:00+00';
+//- true
+
+[pt'08:00:00+00', pt'07:00:00+00', pt'12:00:00+05'].sort();
+//- [pt'12:00:00+05', pt'07:00:00+00', pt'08:00:00+00']
+```
+
+A field of type `timetz` accepts only a `timetz`. A `time`, which has no offset, and a string are refused, and a cast supplies the offset:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: shift:1, starts: pt'09:00:00+01' }]"
+
+[[test.results]]
+match = "$result = \"Couldn't coerce value for field `starts` of `shift:2`: Expected `timetz` but found `pt'09:00:00'`\" OR $error = \"Couldn't coerce value for field `starts` of `shift:2`: Expected `timetz` but found `pt'09:00:00'`\""
+
+[[test.results]]
+value = "[{ id: shift:3, starts: pt'09:00:00+00' }]"
+
+*/
+DEFINE TABLE shift SCHEMAFULL;
+DEFINE FIELD starts ON shift TYPE timetz;
+
+CREATE shift:1 SET starts = pt'09:00:00+01';
+CREATE shift:2 SET starts = pt'09:00:00';
+//- "Couldn't coerce value for field `starts` of `shift:2`: Expected `timetz` but found `pt'09:00:00'`"
+
+CREATE shift:3 SET starts = <timetz> pt'09:00:00';
+```
+
 ## Casts
 
 The casts `<date>`, `<time>`, `<timestamp>` and `<interval>` convert a value explicitly, as do the functions [`type::date()`](/docs/reference/query-language/functions/database-functions/type#typedate), [`type::time()`](/docs/reference/query-language/functions/database-functions/type#typetime), [`type::timestamp()`](/docs/reference/query-language/functions/database-functions/type#typetimestamp) and [`type::interval()`](/docs/reference/query-language/functions/database-functions/type#typeinterval):
@@ -416,6 +507,37 @@ match = "$result = 'P1Y2D' OR $error = 'P1Y2D'"
 
 <string> ivl'1 year 2 days';
 //- 'P1Y2D'
+```
+
+The cast `<timetz>` reads text with an offset, such as `'10:00:00+02'`, and keeps the offset. Text without an offset, a `time` and a `datetime` give the offset `+00`, and `<time>` on a `timetz` drops the offset and keeps the time on the clock. A `timestamp` cannot be cast to a `timetz`. There is no `type::timetz()` function.
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "pt'10:00:00+02'"
+
+[[test.results]]
+value = "pt'10:00:00+00'"
+
+[[test.results]]
+value = "pt'10:00:00'"
+
+[[test.results]]
+value = "'10:00:00+05:30'"
+
+*/
+<timetz> '10:00:00+02';
+//- pt'10:00:00+02'
+
+<timetz> pt'10:00:00';
+//- pt'10:00:00+00'
+
+<time> pt'10:00:00+05';
+//- pt'10:00:00'
+
+<string> pt'10:00:00+05:30';
+//- '10:00:00+05:30'
 ```
 
 A `duration` has no calendar, so a cast from one gives a time part only, and `<interval> 1y` is `ivl'PT8760H'` rather than one year. In the other direction, `<duration> ivl'1 year'` is `51w3d`, which is 360 days.
@@ -473,6 +595,8 @@ The operators combine these types as PostgreSQL does. The results for `datetime`
 | `date ± interval`, `date ± duration`     | `timestamp` | from midnight on that day                                                       |
 | `time ± interval`, `time ± duration`     | `time`      | continues past midnight on the clock; the months and days of an interval are ignored |
 | `time - time`                            | `interval`  | a time part only                                                                |
+| `date + timetz`                          | `datetime`  | that time on that day at its offset, read in UTC                                |
+| `timetz ± interval`, `timetz ± duration` | `timetz`    | continues past midnight on the clock and keeps the offset                       |
 | `timestamp ± interval`                   | `timestamp` | months first, then days, then the time part                                     |
 | `timestamp ± duration`                   | `timestamp` |                                                                                 |
 | `timestamp - timestamp`                  | `interval`  | days and a time part, with no months                                            |
@@ -519,6 +643,31 @@ ts'2026-10-27T10:00:00' - ts'2026-10-20T08:30:00';
 
 ivl'1 mon' * 1.5;
 //- ivl'P1M15D'
+```
+
+A `timetz` added to a `date` gives the `datetime` that the time and its offset name, in UTC. A `datetime` plus a `timetz` has no operator, and neither does a `time` plus a `timetz`:
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "d'2026-10-27T05:00:00Z'"
+
+[[test.results]]
+value = "pt'00:30:00+05'"
+
+[[test.results]]
+match = "$result = \"Cannot perform addition with 'datetime' and 'timetz'\" OR $error = \"Cannot perform addition with 'datetime' and 'timetz'\""
+
+*/
+pd'2026-10-27' + pt'10:00:00+05';
+//- d'2026-10-27T05:00:00Z'
+
+pt'23:30:00+05' + ivl'1 hour';
+//- pt'00:30:00+05'
+
+d'2026-10-27T00:00:00Z' + pt'10:00:00+05';
+//- "Cannot perform addition with 'datetime' and 'timetz'"
 ```
 
 When adding months gives a day that the target month does not have, the result is the last day of that month:
