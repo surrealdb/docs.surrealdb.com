@@ -1,7 +1,7 @@
 ---
 position: 1
 title: Connecting to SurrealDB
-description: Create a SurrealDbClient for a local, remote or embedded endpoint, connect, select a namespace and database, check the health and version of the server, and configure connection strings and options in the .NET SDK.
+description: Create a SurrealDbClient for a local, remote or embedded endpoint, connect, select a namespace and database with Use, UseNs and UseDb, follow the connection Status, configure WebSocket reconnection, check the health and version of the server, and configure connection strings in the .NET SDK.
 ---
 
 
@@ -85,7 +85,7 @@ var options = new SurrealDbOptions
 {
     Endpoint = "wss://cloud.surrealdb.com/rpc",
     Username = "root",
-    Password = "surrealdb",
+    Password = "secret",
 };
 
 // Authenticate using a pair of credentials
@@ -160,56 +160,39 @@ await db.Connect();
 
 ## `.Use()` {#use}
 
-Depending on the complexity of your use case, you can switch to a specific namespace and database using the `.Use()` method. This is particularly useful if you want to switch to a different setup after connecting.
+Selects the namespace and the database that later requests use. You can call it again at any time to switch to another namespace or database.
 
-```csharp title="Method Syntax"
+```csharp title="Method syntax"
 await db.Use(ns, db)
 ```
 
-### Arguments
-
-<table>
-    <thead>
-        <tr>
-            <th colspan="2" scope="col">Arguments</th>
-            <th colspan="2" scope="col">Description</th>
-        </tr>
-    </thead>
-    <tbody>
-        <tr>
-            <td colspan="2" scope="col" scope="row" data-label="Arguments">
-                <code>namespace</code>
-                <label label="initially required" />
-            </td>
-            <td colspan="2" scope="col" scope="row" data-label="Description">
-                Switches to a specific namespace.
-            </td>
-        </tr>
-        <tr>
-            <td colspan="2" scope="col" scope="row" data-label="Arguments">
-                <code>database</code>
-                <label label="initially required" />
-            </td>
-            <td colspan="2" scope="col" scope="row" data-label="Description">
-                Switches to a specific database.
-            </td>
-        </tr>
-        <tr>
-            <td colspan="2" scope="col" scope="row" data-label="Arguments">
-                <code>cancellationToken</code>
-                <label label="optional" />
-            </td>
-            <td colspan="2" scope="col" scope="row" data-label="Description">
-                The cancellationToken enables graceful cancellation of asynchronous operations.
-            </td>
-        </tr>
-    </tbody>
-</table>
-
-### Example usage
+| Argument | Description |
+| --- | --- |
+| `ns` | The name of the namespace, or `null` to clear the selected namespace. |
+| `db` | The name of the database, or `null` to clear the selected database. |
+| `cancellationToken` | Optional. Cancels the operation. |
 
 ```csharp
 await db.Use("main", "main");
+```
+
+## `.UseNs()` and `.UseDb()` {#use-ns-db}
+
+`.UseNs()` changes the namespace and keeps the selected database. `.UseDb()` changes the database and keeps the selected namespace. Pass `null` to clear the selection. A database belongs to a namespace, so `.UseNs(null)` clears the database as well.
+
+```csharp title="Method syntax"
+await db.UseNs(ns)
+await db.UseDb(db)
+```
+
+```csharp
+await db.Use("main", "main");
+
+// Same namespace, another database
+await db.UseDb("analytics");
+
+// Clear the namespace and the database
+await db.UseNs(null);
 ```
 
 <br />
@@ -417,3 +400,70 @@ Server=ws://127.0.0.1:8000;AuthLevel=Namespace;NS=test;DB=test;User=root;Pass=se
 ```sh
 Client=mem://;Namespace=test;Database=test
 ```
+
+## Connection status {#status}
+
+The `Status` property gives the current state of the connection as a `ConnectionStatus` value, and the `StatusChanged` event is raised each time it changes.
+
+| Status | Meaning |
+| --- | --- |
+| `Disconnected` | The client is not connected. It never connected, it was disposed, or it stopped trying to reconnect. |
+| `Connecting` | The client is connecting to the server. |
+| `Reconnecting` | The connection was lost and the client is trying to connect again. |
+| `Connected` | The client is connected to the server. |
+
+The event arguments give the new `Status`, the `PreviousStatus` and the `Exception` that caused the change, if there is one:
+
+```csharp
+using SurrealDb.Net.Models;
+
+db.StatusChanged += (_, e) =>
+{
+    Console.WriteLine($"{e.PreviousStatus} -> {e.Status}");
+
+    if (e.Exception is not null)
+    {
+        Console.WriteLine(e.Exception.Message);
+    }
+};
+```
+
+The handlers run on the thread of the connection, so keep them short. Move slow work, such as a call to the database, to another task.
+
+## Reconnecting after a lost connection {#reconnect}
+
+A WebSocket client connects again by itself when the connection is lost. The first attempt is made immediately. Each failed attempt waits longer than the one before it, up to a maximum delay. The `Reconnect` property of `SurrealDbOptions` sets this behaviour:
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Enabled` | `true` | Connect again after the connection is lost. |
+| `Attempts` | `-1` | The number of failed attempts before the client stops trying, or `-1` to never stop. |
+| `RetryDelay` | 1 second | The delay before the second attempt. |
+| `RetryDelayMax` | 60 seconds | The longest delay between two attempts. |
+| `RetryDelayMultiplier` | `2` | The factor that multiplies the delay after each failed attempt. Must be `1` or more. |
+| `RetryDelayJitter` | `0.1` | A random change to each delay, as a fraction of it. `0.1` is plus or minus 10%. Must be between `0` and `1`. |
+
+Set the options on a `SurrealDbOptions` object, or with `.WithReconnect()` on the options builder:
+
+```csharp
+var options = SurrealDbOptions
+    .Create()
+    .FromConnectionString("Server=ws://127.0.0.1:8000/rpc;Namespace=main;Database=main")
+    .WithReconnect(reconnect =>
+    {
+        reconnect.Attempts = 10;
+        reconnect.RetryDelayMax = TimeSpan.FromSeconds(30);
+    })
+    .Build();
+
+using var db = new SurrealDbClient(options);
+```
+
+After it connects again, the client restores what the server lost with the old connection, before any other request runs:
+
+- the namespace, the database, the authentication and the variables of the client and of each [session](/docs/reference/dotnet/concepts/multiple-sessions)
+- the [live queries](/docs/reference/dotnet/concepts/live-queries), each in the namespace and database where it started
+
+A request sent while the client reconnects waits until the state is restored. A [streamed query](/docs/reference/dotnet/concepts/streaming) that is running when the connection is lost ends with an error, because the server cannot continue it.
+
+When the client stops trying, the status becomes `Disconnected` and the requests that wait fail with a `SurrealDbConnectionException`. The next request tries to connect again. To turn reconnection off, set `Enabled` to `false`.

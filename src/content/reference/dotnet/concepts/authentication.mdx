@@ -1,7 +1,7 @@
 ---
 position: 2
 title: Authentication
-description: Define record access, sign up and sign in users, authenticate with a token, read the signed-in user and end a session with the .NET SDK.
+description: Define record access, sign up and sign in users, authenticate with Tokens, use refresh tokens with Refresh and Revoke, configure automatic token renewal, read the signed-in user, and invalidate or reset a session with the .NET SDK.
 ---
 
 
@@ -21,8 +21,11 @@ The access method used will inform the input for `Access` in the `.SignUp()` and
 | [`db.SignUp()`](#signup) | Signs up a new record user through an access method |
 | [`db.SignIn()`](#signin) | Signs in to a root, namespace, database or record user |
 | [`db.Authenticate()`](#authenticate) | Authenticates the current connection with a token |
-| [`db.Invalidate()`](#invalidate) | Invalidates the authentication for the current connection |
+| [`db.Refresh()`](#refresh) | Gets new tokens from a refresh token and authenticates with them |
+| [`db.Revoke()`](#refresh) | Revokes a refresh token |
 | [`db.Info<T>()`](#info) | Returns the record of the signed-in record user |
+| [`db.Invalidate()`](#invalidate) | Invalidates the authentication for the current connection |
+| [`db.Reset()`](#reset) | Resets the session: authentication, variables, namespace and database |
 
 ## Defining access in your application
 
@@ -57,7 +60,7 @@ var authParams = new AuthParams
     Pass = "123456"
 };
 
-Jwt jwt = await db.SignUp(authParams);
+Tokens tokens = await db.SignUp(authParams);
 
 public class AuthParams : ScopeAuth
 {
@@ -69,7 +72,7 @@ public class AuthParams : ScopeAuth
 }
 ```
 
-`.SignUp()` creates the user record, signs the connection in as that user and returns the token as a `Jwt`.
+`.SignUp()` creates the user record, signs the connection in as that user and returns its tokens as a `Tokens` object.
 
 ```csharp title="Method Syntax"
 await db.SignUp(credentials)
@@ -141,7 +144,7 @@ var authParams = new AuthParams
     Pass = "123456"
 };
 
-Jwt jwt = await db.SignIn(authParams);
+Tokens tokens = await db.SignIn(authParams);
 
 public class AuthParams : ScopeAuth
 {
@@ -170,7 +173,7 @@ var authParams = new AuthParams
     Pass = "123456"
 };
 
-Jwt jwt = await db.SignIn(authParams);
+Tokens tokens = await db.SignIn(authParams);
 ```
 
 </TabItem>
@@ -178,17 +181,86 @@ Jwt jwt = await db.SignIn(authParams);
 
 ## Authenticating with a token {#authenticate}
 
-A token returned by `.SignUp()` or `.SignIn()` can authenticate another connection, or the same connection later, without the user's credentials. Pass it to `.Authenticate()`:
+The tokens returned by `.SignUp()` or `.SignIn()` can authenticate another connection, or the same connection later, without the user's credentials. Pass them to `.Authenticate()`:
 
-```csharp title="Method Syntax"
-await db.Authenticate(jwt)
+```csharp title="Method syntax"
+await db.Authenticate(tokens)
 ```
 
-The token is a `Jwt`, which can also be created from a token string that your application stored:
+`Tokens` holds an `Access` token and, when the access method issues one, a `Refresh` token. To authenticate with tokens that your application stored, create a `Tokens` object from them:
 
 ```csharp
-var jwt = new Jwt("<token>");
-await db.Authenticate(jwt);
+var tokens = new Tokens("<access-token>", "<refresh-token>");
+await db.Authenticate(tokens);
+```
+
+The refresh token is optional, so `new Tokens("<access-token>")` authenticates with an access token alone.
+
+## Using refresh tokens {#refresh}
+
+A record access method defined `WITH REFRESH` returns a refresh token together with the access token. A refresh token gets a new pair of tokens after the access token expires, without the user's credentials. To issue refresh tokens for the `account` access method defined at the top of this page, add the clause before `DURATION`:
+
+```csharp
+await db.Query(
+    $"""
+    DEFINE ACCESS OVERWRITE account ON DATABASE TYPE RECORD
+        SIGNUP ( CREATE user SET email = $email, pass = crypto::argon2::generate($pass) )
+        SIGNIN ( SELECT * FROM user WHERE email = $email AND crypto::argon2::compare(pass, $pass) )
+        WITH REFRESH
+        DURATION FOR TOKEN 15m, FOR SESSION 12h;
+    """
+);
+```
+
+`.Refresh()` sends the tokens, authenticates the current session with the new pair, and returns it. The server revokes the refresh token that you sent, so store the new pair and use its refresh token next time:
+
+```csharp title="Method syntax"
+await db.Refresh(tokens)
+await db.Revoke(tokens)
+```
+
+```csharp
+Tokens tokens = await db.SignIn(authParams);
+
+// Later, after the access token expired
+tokens = await db.Refresh(tokens);
+```
+
+`.Revoke()` revokes the refresh token, so it can no longer get new tokens. The current session stays authenticated. Both methods throw an `ArgumentException` when `tokens` holds no refresh token.
+
+```csharp
+await db.Revoke(tokens);
+```
+
+## Automatic token renewal {#renewal}
+
+The client renews an access token before it expires. When the session has a refresh token, the client uses it. When a system user (root, namespace or database) signed in with a username and password, the client signs in again with them. The renewal happens 60 seconds before the token expires. Two options of `SurrealDbOptions` change this behaviour:
+
+| Option | Builder method | Description |
+| --- | --- | --- |
+| `ExpiryMargin` | `.WithExpiryMargin()` | How long before the access token expires to renew it. Defaults to 60 seconds. |
+| `InvalidateOnExpiry` | `.WithInvalidateOnExpiry()` | When `true`, the client does not renew the token, and invalidates the session after the token expires. Defaults to `false`. |
+
+```csharp
+var options = SurrealDbOptions
+    .Create()
+    .WithEndpoint("ws://127.0.0.1:8000/rpc")
+    .WithExpiryMargin(TimeSpan.FromMinutes(2))
+    .Build();
+```
+
+A session made with [`.ForkSession()`](/docs/reference/dotnet/concepts/multiple-sessions#forksession) gets the access token of its parent but not the refresh token, because a refresh token can be used only once. That session is not renewed, and must sign in again after its token expires.
+
+## Reading the signed-in user {#info}
+
+`.Info<T>()` returns the record of the record user that the connection is signed in as.
+
+```csharp title="Method syntax"
+await db.Info<T>()
+```
+
+```csharp
+var currentUser = await db.Info<User>();
 ```
 
 ## Ending a session {#invalidate}
@@ -199,14 +271,10 @@ await db.Authenticate(jwt);
 await db.Invalidate();
 ```
 
-## Reading the signed-in user {#info}
+### Resetting a session {#reset}
 
-`.Info<T>()` returns the record of the record user that the connection is signed in as.
-
-```csharp title="Method Syntax"
-await db.Info<T>()
-```
+`.Reset()` returns the session to its first state. It removes the authentication, the variables and the selected namespace and database, and kills the live queries that the session started.
 
 ```csharp
-var currentUser = await db.Info<User>();
+await db.Reset();
 ```
