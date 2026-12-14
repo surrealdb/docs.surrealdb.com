@@ -2,9 +2,8 @@ import { Anchor, Box, Drawer } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { useEffect, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
-import type { NavSection } from "~/utils/navigation";
 import { MobileHeader, MobileNav } from "./header";
-import { PageNavigationProvider } from "./mobile-menu";
+import { type MobilePageNavigation, PageNavigationProvider } from "./mobile-menu";
 import { getProductFromPath } from "./products";
 import classes from "./style.module.scss";
 
@@ -18,7 +17,7 @@ import classes from "./style.module.scss";
  */
 export function PageFrame({ children }: { children: React.ReactNode }) {
     const [menuOpened, { toggle: toggleMenu, close: closeMenu }] = useDisclosure();
-    const [pageNavigation, setPageNavigation] = useState<NavSection[] | null>(null);
+    const [pageNavigation, setPageNavigation] = useState<MobilePageNavigation | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const { urlPathname } = usePageContext();
 

@@ -35,7 +35,7 @@ export function DefaultLayout({
 }: DefaultLayoutProps) {
     // Below `lg` the rail is reached from the top bar's menu, which shows this
     // page's part of the docs below the sections.
-    useMobilePageNavigation(data.navigation);
+    useMobilePageNavigation(data.navigation, data.startNavigation);
 
     return (
         <Shell

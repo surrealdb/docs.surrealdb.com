@@ -15,9 +15,9 @@ import { ColorSchemeToggle, HEADER_CONTROL_SIZE } from "~/components/ColorScheme
 import { SurrealDBLogo } from "~/components/Logo";
 import { SearchDocs } from "~/components/SearchDocs";
 import { VersionMenu } from "~/components/VersionMenu";
-import { type NavEntry, navLinksForPath } from "./nav";
+import { type NavEntry, navLinksForPath, navLinksForProduct } from "./nav";
 import { ProductSwitcherSegmented, ProductWordmark } from "./product-switcher";
-import { getProductFromPath } from "./products";
+import { getProductFromPath, type ProductId } from "./products";
 import classes from "./style.module.scss";
 
 /**
@@ -116,22 +116,44 @@ export function RailHeading({ children, action }: RailHeadingProps) {
     );
 }
 
+export interface RailModelProps {
+    /** Chooses a product without leaving the page, for a menu that shows its links in place. */
+    onSelect?: (id: ProductId) => void;
+    /** The product the switch shows while `onSelect` is given. */
+    selected?: ProductId;
+}
+
 /** The switch between the Database and Agent Memory docs. */
-export function RailModel() {
+export function RailModel({ onSelect, selected }: RailModelProps) {
     const { urlPathname } = usePageContext();
 
-    return <ProductSwitcherSegmented current={getProductFromPath(urlPathname)} />;
+    return (
+        <ProductSwitcherSegmented
+            current={getProductFromPath(urlPathname)}
+            onSelect={onSelect}
+            selected={selected}
+        />
+    );
 }
 
 /**
  * The sections of the current product's docs, headed "Overview". For the
  * Database docs the heading also holds the version the pages show.
  */
-export function RailOverview() {
+export interface RailOverviewProps {
+    /** The product whose sections to list, where the menu shows one other than the page's. */
+    product?: ProductId;
+    /** Leaves out the Get started row, for a menu that lists those pages itself. */
+    withoutStart?: boolean;
+}
+
+export function RailOverview({ product: shown, withoutStart }: RailOverviewProps) {
     const { urlPathname } = usePageContext();
-    const navLinks = navLinksForPath(urlPathname);
+    const product = shown ?? getProductFromPath(urlPathname);
+    const navLinks = (shown ? navLinksForProduct(shown) : navLinksForPath(urlPathname)).filter(
+        (entry) => !withoutStart || entry.label !== "Get started",
+    );
     const activeHref = useActiveOverviewHref(navLinks);
-    const product = getProductFromPath(urlPathname);
 
     return (
         <Box
