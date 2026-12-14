@@ -1,4 +1,5 @@
 import { Button, Menu } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { Icon, iconCheck, iconChevronDown } from "@surrealdb/ui";
 import { HEADER_CONTROL_SIZE } from "~/components/ColorSchemeToggle";
 import { MAJOR_VERSIONS, selectMajorVersion, useMajorVersion } from "~/utils/major-version";
@@ -11,15 +12,20 @@ import { MAJOR_VERSIONS, selectMajorVersion, useMajorVersion } from "~/utils/maj
  */
 export function VersionMenu() {
     const current = useMajorVersion();
+    // A touch screen has no hover, and a tap sends the hover events before the
+    // click, which would open the menu and then close it again. It opens and
+    // closes with the click alone, so tapping the button again cancels.
+    const touch = useMediaQuery("(hover: none)");
 
     return (
         <Menu
-            trigger="hover"
+            trigger={touch ? "click" : "hover"}
             transitionProps={{ transition: "scale-y" }}
         >
             <Menu.Target>
                 <Button
                     variant="default"
+                    radius={999}
                     h={HEADER_CONTROL_SIZE}
                     px="sm"
                     aria-label={`SurrealDB version: ${current.major}.x`}

@@ -68,7 +68,15 @@ export async function searchDocs(
     }
 
     if (!res.ok) {
-        throw new SearchError("Search is temporarily unavailable");
+        // Search is indexed by the production build only, so a preview or a
+        // local server has nothing to search rather than an outage.
+        const production = window.location.hostname === "surrealdb.com";
+
+        throw new SearchError(
+            production
+                ? "Search is temporarily unavailable"
+                : "Search is not available on this preview, which has no search index",
+        );
     }
 
     let data: unknown;
