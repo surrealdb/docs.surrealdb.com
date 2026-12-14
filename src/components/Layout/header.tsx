@@ -41,10 +41,11 @@ import {
     type NavMenuBadge,
     type NavMenuGroup,
 } from "./nav";
-import { ProductList, ProductWordmark } from "./product-switcher";
+import { ProductSwitcherSegmented, ProductWordmark } from "./product-switcher";
 import { getProductFromPath, PRODUCTS } from "./products";
 import { SidebarSection } from "./sidebar";
 import classes from "./style.module.scss";
+import { TreeControls, TreeProvider } from "./tree-state";
 
 export type {
     NavEntry,
@@ -698,6 +699,7 @@ export function Header({ navLinks, opened, onToggle }: HeaderProps) {
                         rel="noopener"
                         size="sm"
                         variant="gradient"
+                        radius={999}
                         visibleFrom="sm"
                         data-cta={HEADER_SIGNIN_CTA}
                         data-cta-destination="studio"
@@ -746,143 +748,158 @@ export function MobileNav({ navLinks, pageNavigation }: MobileNavProps) {
     const product = useCurrentProduct();
     const activeHref = useActiveHref(navLinks);
 
-    return (
-        <Stack
-            component="nav"
-            gap="md"
-            px="sm"
-            py="sm"
-        >
-            {/* The header has room for the sign-in button from `sm` up, so
-                phones reach it from here instead. */}
-            <Button
-                component="a"
-                href={signInUrl(DRAWER_SIGNIN_CTA)}
-                target="_blank"
-                rel="noopener"
-                variant="gradient"
-                hiddenFrom="sm"
-                fullWidth
-                data-cta={DRAWER_SIGNIN_CTA}
-                data-cta-destination="studio"
-                data-cta-placement="nav_drawer"
-            >
-                Sign in
-            </Button>
-            {/* The header version menu only has room from `sm` up, so phones
-                reach it from here instead. */}
-            {product.id === "surrealdb" && (
-                <Box hiddenFrom="sm">
-                    <VersionMenu />
-                </Box>
-            )}
-            <ProductList current={product.id} />
-            <Divider />
-            {/* The part of the docs this page belongs to comes first, so the
-                menu opens where the reader already is. */}
-            {pageNavigation && pageNavigation.length > 0 && (
-                <>
-                    <Stack
-                        gap="lg"
-                        data-mobile-page-nav
-                    >
-                        {pageNavigation.map((section) => (
-                            <SidebarSection
-                                key={section.title}
-                                section={section}
-                            />
-                        ))}
-                    </Stack>
-                    <Divider />
-                    <Text
-                        component="div"
-                        className={classes.navLinkLabel}
-                    >
-                        All sections
-                    </Text>
-                </>
-            )}
-            <Stack gap="xs">
-                {navLinks.map((entry, i) => {
-                    const groupActive =
-                        isMenuGroup(entry) &&
-                        (entry.href === activeHref ||
-                            flattenMenuItems(entry).some((item) => item.href === activeHref));
+    const pageSections = pageNavigation && pageNavigation.length > 0 ? pageNavigation : null;
 
-                    return (
-                        <Fragment key={entry.label}>
-                            {i > 0 && <Divider />}
-                            {isMenuGroup(entry) ? (
-                                <MantineNavLink
-                                    label={entry.label}
-                                    childrenOffset={16}
-                                    bdrs="xs"
-                                    py="sm"
-                                    active={groupActive}
-                                    defaultOpened={groupActive && !pageNavigation?.length}
-                                >
-                                    {/* Tapping the group label expands it here
-                                        rather than navigating, so the hub page
-                                        the desktop label links to needs its own
-                                        row to be reachable at all. */}
-                                    {entry.href && (
-                                        <MantineNavLink
-                                            label={`${entry.label} overview`}
-                                            href={entry.href}
-                                            bdrs="xs"
-                                            active={entry.href === activeHref}
-                                        />
-                                    )}
-                                    {entry.sections.map((section, sectionIndex) => (
-                                        <Fragment key={section.heading}>
-                                            <Text
-                                                component="div"
-                                                className={classes.navLinkLabel}
-                                                mt={sectionIndex > 0 ? "md" : undefined}
-                                            >
-                                                {section.heading}
-                                            </Text>
-                                            {section.items.map((item) => (
-                                                <MantineNavLink
-                                                    key={item.href}
-                                                    label={
-                                                        item.badge ? (
-                                                            <Group
-                                                                gap="xs"
-                                                                wrap="nowrap"
-                                                            >
-                                                                {item.label}
-                                                                <NavItemBadge badge={item.badge} />
-                                                            </Group>
-                                                        ) : (
-                                                            item.label
-                                                        )
-                                                    }
-                                                    description={item.description}
-                                                    href={item.href}
-                                                    component="a"
-                                                    py="sm"
-                                                    bdrs="xs"
-                                                    active={item.href === activeHref}
-                                                />
-                                            ))}
-                                        </Fragment>
-                                    ))}
-                                </MantineNavLink>
-                            ) : (
-                                <MantineNavLink
-                                    label={entry.label}
-                                    href={entry.href}
-                                    component="a"
-                                    bdrs="xs"
-                                    py="sm"
-                                    active={entry.href === activeHref}
+    return (
+        <TreeProvider>
+            <Stack
+                component="nav"
+                gap="md"
+                px="sm"
+                pb="sm"
+            >
+                {/* The controls stay at the top of the menu while the lists
+                    scroll, so they are in view however far down it is. */}
+                <Stack
+                    gap="sm"
+                    pt="sm"
+                    className={classes.mobileNavTop}
+                >
+                    {/* The header has room for the sign-in button and the
+                        version menu from `sm` up, so phones reach them from here
+                        instead, side by side. */}
+                    <Group
+                        gap="xs"
+                        wrap="nowrap"
+                        hiddenFrom="sm"
+                    >
+                        <Button
+                            component="a"
+                            href={signInUrl(DRAWER_SIGNIN_CTA)}
+                            target="_blank"
+                            rel="noopener"
+                            variant="gradient"
+                            radius={999}
+                            flex={1}
+                            data-cta={DRAWER_SIGNIN_CTA}
+                            data-cta-destination="studio"
+                            data-cta-placement="nav_drawer"
+                        >
+                            Sign in
+                        </Button>
+                        {product.id === "surrealdb" && <VersionMenu />}
+                    </Group>
+                    <ProductSwitcherSegmented current={product.id} />
+                    {pageSections && <TreeControls />}
+                </Stack>
+                {/* Every section of the docs comes first, below the product
+                    switch, and the part this page belongs to follows. */}
+                <Text
+                    component="div"
+                    className={classes.navLinkLabel}
+                >
+                    All sections
+                </Text>
+                <Stack gap="xs">
+                    {navLinks.map((entry, i) => {
+                        const groupActive =
+                            isMenuGroup(entry) &&
+                            (entry.href === activeHref ||
+                                flattenMenuItems(entry).some((item) => item.href === activeHref));
+
+                        return (
+                            <Fragment key={entry.label}>
+                                {i > 0 && <Divider />}
+                                {isMenuGroup(entry) ? (
+                                    <MantineNavLink
+                                        label={entry.label}
+                                        childrenOffset={16}
+                                        bdrs="xs"
+                                        py="sm"
+                                        active={groupActive}
+                                        defaultOpened={groupActive && !pageNavigation?.length}
+                                    >
+                                        {/* Tapping the group label expands it here
+                                            rather than navigating, so the hub page
+                                            the desktop label links to needs its own
+                                            row to be reachable at all. */}
+                                        {entry.href && (
+                                            <MantineNavLink
+                                                label={`${entry.label} overview`}
+                                                href={entry.href}
+                                                bdrs="xs"
+                                                active={entry.href === activeHref}
+                                            />
+                                        )}
+                                        {entry.sections.map((section, sectionIndex) => (
+                                            <Fragment key={section.heading}>
+                                                <Text
+                                                    component="div"
+                                                    className={classes.navLinkLabel}
+                                                    mt={sectionIndex > 0 ? "md" : undefined}
+                                                >
+                                                    {section.heading}
+                                                </Text>
+                                                {section.items.map((item) => (
+                                                    <MantineNavLink
+                                                        key={item.href}
+                                                        label={
+                                                            item.badge ? (
+                                                                <Group
+                                                                    gap="xs"
+                                                                    wrap="nowrap"
+                                                                >
+                                                                    {item.label}
+                                                                    <NavItemBadge
+                                                                        badge={item.badge}
+                                                                    />
+                                                                </Group>
+                                                            ) : (
+                                                                item.label
+                                                            )
+                                                        }
+                                                        description={item.description}
+                                                        href={item.href}
+                                                        component="a"
+                                                        py="sm"
+                                                        bdrs="xs"
+                                                        active={item.href === activeHref}
+                                                    />
+                                                ))}
+                                            </Fragment>
+                                        ))}
+                                    </MantineNavLink>
+                                ) : (
+                                    <MantineNavLink
+                                        label={entry.label}
+                                        href={entry.href}
+                                        component="a"
+                                        bdrs="xs"
+                                        py="sm"
+                                        active={entry.href === activeHref}
+                                    />
+                                )}
+                            </Fragment>
+                        );
+                    })}
+                </Stack>
+                {pageSections && (
+                    <>
+                        <Divider />
+                        <Stack
+                            gap="lg"
+                            data-mobile-page-nav
+                        >
+                            {pageSections.map((section) => (
+                                <SidebarSection
+                                    key={section.title}
+                                    section={section}
                                 />
-                            )}
-                        </Fragment>
-                    );
-                })}
+                            ))}
+                        </Stack>
+                    </>
+                )}
             </Stack>
-        </Stack>
+        </TreeProvider>
     );
 }

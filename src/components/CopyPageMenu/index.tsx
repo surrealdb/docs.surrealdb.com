@@ -105,6 +105,7 @@ export function CopyPageMenu() {
                     the reference docs, rather than floating inside the label. */}
                 <Button
                     size="xs"
+                    radius={999}
                     className={classes.copyButton}
                     leftSection={leftSection}
                     rightSection={

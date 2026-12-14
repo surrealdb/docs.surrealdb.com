@@ -22,6 +22,7 @@ import {
 import { ProductSwitcherSegmented } from "./product-switcher";
 import { getProductFromPath } from "./products";
 import classes from "./style.module.scss";
+import { TreeControls, TreeParent, TreeProvider, useTreeNode } from "./tree-state";
 
 /**
  * Left inset shared by every sidebar block. The nav links add their own 8px
@@ -176,6 +177,7 @@ function SidebarNavBranch({
     const [opened, setOpened] = useState(current);
     const bodyId = useId();
     const reducedMotion = useReducedMotion();
+    const nodeId = useTreeNode(opened, setOpened);
 
     useEffect(() => {
         if (current) setOpened(true);
@@ -220,7 +222,9 @@ function SidebarNavBranch({
                 transitionDuration={reducedMotion ? 0 : 250}
                 transitionTimingFunction="cubic-bezier(0.16, 1, 0.3, 1)"
             >
-                <Box pl={16}>{children}</Box>
+                <Box pl={16}>
+                    <TreeParent id={nodeId}>{children}</TreeParent>
+                </Box>
             </Collapse>
         </Box>
     );
@@ -362,10 +366,16 @@ function SidebarDisclosure({
         if (!start && !current && !touched.current) setOpened(false);
     }, [start, current]);
 
-    function toggle() {
+    function setOpen(next: boolean) {
         touched.current = true;
-        if (!opened) setMounted(true);
-        setOpened((value) => !value);
+        if (next) setMounted(true);
+        setOpened(next);
+    }
+
+    const nodeId = useTreeNode(opened, setOpen);
+
+    function toggle() {
+        setOpen(!opened);
     }
 
     return (
@@ -410,7 +420,7 @@ function SidebarDisclosure({
                         gap="xs"
                         className={small ? classes.sidebarSubgroupBody : classes.sidebarGroupBody}
                     >
-                        {children}
+                        <TreeParent id={nodeId}>{children}</TreeParent>
                     </Stack>
                 )}
             </Collapse>
@@ -565,54 +575,63 @@ export function Sidebar({ navigation, groups, versionSelector, ...props }: Sideb
     const startGroup = groups?.some((group) => groupContains(group, urlPathname)) ? -1 : 0;
 
     return (
-        <SidebarPane
-            {...props}
-            header={
-                <>
-                    {/* The product switch and the version menu are controls, not
+        <TreeProvider>
+            <SidebarPane
+                {...props}
+                header={
+                    <>
+                        {/* The product switch and the version menu are controls, not
                         navigation within this product's docs, so they stay above
                         the listing. */}
-                    <Box
-                        px={SIDEBAR_INSET}
-                        mb="md"
-                    >
-                        <ProductSwitcherSegmented current={product} />
-                    </Box>
-                    {versionSelector && (
                         <Box
                             px={SIDEBAR_INSET}
-                            mt="sm"
                             mb="md"
                         >
-                            {versionSelector}
+                            <ProductSwitcherSegmented current={product} />
                         </Box>
-                    )}
-                </>
-            }
-        >
-            <Stack
-                gap={groups ? 2 : "lg"}
-                component="nav"
-                ref={nav}
-                px={SIDEBAR_INSET}
+                        {versionSelector && (
+                            <Box
+                                px={SIDEBAR_INSET}
+                                mt="sm"
+                                mb="md"
+                            >
+                                {versionSelector}
+                            </Box>
+                        )}
+                        <Box
+                            px={SIDEBAR_INSET}
+                            mb="sm"
+                        >
+                            <TreeControls />
+                        </Box>
+                    </>
+                }
             >
-                {groups
-                    ? groups.map((group, index) => (
-                          <SidebarGroup
-                              key={group.path}
-                              group={group}
-                              start={
-                                  index === startGroup && groupRows(group) <= START_OPEN_MAX_ROWS
-                              }
-                          />
-                      ))
-                    : navigation.map((section) => (
-                          <SidebarSection
-                              key={section.title}
-                              section={section}
-                          />
-                      ))}
-            </Stack>
-        </SidebarPane>
+                <Stack
+                    gap={groups ? 2 : "lg"}
+                    component="nav"
+                    ref={nav}
+                    px={SIDEBAR_INSET}
+                >
+                    {groups
+                        ? groups.map((group, index) => (
+                              <SidebarGroup
+                                  key={group.path}
+                                  group={group}
+                                  start={
+                                      index === startGroup &&
+                                      groupRows(group) <= START_OPEN_MAX_ROWS
+                                  }
+                              />
+                          ))
+                        : navigation.map((section) => (
+                              <SidebarSection
+                                  key={section.title}
+                                  section={section}
+                              />
+                          ))}
+                </Stack>
+            </SidebarPane>
+        </TreeProvider>
     );
 }

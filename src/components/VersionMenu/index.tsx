@@ -20,6 +20,7 @@ export function VersionMenu() {
             <Menu.Target>
                 <Button
                     variant="default"
+                    radius={999}
                     h={HEADER_CONTROL_SIZE}
                     px="sm"
                     aria-label={`SurrealDB version: ${current.major}.x`}
