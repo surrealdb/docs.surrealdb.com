@@ -33,6 +33,7 @@ import { openDocsSearch, SearchDocs } from "~/components/SearchDocs";
 import { VersionMenu } from "~/components/VersionMenu";
 import type { NavSection } from "~/utils/navigation";
 import { ColorSchemeToggle, HEADER_CONTROL_SIZE } from "../ColorSchemeToggle";
+import type { MobilePageNavigation } from "./mobile-menu";
 import {
     flattenMenuItems,
     isMenuGroup,
@@ -739,8 +740,8 @@ export function Header({ navLinks, opened, onToggle }: HeaderProps) {
 }
 
 export interface MobileNavProps {
-    /** The sidebar of the page being read, shown first when there is one. */
-    pageNavigation?: NavSection[] | null;
+    /** What the page being read hands to the menu: its own sidebar and the Get started ones. */
+    pageNavigation?: MobilePageNavigation | null;
 }
 
 export function MobileNav({ pageNavigation }: MobileNavProps) {
@@ -749,20 +750,28 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
     // so a reader can pick a page there. The menu closes with a navigation, and
     // opens on the product of the current page.
     const [viewed, setViewed] = useState<ProductId>(product.id);
-    const navLinks = navLinksForProduct(viewed);
+    // Get started has no row here: its pages are listed under the sections,
+    // unless the page being read is one of them and its own sidebar shows them.
+    const navLinks = navLinksForProduct(viewed).filter((entry) => entry.label !== "Get started");
     const activeHref = useActiveHref(navLinks);
 
     const pageSections =
-        viewed === product.id && pageNavigation && pageNavigation.length > 0
-            ? pageNavigation
+        viewed === product.id && pageNavigation && pageNavigation.navigation.length > 0
+            ? pageNavigation.navigation
             : null;
+    const startSections = pageSections?.some((section) => section.title === "Get started")
+        ? null
+        : (pageNavigation?.start?.[viewed] ?? null);
 
     return (
+        // The accent follows the product being viewed, which the menu can
+        // change without leaving the page.
         <Stack
             component="nav"
             gap="md"
             px="sm"
             pb="sm"
+            data-product={viewed}
         >
             {/* The controls stay at the top of the menu while the lists
                     scroll, so they are in view however far down it is. */}
@@ -826,7 +835,7 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
                                     bdrs="xs"
                                     py="sm"
                                     active={groupActive}
-                                    defaultOpened={groupActive && !pageNavigation?.length}
+                                    defaultOpened={groupActive && !pageSections}
                                 >
                                     {/* Tapping the group label expands it here
                                             rather than navigating, so the hub page
@@ -890,6 +899,19 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
                     );
                 })}
             </Stack>
+            {startSections && startSections.length > 0 && (
+                <>
+                    <Divider />
+                    <Stack gap="lg">
+                        {startSections.map((section) => (
+                            <SidebarSection
+                                key={section.title}
+                                section={section}
+                            />
+                        ))}
+                    </Stack>
+                </>
+            )}
             {pageSections && (
                 <>
                     <Divider />
