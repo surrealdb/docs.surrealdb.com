@@ -1,7 +1,7 @@
 ---
 position: 3
 title: Kubernetes operator
-description: "Install the Agent Memory operator with Helm, run Agent Memory in your own Kubernetes cluster from one AgentMemory resource against SurrealDS or another SurrealDB endpoint, connect to it, upgrade it and read its status."
+description: "Install the Agent Memory operator with Helm, run Agent Memory in your own Kubernetes cluster with a SurrealDB Enterprise licence from one AgentMemory resource against SurrealDS or another SurrealDB endpoint, connect to it, upgrade it and read its status."
 ---
 
 # Run Agent Memory with the Kubernetes operator
@@ -21,14 +21,14 @@ Agent Memory runs four roles from one server image. For an `AgentMemory` resourc
 | Worker | `<name>-worker` | None | Runs document ingest and the background passes. Run as many replicas as you need. |
 | Scheduler | `<name>-scheduler` | None | Queues the background passes. Always one replica. |
 
-The user API and the management API both answer `GET /api/v1/health`. The roles store their data in SurrealDB, either a [SurrealDS](/docs/operate/enterprise/product/surrealds) group that the [SurrealDB operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator) runs, or any SurrealDB endpoint that the pods can reach. Document originals go to an object store.
+The user API and the management API both answer `GET /api/v1/health` for liveness and `GET /api/v1/ready` for readiness. The roles store their data in SurrealDB, either a [SurrealDS](/docs/operate/enterprise/product/surrealds) group that the [SurrealDB operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator) runs, or any SurrealDB endpoint that the pods can reach. Document originals go to an object store.
 
 The Agent Memory operator and the SurrealDB operator are separate. Each has its own chart, and you can install the Agent Memory operator without the `SurrealDS` resource type.
 
 ## Requirements
 
 - Kubernetes 1.34 or later, and Helm 3.
-- An Agent Memory Enterprise agreement for self-hosted deployment, which includes pull credentials for the Agent Memory server image. To arrange one, [contact sales](https://surrealdb.com/contact/sales).
+- A SurrealDB Enterprise licence with the `AGENTMEMORY` entitlement: a licence key, or a licence file for clusters without internet access. One licence covers both SurrealDB Enterprise and Agent Memory. See [Licensing](/docs/operate/enterprise/product/licensing).
 - A SurrealDB database for Agent Memory: a `SurrealDS` group in the same namespace, or an endpoint that the pods can reach.
 - An object store for document originals, such as an S3 bucket or an Azure Blob Storage container.
 - An API key for the embedding model, and for a language model provider. [Enterprise configuration](/docs/agent-memory/operate/enterprise/configuration) lists the providers and the settings for each.
@@ -83,14 +83,12 @@ The steps below create Agent Memory in the namespace `agent-memory`, against a S
 
 ### 1. Store the secrets
 
-Create the namespace, then store the registry pull credentials from SurrealDB, the root credentials of the database, a management API key of your choice and the embedding provider's API key:
+Create the namespace, then store your SurrealDB Enterprise licence key, the root credentials of the database, a management API key of your choice and the embedding provider's API key:
 
 ```bash
 kubectl create namespace agent-memory
-kubectl -n agent-memory create secret docker-registry ghcr-pull \
-  --docker-server=ghcr.io \
-  --docker-username="$GHCR_USERNAME" \
-  --docker-password="$GHCR_TOKEN"
+kubectl -n agent-memory create secret generic agent-memory-license \
+  --from-literal=SPECTRON_LICENSE_KEY="$SURREAL_LICENSE_KEY"
 kubectl -n agent-memory create secret generic surrealdb-root \
   --from-literal=username=root --from-literal=password="$SURREALDB_PASSWORD"
 kubectl -n agent-memory create secret generic management-key \
@@ -99,7 +97,7 @@ kubectl -n agent-memory create secret generic embeddings-key \
   --from-literal=api-key="$EMBEDDINGS_API_KEY"
 ```
 
-The kubelet uses `ghcr-pull` to pull the Agent Memory server image. The operator reads only the names of the other Secrets, and the roles read their values as environment variables when they start.
+Use the same licence key as your SurrealDB Enterprise database, provided that the licence carries the `AGENTMEMORY` entitlement. Agent Memory roles do not register machines or count CPU cores against the licence's node and core limits. The operator reads only the names of these Secrets, and the roles read their values as environment variables when they start.
 
 ### 2. Create the `AgentMemory` resource
 
@@ -113,8 +111,9 @@ metadata:
   namespace: agent-memory
 spec:
   image: ghcr.io/surrealdb/agent-memory:<version>
-  imagePullSecrets:
-    - name: ghcr-pull
+  envFrom:
+    - secretRef:
+        name: agent-memory-license
   surrealdb:
     endpoint: ws://surrealdb.data.svc.cluster.local:8000
     credentials:
@@ -148,11 +147,12 @@ When `Ready` is `True`, the four Deployments are available and both Services hav
 
 ### 3. Check the APIs
 
-Forward the user API's port and ask for its health:
+Forward the user API's port and check its liveness and readiness:
 
 ```bash
 kubectl -n agent-memory port-forward svc/agent-memory-user-api 9095:9095 &
 curl -fsS http://localhost:9095/api/v1/health
+curl -fsS http://localhost:9095/api/v1/ready
 ```
 
 Use the management API on port 9090, with the management key, to create Contexts, principals and API keys. Your applications then reach a Context through the user API with the same [REST API, MCP server and SDKs](/docs/agent-memory/reference) as on SurrealDB Cloud.
@@ -167,7 +167,7 @@ spec:
     name: agent-memory-db
 ```
 
-An `AgentMemory` sets exactly one of `surrealdb` and `surrealdbRef`. With a reference, the operator waits until the group is ready before it reports Agent Memory as ready. With an endpoint, the operator does not check the database, and a database that the roles cannot reach shows as Deployments that do not become available.
+An `AgentMemory` sets exactly one of `surrealdb` and `surrealdbRef`. With a reference, the operator waits until the group is ready before it reports Agent Memory as ready. Bring the `SurrealDS` group up before `AgentMemory` so that a database node registers the licence before the Agent Memory roles validate it. With an endpoint, the operator does not check the database, and a database that the roles cannot reach shows as Deployments that do not become available.
 
 ## Configure the deployment
 
@@ -201,6 +201,38 @@ spec:
 ```
 
 With a read-only root file system, the operator mounts a writable directory at `/tmp` in every role, because document parsing writes temporary files there.
+
+### Run offline or from your own registry
+
+For a cluster without internet access, copy `ghcr.io/surrealdb/agent-memory-operator:<version>` and `ghcr.io/surrealdb/agent-memory:<version>` to your registry, set `image.repository` on the chart and `spec.image` on the `AgentMemory` resource, and add `imagePullSecrets` where your registry requires credentials.
+
+Store your signed `.lic` file (carrying the `AGENTMEMORY` and `OFFLINE` entitlements) in a Secret instead of a licence key, mount it read-only on every role, and point `SPECTRON_LICENSE_FILE` at it:
+
+```bash
+kubectl -n agent-memory create secret generic agent-memory-license-file \
+  --from-file=license.lic=<licence-id>.lic
+kubectl -n agent-memory create configmap agent-memory-license-env \
+  --from-literal=SPECTRON_LICENSE_FILE=/etc/agent-memory/license/license.lic
+```
+
+```yaml
+spec:
+  envFrom:
+    - configMapRef:
+        name: agent-memory-license-env
+  extraVolumes:
+    - name: license
+      secret:
+        secretName: agent-memory-license-file
+  extraVolumeMounts:
+    - name: license
+      mountPath: /etc/agent-memory/license
+      readOnly: true
+```
+
+Remove `SPECTRON_LICENSE_KEY` when you switch to a licence file: a role refuses to start when both are set. With `secretRolloutSupport.enabled`, replacing the contents of `agent-memory-license-file` restarts the four roles so that they load the renewed file.
+
+When you set `SSL_CERT_FILE` on the pods for an internal certificate authority and still validate a licence key online, include public root CAs in that file as well: `SSL_CERT_FILE` replaces the container's trust store for outbound HTTPS, including calls to `api.keygen.sh`.
 
 ### Embeddings through an OpenAI-compatible endpoint
 
@@ -273,6 +305,6 @@ A release can add schema migrations for Contexts. The scheduler queues one migra
 | `UserApiHTTPRouteReady`, `MgmtApiHTTPRouteReady` | `GatewayAPINotInstalled` | `spec.gateway` is set, but the Gateway API is not installed. |
 | `Ready` | `ReconcileError` | The operator could not apply the resources. Its log has the error. |
 
-A role that exits about 30 seconds after it starts, and never opens its port, cannot connect to the database. Read the earlier container's log with `kubectl -n agent-memory logs deploy/agent-memory-worker --previous`, then check the endpoint, the root credentials and any NetworkPolicy between the pods and the database.
+A role that exits right after it starts, before opening its port, was refused by the licence check (for example a missing key, a licence without the `AGENTMEMORY` entitlement, or no database node registered yet on the licence). A role that exits about 30 seconds after it starts cannot connect to the database. In either case, read the earlier container's log with `kubectl -n agent-memory logs deploy/agent-memory-worker --previous`, then check the licence Secret, the endpoint, the root credentials and any NetworkPolicy between the pods and the database.
 
 The operator serves metrics in OpenMetrics format at `/metrics` on port 8080, prefixed with `agent_memory_operator_agentmemory_reconcile_`.
