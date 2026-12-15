@@ -1,5 +1,6 @@
-import { Box, useComputedColorScheme } from "@mantine/core";
+import { Box, Text, useComputedColorScheme } from "@mantine/core";
 import { SurrealistMini as KitSurrealistMini, type MiniConfig } from "@surrealdb/ui";
+import { useEffect, useRef, useState } from "react";
 import classes from "./style.module.scss";
 
 type SurrealistMiniProps = Omit<MiniConfig, "transparent">;
@@ -14,13 +15,33 @@ type SurrealistMiniProps = Omit<MiniConfig, "transparent">;
  *
  * The embed's `auto` theme follows the operating system rather than the site,
  * so it is handed the site's scheme unless a page sets a theme of its own.
+ *
+ * A frame keeps the gestures that start inside it, so on a touch screen a
+ * reader who scrolls the page with a finger on the embed scrolls the embed
+ * instead, and cannot leave it. Until the embed is tapped, a cover over it
+ * (shown only on touch screens) leaves those gestures to the page. Touching
+ * anything outside the embed covers it again.
  */
 export function SurrealistMini({ theme, ...props }: SurrealistMiniProps) {
     const siteScheme = useComputedColorScheme("dark");
     const scheme = theme && theme !== "auto" ? theme : siteScheme;
+    const root = useRef<HTMLDivElement>(null);
+    const [active, setActive] = useState(false);
+
+    useEffect(() => {
+        if (!active) return;
+
+        const onPointerDown = (event: PointerEvent) => {
+            if (!root.current?.contains(event.target as Node)) setActive(false);
+        };
+
+        document.addEventListener("pointerdown", onPointerDown);
+        return () => document.removeEventListener("pointerdown", onPointerDown);
+    }, [active]);
 
     return (
         <Box
+            ref={root}
             className={classes.root}
             data-orientation={props.orientation ?? "vertical"}
         >
@@ -44,6 +65,19 @@ export function SurrealistMini({ theme, ...props }: SurrealistMiniProps) {
                     transparent: true,
                 }}
             />
+            {!active && (
+                <Box
+                    className={classes.touchCover}
+                    onClick={() => setActive(true)}
+                >
+                    <Text
+                        className={classes.touchCoverHint}
+                        fz="xs"
+                    >
+                        Tap to use the editor
+                    </Text>
+                </Box>
+            )}
         </Box>
     );
 }

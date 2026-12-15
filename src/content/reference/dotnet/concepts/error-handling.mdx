@@ -1,0 +1,130 @@
+---
+position: 8
+title: Error handling
+description: Handle errors in the .NET SDK - SurrealDbException and the server error kinds such as SurrealDbNotAllowedException, SurrealDbNotFoundException and SurrealDbThrownException, statement errors in a SurrealDbResponse with HasErrors and EnsureAllOks, errors from imports, API calls and streams, client errors for sessions, transactions and lost connections, and which errors are safe to retry.
+---
+
+# Error handling
+
+The .NET SDK reports a failure as an exception. Every exception that the SDK defines derives from `SurrealDbException`, so one `catch` handles all of them, and a subclass tells you what failed. This page covers the exception types, where each one comes from, and how to decide what to do with it. For every exception class with its properties, see the [errors reference](/docs/reference/dotnet/api/errors).
+
+A failed statement inside a query is the exception to this rule: [`.Query()`](/docs/reference/dotnet/concepts/executing-queries#query) and `.RawQuery()` return it in the response instead of throwing, because the other statements of the query can still succeed.
+
+## The exception types
+
+| Exception | Namespace | Thrown when |
+| --- | --- | --- |
+| `SurrealDbException` | `SurrealDb.Net.Exceptions` | The base class of every exception below. |
+| `SurrealDbRpcException` | `SurrealDb.Net.Exceptions` | The base class of the server errors. The server refused or failed a request. |
+| `SurrealDbErrorResultException` | `SurrealDb.Net.Exceptions` | A call that the SDK runs as a query internally, such as `.Api()`, got an error result. The message is the error of the statement. |
+| `SurrealDbImportException` | `SurrealDb.Net.Exceptions.Methods` | An import failed. See [import and export](/docs/reference/dotnet/concepts/import-and-export#import). |
+| `SurrealDbApiException` | `SurrealDb.Net.Exceptions` | `.EnsureSuccessStatusCode()` found a status outside the 2xx range. See [`.Api()`](/docs/reference/dotnet/concepts/executing-queries#api). |
+| `ResponseUnsuccessfulException` | `SurrealDb.Net.Exceptions.Response` | `.EnsureAllOks()` found a failed statement in a response. |
+| `InvalidSessionException` | `SurrealDb.Net.Exceptions` | A call used a session that does not exist, for example one that was closed. |
+| `SurrealDbTransactionException` | `SurrealDb.Net.Exceptions` | A call used a transaction that was already committed or cancelled. |
+| `EngineDisposedSurrealDbException` | `SurrealDb.Net.Exceptions` | A call used a client that was disposed. |
+| `SurrealDbEmbeddedException` | `SurrealDb.Net.Exceptions.Embedded` | An [embedded engine](/docs/reference/dotnet/embedding) reported an error. |
+
+The SDK also throws the standard .NET exceptions where they apply: `OperationCanceledException` when a `CancellationToken` cancels a call, `HttpRequestException` when an HTTP request fails, and `ArgumentException` for an argument that is not valid, such as `Tokens` without a refresh token passed to `.Refresh()`.
+
+## Catching server errors
+
+When the server refuses or fails a request, the SDK throws a subclass of `SurrealDbRpcException` that matches the kind of error the server reports. All these classes are in the `SurrealDb.Net.Exceptions.Rpc` namespace:
+
+| Exception | Kind of error | Properties |
+| --- | --- | --- |
+| `SurrealDbValidationException` | The request is not valid, for example a query that does not parse | `IsParseError`, `ParameterName` |
+| `SurrealDbNotFoundException` | A table, record, namespace, database or method does not exist | `TableName`, `RecordId`, `NamespaceName`, `DatabaseName`, `MethodName` |
+| `SurrealDbNotAllowedException` | Authentication failed, or a permission or capability denies the request | `IsTokenExpired`, `IsInvalidAuth`, `IsScriptingBlocked`, `MethodName`, `FunctionName` |
+| `SurrealDbAlreadyExistsException` | A record, table or other resource already exists | `TableName`, `RecordId` |
+| `SurrealDbQueryException` | The query timed out, was cancelled, or did not run | `IsTimedOut`, `IsCancelled`, `IsNotExecuted`, `Timeout` |
+| `SurrealDbThrownException` | A `THROW` statement ended the query | |
+| `SurrealDbConfigurationException` | The server configuration does not support the request | `IsLiveQueryNotSupported` |
+| `SurrealDbConnectionException` | The connection failed or was lost | |
+| `SurrealDbSerializationException` | The server could not read or write a value | `IsDeserialization` |
+| `SurrealDbInternalException` | Any other error, including an error whose kind the SDK does not know | |
+
+Each class except `SurrealDbThrownException` and `SurrealDbInternalException` has a `Kind` property that gives the detail the server sent, such as `Auth` or `Parse`. The `Message` is the text of the server error. When one error caused another, `Cause` gives the earlier error, typed as a `SurrealDbException`.
+
+Catch the specific classes first and `SurrealDbException` last:
+
+```csharp
+using SurrealDb.Net.Exceptions;
+using SurrealDb.Net.Exceptions.Rpc;
+
+try
+{
+    await db.SignIn(authParams);
+}
+catch (SurrealDbNotAllowedException ex) when (ex.IsInvalidAuth)
+{
+    Console.WriteLine("The email or the password is wrong.");
+}
+catch (SurrealDbException ex)
+{
+    Console.WriteLine($"Sign in failed: {ex.Message}");
+}
+```
+
+A `catch` with a `when` filter matches on one detail of a kind. For example, `SurrealDbNotAllowedException` with `IsTokenExpired` means that the session must [authenticate](/docs/reference/dotnet/concepts/authentication) again, while the same exception with `IsInvalidAuth` means the credentials are wrong.
+
+## Handling statement errors
+
+`.Query()` and `.RawQuery()` throw only when the whole query fails, for example because it does not parse. When one statement fails, the response holds an error result for it, and the results of the other statements stay available. The response gives several ways to find the errors:
+
+| Member | Description |
+| --- | --- |
+| `HasErrors` | `true` when at least one statement failed |
+| `Errors` | The error results, in the order of the statements |
+| `FirstError` | The first error result, or `null` |
+| `.EnsureAllOks()` | Throws a `ResponseUnsuccessfulException` when a statement failed, and otherwise returns the response |
+
+An error result is an `ISurrealDbErrorResult`. A `SurrealDbErrorResult` gives the error text in `Details` and the kind of the error in `Kind`:
+
+```csharp
+using SurrealDb.Net.Models.Response;
+
+var response = await db.RawQuery(
+    "CREATE order:1 SET total = 20; THROW 'Out of stock'; SELECT * FROM order;"
+);
+
+foreach (var error in response.Errors.OfType<SurrealDbErrorResult>())
+{
+    Console.WriteLine($"{error.Kind}: {error.Details}");
+}
+
+var orders = response.GetValue<List<Order>>(2);
+```
+
+`.GetValue<T>()` throws a `NotSupportedException` when the result at that index is an error result. Check `HasErrors` or call `.EnsureAllOks()` before you read the values of a query whose statements can fail.
+
+A [streamed query](/docs/reference/dotnet/concepts/streaming) reports a failed statement in the `Error` property of its finished frame, and throws only for an error that belongs to no statement.
+
+## Client errors
+
+Some exceptions come from the SDK itself, not from the server. They usually mean that the code uses an object after the end of its life:
+
+- **`InvalidSessionException`:** the session was closed with [`.CloseSession()`](/docs/reference/dotnet/concepts/multiple-sessions#closesession). Create a new session.
+- **`SurrealDbTransactionException`:** the [transaction](/docs/reference/dotnet/concepts/transactions) was committed or cancelled. Begin a new transaction for more work.
+- **`EngineDisposedSurrealDbException`:** the client was disposed. Calls that were waiting when it was disposed also end with this exception.
+- **`NotSupportedException`:** the connection does not support the method, for example `.BeginTransaction()` over HTTP or `.Gql()` with an embedded engine.
+
+A lost WebSocket connection gives a `SurrealDbConnectionException` once the client stops trying to [reconnect](/docs/reference/dotnet/concepts/connecting-to-surrealdb#reconnect). While the client is reconnecting, requests wait instead of failing.
+
+## Deciding whether to retry
+
+Retry only a request that failed for a reason that does not depend on the request:
+
+| Error | Retry | Reason |
+| --- | --- | --- |
+| `SurrealDbConnectionException`, `HttpRequestException` | Yes, with care | The request may or may not have run before the connection failed. Retry only work that is safe to run twice. |
+| `SurrealDbQueryException` with `IsTimedOut` | Yes, with care | The query took longer than its timeout. It may succeed with more time or less data. |
+| `SurrealDbNotAllowedException` with `IsTokenExpired` | After a new sign in | Authenticate again, or [refresh the tokens](/docs/reference/dotnet/concepts/authentication#refresh), and then send the request again. |
+| `SurrealDbThrownException`, or an error result from a statement | No | The query itself failed, for example because of its data or a `THROW`. |
+| Another server error, such as `SurrealDbValidationException` or `SurrealDbAlreadyExistsException` | No | The server refuses the request, and sending it again gives the same answer. |
+
+## Embedded engines and older servers
+
+An embedded engine reports an error as a `SurrealDbEmbeddedException` that holds the text of the error, so the server error classes above do not apply to it.
+
+The class of a server error comes from the kind that the server reports. When a server sends no kind, such as SurrealDB 2.x, the SDK uses the error code instead, which is less precise: a failed query, such as a `THROW` or a record that already exists, then gives a `SurrealDbInternalException`. SurrealDB 3.x also reports some errors with a less precise kind than 4.0. Code that has to work with several versions of SurrealDB should catch `SurrealDbException` as well as the specific classes.
