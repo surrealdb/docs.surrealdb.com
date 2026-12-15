@@ -1,7 +1,7 @@
 ---
 position: 3
 title: Executing queries
-description: Run SurrealQL with .Query() and .RawQuery(), call a SurrealQL function with .Run(), and keep variables on the connection with .Set() and .Unset() in the .NET SDK.
+description: Run SurrealQL with .Query() and .RawQuery(), run ISO GQL with .Gql(), call DEFINE API endpoints with .Api(), call a SurrealQL function with .Run(), and keep variables on the connection with .Set() and .Unset() in the .NET SDK.
 ---
 
 # Executing queries
@@ -23,6 +23,14 @@ The methods below run [SurrealQL statements](/docs/reference/query-language/stat
         <tr>
             <td scope="row" data-label="Method"><a href="#raw_query"> <code> db.RawQuery() </code></a></td>
             <td scope="row" data-label="Description">Runs a set of SurrealQL statements against the database, based on a raw SurrealQL query</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Method"><a href="#gql"> <code> db.Gql() </code></a></td>
+            <td scope="row" data-label="Description">Runs a query written in ISO GQL</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Method"><a href="#api"> <code> db.Api() </code></a></td>
+            <td scope="row" data-label="Description">Calls an endpoint defined with <code>DEFINE API</code></td>
         </tr>
         <tr>
             <td scope="row" data-label="Method"><a href="#run"> <code> db.Run() </code></a></td>
@@ -341,3 +349,79 @@ await db.Unset(key)
 ```csharp
 await db.Unset("name");
 ```
+
+## `.Gql()` {#gql}
+
+Runs a query written in [ISO GQL](/docs/learn/querying/gql/overview), such as a `MATCH` pattern. Like `.RawQuery()`, it takes an optional dictionary of parameters and returns one result for each statement. It needs SurrealDB 3.3.0 or later over HTTP or WebSocket. An embedded engine throws a `NotSupportedException`.
+
+```csharp title="Method syntax"
+await db.Gql(query, parameters)
+```
+
+```csharp
+var result = await db.Gql("MATCH (p:person) RETURN p.name");
+
+var names = result.GetValue<List<Dictionary<string, string>>>(0);
+```
+
+## `.Api()` {#api}
+
+Calls an endpoint defined with [`DEFINE API`](/docs/reference/query-language/statements/define/api), in the namespace, database and transaction of the session. It needs SurrealDB 3.0.0 or later. The call does not go through the HTTP router of the server. For example, this statement defines an endpoint:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE API "/hello/:name" FOR get THEN {
+	RETURN {
+		status: 200,
+		body: { message: 'Hello, ' + $request.params.name },
+	};
+};
+```
+
+`.Api()` returns a `SurrealDbApi` object, which has one method for each HTTP method: `.Get()`, `.Post()`, `.Put()`, `.Patch()`, `.Delete()` and `.Trace()`. Each takes a path and, except for `.Get()`, an optional body:
+
+```csharp
+using Dahomey.Cbor.Attributes;
+
+var response = await db.Api().Get("/hello/Tobie");
+
+var hello = response.EnsureSuccessStatusCode().GetBody<Hello>();
+Console.WriteLine($"{response.Status} {hello?.Message}");
+
+public class Hello
+{
+    [CborProperty("message")]
+    public string? Message { get; set; }
+}
+```
+
+The response gives the `Status`, the `Headers`, and the body through `.GetBody<T>()`. A response with a status outside the 2xx range is not an error, so check `IsSuccessStatusCode`, or call `.EnsureSuccessStatusCode()`, which throws a `SurrealDbApiException` that holds the `Response`.
+
+`.Api()` takes an optional path prefix that every request of the object uses, and `.Header()` sets a header for every request of the object. To set the method, the body, the headers and the query parameters of one request, pass a `SurrealDbApiRequest` to `.Invoke()`:
+
+```csharp
+using SurrealDb.Net.Models.Api;
+
+var api = db.Api("/users").Header("x-request-id", "42");
+
+var response = await api.Invoke(
+    "/search",
+    new SurrealDbApiRequest
+    {
+        Method = "post",
+        Body = new { Name = "Tobie" },
+        Query = new Dictionary<string, string> { { "lang", "en" } },
+    }
+);
+```
+
+A request with no body sends `NONE`. Set `Body` to `null` to send `NULL`. The SDK sends the call as a query to the SurrealQL function `api::invoke`, so the call fails for a user whom the server does not allow to run arbitrary queries.
+
+## Reading results as they arrive
+
+`.Query()` and `.RawQuery()` wait for every statement to finish and hold the whole result in memory. To read the records of a large `SELECT` as the server sends them, use [`.RawQueryStream()`](/docs/reference/dotnet/concepts/streaming).
