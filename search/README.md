@@ -149,24 +149,16 @@ skips Vercel previews and the CI build job; the Cloudflare build does not run
 
 ### Two indexes during the transition
 
-The search described in this file is being moved to `api.surrealdb.com`, which
-keeps its own copy of the index in a separate database. Until the site's own
-search is retired, a merge to `main` updates both:
+The search described in this file is being replaced by the API's docs search.
+Until the site's own search is retired, there are two indexes:
 
 | Index | Written by | Read by |
 | --- | --- | --- |
 | This one | The "Index site search" job in `.github/workflows/reindex-docs.yml` | `/docs/api/search`, which the site's UI calls today |
-| The API's | `.github/workflows/reindex-docs.yml` calling `POST /api/docs/v1/reindex` | `api.surrealdb.com/api/docs/v1/search`, and the `search_documentation` MCP tool |
+| The API's | The API, on its own; nothing in this repository triggers it | `GET /api/docs/v1/search` on `service-api.surrealdb.com`, and the `search_documentation` MCP tool |
 
 The two do not collide, because they write to different databases - but both pay
 for OpenAI embeddings, so retiring this one is worth doing.
-
-The workflow signs its request the way a GitHub webhook would: HMAC-SHA256 over
-the exact body bytes, in `X-Hub-Signature-256`, with `DOCS_WEBHOOK_SECRET`. The
-signing and the response handling live in `scripts/trigger-reindex.ts`; run it by
-hand with `bun run search:reindex`. Note that a 409 from the endpoint means
-another index run already holds its lease and is covering the same commit, so the
-script treats that as success.
 
 ### Environment variables
 
@@ -182,9 +174,6 @@ must be an `https://` URL.
 | `SURREAL_USERNAME`    | SurrealDB username (root or scoped)     |
 | `SURREAL_PASSWORD`    | SurrealDB password                      |
 | `OPENAI_API_KEY`      | OpenAI API key for embeddings           |
-
-`DOCS_WEBHOOK_SECRET` is a GitHub Actions repository secret rather than a
-Vercel variable, because the workflow - not the build - is what uses it.
 
 ## File structure
 
