@@ -1539,6 +1539,8 @@ The examples on the PHP SDK pages are checked as well. `bun run check:php-snippe
 entry in `pages`. Markdown strips a raw `<iframe>`, so this is the only way to
 embed one. A showcase demo keeps its files in `public/showcase/<name>/`.
 
+The raw `.md` endpoints turn an embed into an "Interactive view" link for each entry in `pages`, because a frame has no text for an agent to read. A link under one of the `DOCUMENT_PREFIXES` in `src/utils/document-links.ts` keeps its address, with no `.md` added, so a new folder of embedded pages is listed there as well.
+
 Two mistakes break an embed on surrealdb.com while it still works in
 `bun run dev`:
 

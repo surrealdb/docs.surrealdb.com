@@ -237,6 +237,31 @@ function surrealistMini(attrs: Record<string, string>): string {
     return parts.length > 0 ? `\n\n${parts.join("\n\n")}\n` : "";
 }
 
+/**
+ * Renders a `<DemoEmbed>` as links to the pages it frames. The frame is
+ * interactive and has no text of its own, so the links are what is left to
+ * keep: each page opens on its own, and the page around the embed already
+ * states the same facts in text.
+ */
+function demoEmbed(attrs: Record<string, string>): string {
+    let pages: { label?: string; src?: string }[] = [];
+
+    try {
+        const parsed: unknown = JSON.parse(attrs.pages ?? "[]");
+        if (Array.isArray(parsed)) pages = parsed;
+    } catch {
+        // Malformed pages just mean no links to keep.
+    }
+
+    const items = pages
+        .filter((page) => page.src)
+        .map((page) => `- [${page.label ?? attrs.title ?? page.src}](${page.src})`);
+
+    return items.length > 0
+        ? `\n\nInteractive view${items.length > 1 ? "s" : ""}:\n\n${items.join("\n")}\n\n`
+        : "";
+}
+
 /** Renders a prompt for an agent as a labelled block, so it can be copied as it stands. */
 function agentPrompt(text: string): string {
     return `\n\nAgent prompt:\n\n\`\`\`text\n${text}\n\`\`\`\n\n`;
@@ -441,6 +466,7 @@ export function flattenMdxComponents(
     // introduce is not itself a candidate for rewriting.
     out = out.replace(tag("IconBox"), (_match, raw: string) => iconBox(parseAttrs(raw)));
     out = out.replace(tag("ShowcaseCard"), (_match, raw: string) => showcaseCard(parseAttrs(raw)));
+    out = out.replace(tag("DemoEmbed"), (_match, raw: string) => demoEmbed(parseAttrs(raw)));
     out = out.replace(tag("SurrealistMini"), (_match, raw: string) =>
         surrealistMini(parseAttrs(raw)),
     );
