@@ -1,69 +1,79 @@
 ---
 position: 9
 title: Multiple sessions
-description: Isolate authentication and state across concurrent sessions with the SurrealDB Kotlin SDK.
+description: Create sessions with their own namespace, database, authentication and variables over one connection with newSession, close them with closeSession, and read how the Kotlin SDK switches between sessions on a shared WebSocket connection.
 ---
 
 # Multiple sessions
 
-A single WebSocket connection can host multiple independent **sessions**, each with its own authentication, namespace, database, and parameters. This is useful for multi-tenant applications where requests act on behalf of different users over one shared connection. The [`SurrealClient`](/docs/reference/kotlin/api/core/surreal-client) is itself the root session.
+A session holds a namespace and database selection, an authentication and a set of variables. The `SurrealClient` is a session itself, and `.newSession()` creates more sessions that share its connection. Use them when one application acts for several users or tenants, so that each request runs with the authentication of the user that it serves.
 
-> [!NOTE]
-> Multiple sessions require a stateful connection and are only available over the **WebSocket** transport. Check support with [`client.supports(SurrealFeature.Sessions)`](/docs/reference/kotlin/api/core/surreal-client#supports).
+| Method | Description |
+| --- | --- |
+| [`client.newSession()`](#newsession) | Creates a session with its own state |
+| [`client.closeSession()`](#closesession) | Closes a session |
 
-## API references
+## `.newSession()` {#newsession}
 
-<table>
-	<thead>
-		<tr>
-			<th scope="col">Method</th>
-			<th scope="col">Description</th>
-		</tr>
-	</thead>
-	<tbody>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#new-session"><code>client.newSession()</code></a></td>
-			<td scope="row" data-label="Description">Creates a new isolated session</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#close-session"><code>client.closeSession(session)</code></a></td>
-			<td scope="row" data-label="Description">Closes a session</td>
-		</tr>
-	</tbody>
-</table>
+Creates a [`SurrealSession`](/docs/reference/kotlin/api/core/surreal-session) that shares the connection of the client. The new session starts with no namespace, database, authentication or variables. It has the methods of the client for [authentication](/docs/reference/kotlin/concepts/authentication), queries, data, live queries and manual transactions.
 
-## Creating sessions
+```kotlin title="Method syntax"
+client.newSession()
+```
 
-Each session created with [`.newSession()`](/docs/reference/kotlin/api/core/surreal-client#new-session) is a [`SurrealSession`](/docs/reference/kotlin/api/core/session) that exposes the same querying and authentication API as the client, but with isolated state.
+### Example usage
 
 ```kotlin
+import com.surrealdb.kotlin.query.Table
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-val tenantA = client.newSession()
-val tenantB = client.newSession()
+val acme = client.newSession()
+acme.signin(buildJsonObject {
+    put("namespace", "acme")
+    put("database", "main")
+    put("user", "alice")
+    put("pass", "hunter123")
+})
+acme.use("acme", "main")
 
-tenantA.signin(buildJsonObject { put("user", "a"); put("pass", "a") })
-tenantA.use("acme", "main")
+val globex = client.newSession()
+globex.signin(buildJsonObject {
+    put("namespace", "globex")
+    put("database", "main")
+    put("user", "bob")
+    put("pass", "strongPassword")
+})
+globex.use("globex", "main")
 
-tenantB.signin(buildJsonObject { put("user", "b"); put("pass", "b") })
-tenantB.use("globex", "main")
-
-// Each query runs as its own authenticated tenant, isolated from the other.
-val aPeople = tenantA.query("SELECT * FROM person")
-val bPeople = tenantB.query("SELECT * FROM person")
+val acmePeople = acme.select(Table("person")).await()
+val globexPeople = globex.select(Table("person")).await()
 ```
 
-## Closing sessions
+## `.closeSession()` {#closesession}
 
-Close a session with [`.closeSession()`](/docs/reference/kotlin/api/core/surreal-client#close-session) when you no longer need it. This does not close the underlying connection.
+Removes a session and stops its token renewal. The connection stays open. A call with the client itself does nothing: close the client with [`.close()`](/docs/reference/kotlin/concepts/connecting-to-surrealdb#close).
+
+```kotlin title="Method syntax"
+client.closeSession(session)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `session` | `SurrealSession` | The session to close. |
+
+### Example usage
 
 ```kotlin
-client.closeSession(tenantA)
+client.closeSession(acme)
 ```
 
-## See also
+## How sessions share a connection {#sharing}
 
-- [Session reference](/docs/reference/kotlin/api/core/session) for the session API
-- [Authentication](/docs/reference/kotlin/concepts/authentication) for per-session credentials
-- [Transactions](/docs/reference/kotlin/concepts/transactions) - transactions run within a session
+Over HTTP, each request sends the token, namespace and database of its session, so a session costs no extra requests.
+
+Over WebSocket, all the sessions of a client share one session on the server. The SDK sends the requests of one session without waiting for each reply. When a request comes from a different session than the requests before it, the SDK waits for the replies to those requests, and then gives the server session the state of the new session: it removes the authentication and the selection of the previous session where the new session has none, authenticates with the token of the new session, and selects its namespace and database. A switch can take up to four extra round trips.
+
+To keep switches rare, send the requests of one session together where you can. For work that changes between sessions many times a second, a separate `SurrealClient` for each session gives each one a connection of its own.
