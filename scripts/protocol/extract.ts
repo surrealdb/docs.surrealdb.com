@@ -29,7 +29,7 @@ export function extractMethods(code: string): Method[] {
     for (const m of body.matchAll(/((?:"[a-z_]+"\s*\|?\s*)+)=>\s*(?:Self|Method)::(\w+)/g)) {
         const variant = m[2]!;
         if (variant === "Unknown") continue;
-        const names = [...m[1]!.matchAll(/"([a-z_]+)"/g)].map((x) => x[1]!);
+        const names = Array.from((m[1] ?? "").matchAll(/"([a-z_]+)"/g), (x) => x[1] ?? "");
         found.set(variant, names);
     }
 
@@ -59,7 +59,7 @@ export function extractTags(code: string, resolve: (path: string) => number | un
                 line,
             );
         if (c) {
-            const raw = c[2]!.trim();
+            const raw = (c[2] ?? "").trim();
             const value = /^\d+$/.test(raw) ? Number(raw) : resolve(raw);
             if (value !== undefined) tags.push({ name: c[1]!, value, doc: doc.join(" ").trim() });
         }
