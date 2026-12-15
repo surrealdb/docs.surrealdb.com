@@ -1,16 +1,16 @@
 ---
 position: 16
 title: Query DSL
-description: Build queries with compile-time macros or the programmatic SurrealDSL builder in the Swift SDK.
+description: Build typed SurrealQuery and LiveQuery values with the #select, #create, #update, #upsert, #delete and #live macros or the SurrealDSL builder in the Swift SDK, bind record content, and run them with query().
 ---
 
 # Query DSL
 
-In addition to the high-level CRUD methods, the Swift SDK lets you build queries with a type-safe DSL. You can use either compile-time expression macros or the programmatic `SurrealDSL` builder, then run the result with [`query`](/docs/reference/swift/concepts/executing-queries#query).
+The Swift SDK can build a query for a [model](/docs/reference/swift/concepts/models) as a typed `SurrealQuery<[Model]>` value, with compile-time macros or with the `SurrealDSL` builder. Run the query with [`query(_:)`](/docs/reference/swift/concepts/executing-queries#query), or append it to a [manual transaction](/docs/reference/swift/concepts/transactions#transaction).
 
 ## Query macros
 
-Expression macros resolve to `SurrealDSL` calls at compile time. They are the most concise way to express a query:
+Each macro expands to a `SurrealDSL` call at compile time:
 
 ```swift
 let selectQuery = #select(Person.self, where: Person.Fields.age > 18, limit: 10)
@@ -21,15 +21,50 @@ let deleteQuery = #delete(Person.self, where: Person.Fields.age < 18)
 let liveQuery = #live(Person.self)
 ```
 
-Run a query with the `query` method:
+`query(_:)` returns one result for each statement, in order. A query from a macro has one statement, so its records are the first result:
 
 ```swift
-let people = try await client.query(selectQuery)
+let people = try await client.query(selectQuery)[0]
 ```
 
-## Programmatic `SurrealDSL` builder
+`#delete` returns the records as they were before the delete. Run a `#live` query with [`live(_:)`](/docs/reference/swift/concepts/live-queries#live).
 
-`SurrealDSL` exposes the same operations as plain functions, which is useful when a query is built dynamically:
+## Record content
+
+`#create`, `#update` and `#upsert` write the record from a variable, `$content` by default. Give the value of the variable when you run the query: to change the name of the variable, pass `contentBinding:`.
+
+```swift
+let created = try await client.query(
+    SurrealQuery<[Person]>(
+        sql: createQuery.sql,
+        bindings: ["content": try .fromEncodable(Person(id: nil, name: "Ada", age: 36))]
+    )
+)[0]
+```
+
+The `SurrealDSL` builder takes the bindings as an argument, which is shorter:
+
+```swift
+let createQuery = SurrealDSL.create(
+    Person.self,
+    bindings: ["content": try .fromEncodable(Person(id: nil, name: "Ada", age: 36))]
+)
+let created = try await client.query(createQuery)[0]
+```
+
+## The `SurrealDSL` builder
+
+`SurrealDSL` has the same operations as the macros, as functions. Use it when your code builds the query at run time. Each function also takes `bindings:`, for the variables that the query uses.
+
+| Function | SurrealQL |
+| --- | --- |
+| `SurrealDSL.select(_:where:limit:start:bindings:)` | `SELECT * FROM table WHERE ... LIMIT ... START ...` |
+| `SurrealDSL.create(_:contentBinding:bindings:)` | `CREATE table CONTENT $content` |
+| `SurrealDSL.update(_:where:contentBinding:bindings:)` | `UPDATE table CONTENT $content WHERE ...` |
+| `SurrealDSL.upsert(_:where:contentBinding:bindings:)` | `UPSERT table CONTENT $content WHERE ...` |
+| `SurrealDSL.delete(_:where:bindings:)` | `DELETE table WHERE ... RETURN BEFORE` |
+| `SurrealDSL.live(_:where:fetch:bindings:)` | `LIVE SELECT * FROM table WHERE ... FETCH ...` |
+| `SurrealDSL.liveDiff(_:where:bindings:)` | `LIVE SELECT DIFF FROM table WHERE ...` |
 
 ```swift
 let query = SurrealDSL.select(
@@ -38,20 +73,11 @@ let query = SurrealDSL.select(
     limit: 50,
     start: 0
 )
-let people = try await client.query(query)
+let people = try await client.query(query)[0]
 ```
 
-When creating records through the DSL, pass the content as a binding:
+The builder escapes the table name and the field names. The values in a predicate go into the bindings of the query, so `query.sql` holds variables such as `$_pv1` and never the values.
 
-```swift
-let createQuery = SurrealDSL.create(
-    Person.self,
-    contentBinding: "content",
-    bindings: ["content": try .fromEncodable(newPerson)]
-)
-let created = try await client.query(createQuery)
-```
+## When to write SurrealQL instead
 
-## When to use raw queries instead
-
-For arbitrary SurrealQL that the DSL does not model, use [`queryRaw`](/docs/reference/swift/concepts/executing-queries#query-raw) with bound parameters.
+For SurrealQL that the DSL does not build, use [`queryRaw(_:bindings:)`](/docs/reference/swift/concepts/executing-queries#query-raw), or create a `SurrealQuery<T>` with your own `sql` and `bindings` to decode the results as `T`.

@@ -1,0 +1,117 @@
+---
+position: 8
+title: Error handling
+description: Catch SurrealError in the Swift SDK, read the server's error kind through serverErrorKind and ServerErrorKind, check failed statements from queryRaw(), recognise expired tokens, and decide whether to retry with isTransient and isTransactionConflict.
+---
+
+# Error handling
+
+Every method of the Swift SDK that can fail is `async throws`, and every error that the SDK throws is a `SurrealError`. An error that the server reports arrives as `SurrealError.serverError`, and its `serverErrorKind` property gives the kind of failure as a `ServerErrorKind` value, so your code can tell an expired token, a missing record and a transaction conflict apart without comparing message text.
+
+## The error type
+
+`SurrealError` is an enum. The [errors reference](/docs/reference/swift/api/errors) lists each case with its associated values.
+
+| Case | When the SDK throws it |
+| --- | --- |
+| `.serverError(RPCErrorObject)` | The server refused a request or a statement failed. |
+| `.invalidQuery(String)` | The SDK refused to send a query that would not do what was asked, such as a `COMMIT` inside [`transaction(_:)`](/docs/reference/swift/concepts/transactions#transaction). |
+| `.unsupportedFeature(String)` | The method needs a WebSocket connection, such as live queries, sessions and interactive transactions over HTTP. |
+| `.notConnected` | The client is not connected. |
+| `.connectionLost(cause:)` | The connection dropped before the reply arrived. |
+| `.timeout` | No reply arrived within `requestTimeout`. |
+| `.httpError(statusCode:body:)` | An HTTP request returned an error status. |
+| `.invalidCredentials(String)` | The credentials or tokens cannot be used, such as `refresh()` without a refresh token, or record access with no namespace and database. |
+| `.invalidSession(SessionID)` | The session is closed, or another client created it. |
+| `.unsupportedServerVersion(version:supported:)` | The server version is outside the range that the SDK supports. |
+| `.importFailed([QueryErrorDetail])` | Some statements of an [import](/docs/reference/swift/concepts/import-and-export#import) failed. |
+| `.invalidEndpoint(String)` | The endpoint URL is not valid. |
+| `.invalidResponse(String)` | The reply from the server did not have the expected shape. |
+
+`SurrealError` conforms to `LocalizedError`. Its `message` property, which is also its `errorDescription`, gives a readable description, and `recoverySuggestion` gives a next step for some cases.
+
+## Catching server errors
+
+Switch on `serverErrorKind` to handle a server error by kind. Each kind holds an optional detail enum with the specific failure.
+
+```swift
+do {
+    _ = try await client.create(recordID: SurrealRecordID(table: "person", id: .string("ada")), content: ada)
+} catch let error as SurrealError {
+    switch error.serverErrorKind {
+    case .alreadyExists(.record(let id))?:
+        print("The record \(id) already exists")
+    case .notAllowed(.auth(.tokenExpired))?:
+        print("Sign in again")
+    case .thrown?:
+        print("A THROW statement failed:", error.message)
+    default:
+        print(error.message)
+    }
+}
+```
+
+`ServerErrorKind` also has Boolean properties for the checks that most applications need:
+
+| Property | `true` when |
+| --- | --- |
+| `isTokenExpired` | The token of the request has expired. |
+| `isSessionExpired` | The session has expired. |
+| `isInvalidAuth` | Authentication failed for another reason, such as a wrong password. |
+| `isNotFound` | A resource was not found, such as a table, a record or a namespace. |
+| `isAlreadyExists` | A resource already exists. |
+| `isTransactionConflict` | Another transaction wrote to the same data. |
+| `isQueryTimedOut` | A query ran longer than its `TIMEOUT`. |
+| `isQueryCancelled` | A query was cancelled before it completed. |
+| `isScriptingBlocked` | The server does not allow scripting functions. |
+| `isDeserializationFailure` | The server could not read a value that the client sent. |
+
+A kind that the SDK does not know, such as one from a newer server, arrives as `.unknown(String)` with the raw kind. The [errors page](/docs/reference/server/errors) describes the kinds that the server sends.
+
+### Inside a transaction
+
+When a statement in a manual transaction fails, the server also reports the other statements as not executed or cancelled. [`query(_:)`](/docs/reference/swift/concepts/executing-queries#query) and [`transaction(_:)`](/docs/reference/swift/concepts/transactions#transaction) skip those errors and throw the error of the statement that made the transaction fail.
+
+## Handling statement errors
+
+`query(_:)` throws for the first statement that fails. [`queryRaw(_:bindings:)`](/docs/reference/swift/concepts/executing-queries#query-raw) does not throw for a failed statement. It returns one `RPCQueryResult` for each statement, and a failed statement has the `status` `.err`, with the message in `result` and the kind in `kind` and `details`.
+
+```swift
+let results = try await client.queryRaw("""
+    CREATE person:ada SET name = 'Ada';
+    CREATE person:ada SET name = 'Ada';
+    """)
+
+for (index, result) in results.enumerated() where result.status == .err {
+    print("Statement \(index) failed:", result.result)
+}
+```
+
+## Expired tokens
+
+`SurrealError.isTokenExpired` is `true` when the server refuses a request because its token has expired, over WebSocket and over HTTP. Use it to tell an expired token from other refusals, then sign in again or call `authenticate(_:)` with your `AuthTokens`, which uses the refresh token. [Expired and refused tokens](/docs/reference/swift/concepts/authentication#expired-and-refused-tokens) describes what the SDK does with an expired token.
+
+## Deciding whether to retry
+
+`SurrealError.isTransient` is `true` for a failure that can pass when the request is sent again: `.connectionLost`, and HTTP status 429, 503 or 504. A transaction conflict can also pass when the transaction runs again, which `serverErrorKind?.isTransactionConflict` tells you.
+
+```swift
+func withRetry<T>(_ operation: () async throws -> T) async throws -> T {
+    var attempt = 0
+    while true {
+        do {
+            return try await operation()
+        } catch let error as SurrealError
+            where attempt < 3 && (error.isTransient || error.serverErrorKind?.isTransactionConflict == true) {
+            attempt += 1
+            try await Task.sleep(for: .milliseconds(200 * attempt))
+        }
+    }
+}
+```
+
+`.timeout` is not transient. The server is not told when the client stops waiting, so a write that timed out can still be applied, and sending it again can apply it twice. The same is true when you cancel the task that waits for a write. To have the server stop a query, use the [`TIMEOUT` clause](/docs/reference/query-language/statements/select#the-timeout-clause).
+
+## Server version
+
+`connect()` checks the version of the server and throws `SurrealError.unsupportedServerVersion` for a version before 3.0.0, or for 5.0.0 and later. To connect anyway, set `checkServerVersion` to `false` in [`SurrealClientOptions`](/docs/reference/swift/concepts/connecting-to-surrealdb#configuration-options).

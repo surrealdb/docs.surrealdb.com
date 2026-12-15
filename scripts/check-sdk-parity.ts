@@ -88,21 +88,11 @@ const KNOWN_GAPS: Record<string, Record<string, string>> = {
         javascript: "The JavaScript SDK covers record methods in executing-queries.",
         php: "Not written yet.",
     },
-    transactions: {
-        swift: "Not written yet.",
-    },
-    "error-handling": {
-        swift: "Not written yet.",
-    },
-    "multiple-sessions": {
-        swift: "Not written yet.",
-    },
     "import-and-export": {
         javascript: "Not written yet.",
         java: "Not written yet.",
         kotlin: "Not written yet.",
         mojo: "Not written yet.",
-        swift: "Not written yet.",
         php: "Not written yet.",
     },
 };

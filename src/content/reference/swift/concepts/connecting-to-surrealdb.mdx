@@ -1,12 +1,12 @@
 ---
 position: 1
 title: Connecting to SurrealDB
-description: Create a SurrealHTTPClient or SurrealWebSocketClient, connect, select a namespace and database, configure reconnection and timeouts, and close the connection in the Swift SDK.
+description: Create a SurrealClient for an HTTP or WebSocket endpoint, connect, select a namespace and database, follow the connection status, check the server version and health, choose CBOR or JSON, configure timeouts and reconnection, and close the connection in the Swift SDK.
 ---
 
 # Connecting to SurrealDB
 
-The Swift SDK provides two transports: an HTTP client and a WebSocket client. Both share the same querying and CRUD API, and the WebSocket client additionally supports [live queries](/docs/reference/swift/concepts/live-queries). The methods below are available on both clients.
+The Swift SDK connects to SurrealDB through one client type, `SurrealClient`. The scheme of the endpoint selects the transport: `ws://` and `wss://` use a WebSocket connection, and `http://` and `https://` use HTTP requests. Both transports share the same methods for querying and for records. Only a WebSocket connection supports [live queries](/docs/reference/swift/concepts/live-queries), [multiple sessions](/docs/reference/swift/concepts/multiple-sessions) and [interactive transactions](/docs/reference/swift/concepts/transactions#begin-transaction).
 
 <table>
 	<thead>
@@ -17,73 +17,111 @@ The Swift SDK provides two transports: an HTTP client and a WebSocket client. Bo
 	</thead>
 	<tbody>
 		<tr>
+			<td scope="row" data-label="Method"><a href="#init"> <code> SurrealClient(endpoint:) </code></a></td>
+			<td scope="row" data-label="Description">Creates a client for an endpoint</td>
+		</tr>
+		<tr>
 			<td scope="row" data-label="Method"><a href="#connect"> <code> client.connect() </code></a></td>
-			<td scope="row" data-label="Description">Connects the client to the endpoint it was configured with</td>
+			<td scope="row" data-label="Description">Connects the client to its endpoint</td>
 		</tr>
 		<tr>
 			<td scope="row" data-label="Method"><a href="#use"> <code> client.use(namespace, database) </code></a></td>
-			<td scope="row" data-label="Description">Switches to a specific namespace and database</td>
+			<td scope="row" data-label="Description">Selects a namespace and database</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#connection-status-updates"> <code> client.connectionStatusUpdates() </code></a></td>
+			<td scope="row" data-label="Description">Streams the state of the connection</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#version"> <code> client.version() </code></a></td>
+			<td scope="row" data-label="Description">Returns the version of the server</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#health"> <code> client.health() </code></a></td>
+			<td scope="row" data-label="Description">Checks that the server is healthy</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#close"> <code> client.close() </code></a></td>
+			<td scope="row" data-label="Description">Closes the connection and clears its state</td>
 		</tr>
 	</tbody>
 </table>
 
-## HTTP client
+## `SurrealClient(endpoint:)` {#init}
 
-`SurrealHTTPClient` connects over HTTP and is the simplest choice for request/response workloads.
+Creates a client for an endpoint. The initialiser does not open the connection: call [`.connect()`](#connect) for that.
 
-```swift
-let client = try SurrealHTTPClient(endpoint: "http://localhost:8000")
-try await client.connect()
-defer { Task { await client.close() } }
-```
-
-## WebSocket client
-
-`SurrealWebSocketClient` connects over WebSocket and is required for live queries. It can also automatically reconnect when a connection is dropped.
-
-```swift
-let client = try SurrealWebSocketClient(
-    endpoint: "ws://localhost:8000",
-    websocketOptions: SurrealWebSocketOptions(
-        reconnectEnabled: true,
-        maxReconnectAttempts: 8,
-        reconnectBaseDelay: 0.5
-    )
+```swift title="Method syntax"
+let client = try SurrealClient(
+    endpoint: endpoint,
+    wireProtocol: .cbor,
+    options: SurrealClientOptions(),
+    websocketOptions: SurrealWebSocketOptions(),
+    session: SessionContext()
 )
-try await client.connect()
-defer { Task { await client.close() } }
-```
-
-## `.connect()` {#connect}
-
-Connects the client to the endpoint it was configured with.
-
-```swift title="Method Syntax"
-try await client.connect()
-```
-
-### Example usage
-
-```swift
-let client = try SurrealHTTPClient(endpoint: "http://localhost:8000")
-try await client.connect()
-defer { Task { await client.close() } }
-```
-
-## `.use()` {#use}
-
-Switches the connection to a specific namespace and database. Once connected, select the namespace and database your queries should run against.
-
-```swift title="Method Syntax"
-try await client.use(namespace: ns, database: db)
 ```
 
 ### Arguments
 
 | Argument | Description |
 | --- | --- |
-| `namespace` (required) | The namespace to switch to. |
-| `database` (required) | The database to switch to. |
+| `endpoint` (required) | The address of the server, such as `ws://localhost:8000` or `https://example.com`. The scheme selects the transport. |
+| `wireProtocol` (optional) | The encoding of requests and responses: `.cbor` (the default) or `.json`. See [Wire protocol](#wire-protocol). |
+| `options` (optional) | Timeouts, the server version check and `cbor.2` negotiation. See [Configuration options](#configuration-options). |
+| `websocketOptions` (optional) | The reconnection settings. The client ignores them for an HTTP endpoint. |
+| `session` (optional) | A `SessionContext` with a namespace, database, access token and variables that `connect()` applies. |
+
+An endpoint with any other scheme throws `SurrealError.invalidEndpoint`. The `engine` property tells you which transport the client uses:
+
+```swift
+let client = try SurrealClient(endpoint: "wss://example.com")
+client.engine // .webSocket
+```
+
+### Example usage
+
+```swift
+// WebSocket: live queries, sessions and automatic reconnection
+let ws = try SurrealClient(endpoint: "ws://localhost:8000")
+
+// HTTP: one request for each call
+let http = try SurrealClient(endpoint: "http://localhost:8000")
+```
+
+## `.connect()` {#connect}
+
+Connects the client to its endpoint. Over WebSocket, the method waits until the server answers a ping, and throws if the server does not answer within `pongTimeout`. It then checks the version of the server and applies the namespace, database, token and variables of the `SessionContext` that the client was created with.
+
+Calls that other tasks make while `connect()` is in progress wait until it finishes, for at most `requestTimeout`.
+
+```swift title="Method syntax"
+try await client.connect()
+```
+
+### Example usage
+
+```swift
+let client = try SurrealClient(endpoint: "ws://localhost:8000")
+try await client.connect()
+defer { Task { await client.close() } }
+```
+
+A server outside the supported versions, from SurrealDB 3.0.0 up to but not including 5.0.0, makes `connect()` throw `SurrealError.unsupportedServerVersion`. Set `checkServerVersion: false` in `SurrealClientOptions` to skip the check.
+
+## `.use()` {#use}
+
+Selects the namespace and database that later queries run against. Most operations need both.
+
+```swift title="Method syntax"
+try await client.use(namespace: namespace, database: database)
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `namespace` (required) | The namespace to select, or `nil` to clear it. |
+| `database` (required) | The database to select, or `nil` to clear it. |
 
 ### Example usage
 
@@ -91,35 +129,170 @@ try await client.use(namespace: ns, database: db)
 try await client.use(namespace: "myapp", database: "mydb")
 ```
 
-## Configuration options
+## `.connectionStatusUpdates()` {#connection-status-updates}
 
-### `SurrealClientOptions`
+Returns an `AsyncStream<SurrealConnectionStatus>` that starts with the current status and then yields each change. Use it, for example, to show the state of the connection in your interface. The `connectionStatus` property reads the current status without waiting.
 
-Common options shared by both the HTTP and WebSocket clients:
-
-```swift
-SurrealClientOptions(
-    requestTimeout: 20,
-    pingInterval: 30
-)
+```swift title="Method syntax"
+client.connectionStatusUpdates()
 ```
 
-### `SurrealWebSocketOptions`
+The stream yields these values:
 
-Reconnection behaviour for the WebSocket client:
+| Status | Meaning |
+| --- | --- |
+| `.connecting` | `connect()` is in progress. |
+| `.connected` | The client is connected and ready. After a reconnect, this comes after the client has restored the sessions and live queries. |
+| `.reconnecting(attempt:)` | The WebSocket connection dropped and the client is trying again. `attempt` counts from 1. |
+| `.disconnected` | The client is not connected: before `connect()`, after `close()`, after a failed `connect()`, or after the client stops reconnecting. |
+
+If your code reads the stream more slowly than the status changes, the stream drops older values and keeps the newest.
+
+### Example usage
 
 ```swift
-SurrealWebSocketOptions(
-    reconnectEnabled: true,
-    maxReconnectAttempts: 8,
-    reconnectBaseDelay: 0.5
-)
+for await status in client.connectionStatusUpdates() {
+    switch status {
+    case .connecting: print("Connecting")
+    case .connected: print("Connected")
+    case .reconnecting(let attempt): print("Reconnecting, attempt \(attempt)")
+    case .disconnected: print("Disconnected")
+    }
+}
 ```
 
-## Closing the connection
+## `.version()` {#version}
 
-Always close the client when you are done to release the underlying connection:
+Returns the version of the server, such as `"3.3.4"`.
+
+```swift title="Method syntax"
+try await client.version()
+```
+
+### Example usage
+
+```swift
+let version = try await client.version()
+```
+
+## `.health()` {#health}
+
+Checks the `/health` endpoint of the server and throws if the server is not healthy. The request goes over HTTP to the same host, so the method also works for a WebSocket client.
+
+```swift title="Method syntax"
+try await client.health()
+```
+
+### Example usage
+
+```swift
+try await client.health()
+```
+
+## `.close()` {#close}
+
+Closes the connection. The client also clears the sign-in, the namespace and database, the variables and the sessions made with [`newSession()`](/docs/reference/swift/concepts/multiple-sessions#new-session). A later `connect()` starts again from the `SessionContext` that the client was created with.
+
+```swift title="Method syntax"
+await client.close()
+```
+
+### Example usage
 
 ```swift
 await client.close()
+```
+
+## Reconnection {#reconnection}
+
+A WebSocket client reconnects when the connection drops. It waits `reconnectBaseDelay` before the first attempt, doubles the delay after each attempt up to `reconnectMaxDelay`, and by default tries again until the server is back. With `maxReconnectAttempts` set to a positive number, the client stops after that many attempts and reports `.disconnected`. A later call to `connect()` starts again.
+
+After a reconnect, the client restores each session: its namespace, database, authentication and variables. It also starts again each live query that it started with `live(_:)`. Calls that tasks make during the reconnect wait for it, for at most `requestTimeout`.
+
+A connection whose server does not answer a ping within `pongTimeout` counts as dropped.
+
+```swift
+let client = try SurrealClient(
+    endpoint: "ws://localhost:8000",
+    websocketOptions: SurrealWebSocketOptions(
+        reconnectEnabled: true,
+        maxReconnectAttempts: -1,
+        reconnectBaseDelay: 0.5,
+        reconnectMaxDelay: 30
+    )
+)
+```
+
+## Wire protocol {#wire-protocol}
+
+The client encodes requests and responses as CBOR by default. CBOR keeps every SurrealDB type, such as record IDs, datetimes, UUIDs, decimals, durations, geometries and ranges. JSON is also available, and is easier to inspect.
+
+```swift
+// CBOR, the default
+let cbor = try SurrealClient(endpoint: "ws://localhost:8000")
+
+// JSON
+let json = try SurrealClient(endpoint: "http://localhost:8000", wireProtocol: .json)
+```
+
+Over JSON, the server reads a string that looks like a record ID, a datetime or a UUID as that type. For example, the server stores the string `"note:hello"` as a record ID. Use CBOR where such strings must stay strings.
+
+### `cbor.2` and SurrealDB 4.0 values
+
+SurrealDB 4.0 adds a CBOR dialect, `cbor.2`, which carries the sized numbers (`i8` to `u64`, `f16` and `f32`) and the `date`, `time`, `timestamp`, `interval`, `bigdecimal` and `regex` values. The client asks for `cbor.2` and uses plain `cbor` when the server does not offer it:
+
+- Over WebSocket, the client offers the sub-protocols `cbor.2` and `cbor`, and uses the one that the server selects.
+- Over HTTP, the client asks for `application/cbor; v=2`, and sends `v=2` after a response arrives in it.
+
+A server before SurrealDB 4.0 selects plain `cbor`, which widens the sized numbers to `int` and `float`. [Value types](/docs/reference/swift/concepts/value-types#surrealdb-40-values) describes how each value travels on each dialect. To always use plain `cbor`, turn the negotiation off:
+
+```swift
+let client = try SurrealClient(
+    endpoint: "ws://localhost:8000",
+    options: SurrealClientOptions(negotiatesCBOR2: false)
+)
+```
+
+## Configuration options {#configuration-options}
+
+### `SurrealClientOptions`
+
+These options apply to both transports.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `requestTimeout` | `0` | Seconds that a request waits for its reply before it throws `SurrealError.timeout`. Zero, a negative value or `.infinity` waits without a limit. |
+| `pingInterval` | `30` | Seconds between WebSocket pings. `.infinity` sends no pings. |
+| `pongTimeout` | `10` | Seconds that the server has to answer a ping, including the first one in `connect()`. |
+| `checkServerVersion` | `true` | Whether `connect()` refuses a server version that the SDK does not support. |
+| `negotiatesCBOR2` | `true` | Whether to ask for `cbor.2`. Applies to the CBOR wire protocol only. |
+
+> [!WARNING]
+> `requestTimeout` only stops the client from waiting. The server is not told, and can still apply a write after the request timed out. Check the data before you send a write again. To make the server stop a query, use the SurrealQL [`TIMEOUT`](/docs/reference/query-language/statements/select#the-timeout-clause) clause.
+
+### `SurrealWebSocketOptions`
+
+These options control reconnection, and apply to a WebSocket client only.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `reconnectEnabled` | `true` | Whether to reconnect after the connection drops. |
+| `maxReconnectAttempts` | `-1` | How many attempts to make after a drop. A negative value tries without a limit, and `0` never reconnects. |
+| `reconnectBaseDelay` | `0.5` | Seconds before the first attempt. Each later attempt doubles the delay. |
+| `reconnectMaxDelay` | `30` | The longest delay, in seconds, between two attempts. |
+
+### `SessionContext`
+
+A `SessionContext` holds a namespace, database, access token and variables that the client applies when it connects. Use it to resume a sign-in from a token that your app stored. It is a local value with no identity on the server, unlike a `SurrealSession`.
+
+```swift
+let client = try SurrealClient(
+    endpoint: "ws://localhost:8000",
+    session: SessionContext(
+        namespace: "myapp",
+        database: "mydb",
+        accessToken: storedToken,
+        variables: ["tenant": .string("acme")]
+    )
+)
 ```

@@ -1,12 +1,12 @@
 ---
 position: 3
 title: Executing queries
-description: Run queries built with the query DSL using query(), or raw SurrealQL with bound parameters using queryRaw(), and read the per-statement RPCQueryResult values in the Swift SDK.
+description: Run typed queries built with the query DSL using query(), run SurrealQL with bound parameters using queryRaw(), keep variables on a session with set() and unset(), call SurrealQL functions with run(), and call DEFINE API endpoints with api() in the Swift SDK.
 ---
 
 # Executing queries
 
-The methods below run queries against the database. `query()` runs a query built with the [query DSL](/docs/reference/swift/concepts/query-dsl), and `queryRaw()` runs a raw SurrealQL string with bound parameters. To read and write records with a method for each operation, see [data manipulation](/docs/reference/swift/concepts/data-manipulation).
+The methods below send SurrealQL to the server. `query()` runs a typed query built with the [query DSL](/docs/reference/swift/concepts/query-dsl) and decodes its results, and `queryRaw()` runs SurrealQL text with bound parameters. To read and write records with one method for each operation, see [Data manipulation](/docs/reference/swift/concepts/data-manipulation).
 
 <table>
 	<thead>
@@ -18,60 +18,83 @@ The methods below run queries against the database. `query()` runs a query built
 	<tbody>
 		<tr>
 			<td scope="row" data-label="Method"><a href="#query"> <code> client.query(query) </code></a></td>
-			<td scope="row" data-label="Description">Runs a query built with the query DSL or macros</td>
+			<td scope="row" data-label="Description">Runs a typed query and decodes each statement's result</td>
 		</tr>
 		<tr>
 			<td scope="row" data-label="Method"><a href="#query-raw"> <code> client.queryRaw(sql, bindings) </code></a></td>
-			<td scope="row" data-label="Description">Runs a raw SurrealQL query with bound parameters</td>
+			<td scope="row" data-label="Description">Runs SurrealQL with bound parameters</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#set"> <code> client.set(name, value) </code></a></td>
+			<td scope="row" data-label="Description">Defines a variable for the session</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#unset"> <code> client.unset(name) </code></a></td>
+			<td scope="row" data-label="Description">Removes a variable from the session</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#run"> <code> client.run(name, arguments) </code></a></td>
+			<td scope="row" data-label="Description">Calls a SurrealQL function by name</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#api"> <code> client.api(path) </code></a></td>
+			<td scope="row" data-label="Description">Calls an endpoint defined with <code>DEFINE API</code></td>
 		</tr>
 	</tbody>
 </table>
 
 ## `.query()` {#query}
 
-Runs a query built with the query DSL, either a query macro such as `#select` or a `SurrealDSL` builder call.
+Runs a `SurrealQuery<T>` and decodes the result of each statement as `T`. The method returns one result for each statement, in order. The query macros, such as `#select`, and the `SurrealDSL` builders make a `SurrealQuery<[Model]>`, so the records of a single `SELECT` are the first result.
 
-```swift title="Method Syntax"
-try await client.query(query)
+A statement that fails throws its error as `SurrealError.serverError`. A statement that returns nothing returns `NONE`, so for such a statement `T` must accept it, as an optional or a `SurrealValue` does.
+
+```swift title="Method syntax"
+let results = try await client.query(query)
 ```
 
 ### Arguments
 
 | Argument | Description |
 | --- | --- |
-| `query` (required) | A query produced by a query macro or a `SurrealDSL` builder call. |
+| `query` (required) | A `SurrealQuery<T>` from a query macro, a `SurrealDSL` builder or `SurrealQuery(sql:bindings:)`. |
 
 ### Example usage
 
 ```swift
-// Using a query macro
-let selectQuery = #select(Person.self, where: Person.Fields.age > 18, limit: 10)
-let people = try await client.query(selectQuery)
+// A query macro
+let people = try await client.query(#select(Person.self, where: Person.Fields.age > 18, limit: 10))[0]
 
-// Using the SurrealDSL builder
-let query = SurrealDSL.select(Person.self, where: Person.Fields.age >= 21, limit: 50)
-let result = try await client.query(query)
+// A SurrealDSL builder
+let adults = try await client.query(SurrealDSL.select(Person.self, where: Person.Fields.age >= 21))[0]
+
+// SurrealQL text with a result type
+let count = try await client.query(
+    SurrealQuery<Int>(sql: "RETURN count(SELECT * FROM person WHERE age > $min);", bindings: ["min": .int(18)])
+)[0]
 ```
 
 ## `.queryRaw()` {#query-raw}
 
-Executes a raw SurrealQL string with bound parameters and returns one `RPCQueryResult` per statement. Use it for arbitrary SurrealQL that the DSL does not model.
+Runs SurrealQL text with bound parameters and returns one `RPCQueryResult` for each statement. Use it for SurrealQL that the query DSL does not model. The method does not throw when a statement fails: check the `status` of each result.
 
-```swift title="Method Syntax"
-try await client.queryRaw(sql, bindings: bindings)
+```swift title="Method syntax"
+let results = try await client.queryRaw(sql, bindings: bindings)
 ```
 
 ### Arguments
 
 | Argument | Description |
 | --- | --- |
-| `sql` (required) | The raw SurrealQL query to execute. |
-| `bindings` (optional) | A dictionary of [`SurrealValue`](/docs/reference/swift/concepts/value-types#surrealvalue) parameters referenced in the query. |
+| `sql` (required) | The SurrealQL to run. It can hold several statements. |
+| `bindings` (optional) | A dictionary of [`SurrealValue`](/docs/reference/swift/concepts/value-types#surrealvalue) parameters that the query refers to as `$name`. |
+
+Pass each value as a binding instead of writing it into the text. A bound value cannot change the meaning of the statement, so a value that comes from a user cannot inject SurrealQL.
 
 ### Example usage
 
 ```swift
-let results: [RPCQueryResult] = try await client.queryRaw(
+let results = try await client.queryRaw(
     "SELECT * FROM person WHERE age > $minAge LIMIT $limit;",
     bindings: [
         "minAge": .int(18),
@@ -79,9 +102,128 @@ let results: [RPCQueryResult] = try await client.queryRaw(
     ]
 )
 
-for row in results {
-    if row.status == .ok {
-        print(row.result)
+for result in results {
+    if result.status == .ok {
+        print(result.result)
     }
+}
+```
+
+## `.set()` {#set}
+
+Defines a variable for the session, so that later queries can refer to it as `$name`.
+
+Over WebSocket, the variable is defined on the server, so SurrealQL that the server evaluates on its own, such as functions and permission clauses, can read it. The client defines it again after a reconnect, and a session made with [`forkSession()`](/docs/reference/swift/concepts/multiple-sessions#fork-session) gets a copy. Over HTTP, the server keeps no session, so the client sends the variables with each query. The names `access`, `auth`, `session` and `token` are kept for the session's own values, and the server refuses them.
+
+```swift title="Method syntax"
+try await client.set(name, value: value)
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `name` (required) | The name of the variable, without the `$`. |
+| `value` (required) | The value, as a `SurrealValue`. |
+
+### Example usage
+
+```swift
+try await client.set("minAge", value: .int(18))
+let adults = try await client.queryRaw("SELECT * FROM person WHERE age >= $minAge;")
+```
+
+## `.unset()` {#unset}
+
+Removes a variable that `set()` defined.
+
+```swift title="Method syntax"
+try await client.unset(name)
+```
+
+### Example usage
+
+```swift
+try await client.unset("minAge")
+```
+
+## `.run()` {#run}
+
+Calls a SurrealQL function by name, such as a built-in function like `string::len` or a function defined with [`DEFINE FUNCTION`](/docs/reference/query-language/statements/define/function), such as `fn::greet`. The client sends the call as a query with the arguments bound, so the function can read the variables of the session over both transports.
+
+`run(_:version:arguments:)` returns a `SurrealValue`, and `run(_:version:arguments:as:)` decodes the result. A function that fails throws its error as `SurrealError.serverError`. A name with characters other than letters, digits, `_` and `:`, or a version with characters other than digits and dots, throws `SurrealError.invalidQuery`.
+
+```swift title="Method syntax"
+let result = try await client.run(name, version: version, arguments: arguments)
+let result = try await client.run(name, version: version, arguments: arguments, as: Type.self)
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `name` (required) | The name of the function. |
+| `version` (optional) | The version of a machine learning model function, such as `"1.0.0"`. |
+| `arguments` (optional) | The arguments, as an array of `SurrealValue`. |
+| `as` (optional) | The type to decode the result into. |
+
+### Example usage
+
+```swift
+let length = try await client.run("string::len", arguments: [.string("abcd")])
+let greeting = try await client.run("fn::greet", arguments: [.string("Ada")], as: String.self)
+```
+
+## `.api()` {#api}
+
+Calls an endpoint defined with [`DEFINE API`](/docs/reference/query-language/statements/define/api) on the selected database, and returns a `SurrealAPIResponse` with the `status`, `headers` and `body` of the response. The request goes to the HTTP `/api` route of the server as the signed-in user of the session, whichever transport the client uses. For this reason, a user who has no permission to run queries can still call an endpoint that allows them.
+
+The endpoint receives the body as bytes, and must return bytes or text. An endpoint that reads or writes structured values uses the `api::req::body` and `api::res::body` middleware. The client sends the body as CBOR, unless `headers` give another `Content-Type`. It reads the body of the response by its `Content-Type`: CBOR, JSON, text, or bytes for any other type.
+
+The method returns every status instead of throwing, including 404 for a path or method with no endpoint. It returns a redirect without following it. Without a selected namespace and database, it throws `SurrealError.invalidQuery`.
+
+```swift title="Method syntax"
+let response = try await client.api(path, method: method, body: body, headers: headers, query: query)
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `path` (required) | The path of the endpoint, such as `/users/ada`. |
+| `method` (optional) | A `SurrealAPIMethod`: `.get` (the default), `.post`, `.put`, `.patch`, `.delete` or `.trace`. |
+| `body` (optional) | The body of the request, as a `SurrealValue`. |
+| `headers` (optional) | The headers of the request. |
+| `query` (optional) | The query string parameters. |
+
+### Example usage
+
+The endpoint below reads and writes CBOR:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE API "/users/:id" FOR post
+    MIDDLEWARE api::req::body("cbor"), api::res::body("cbor")
+    THEN {
+        { status: 201, body: $request.body };
+    };
+```
+
+```swift
+let response = try await client.api(
+    "/users/ada",
+    method: .post,
+    body: .object(["name": .string("Ada")]),
+    headers: ["x-request-source": "app"],
+    query: ["verbose": "true"]
+)
+
+if response.status == 201 {
+    let user = try response.body(as: User.self)
 }
 ```
