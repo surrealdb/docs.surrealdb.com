@@ -179,54 +179,70 @@ export function RailOverview() {
     );
 }
 
+export interface RailAccountProps {
+    /** The `cta` id of the sign-in button, which differs between the rail and the drawer. */
+    signInCta: string;
+    /** Where the sign-in button sits, for the `data-cta-placement` attribute. */
+    placement: "nav" | "nav_drawer";
+}
+
+/** The colour scheme switch and the sign-in button, side by side. */
+export function RailAccount({ signInCta, placement }: RailAccountProps) {
+    return (
+        <Group
+            gap="sm"
+            wrap="nowrap"
+            flex={1}
+        >
+            <ClientOnly
+                fallback={
+                    <ActionIcon
+                        aria-label="Switch colour scheme"
+                        size={HEADER_CONTROL_SIZE}
+                    >
+                        <Loader size="xs" />
+                    </ActionIcon>
+                }
+            >
+                <ColorSchemeToggle />
+            </ClientOnly>
+            <Button
+                component="a"
+                href={signInUrl(signInCta)}
+                target="_blank"
+                rel="noopener"
+                variant="filled"
+                h={HEADER_CONTROL_SIZE}
+                flex={1}
+                data-cta={signInCta}
+                data-cta-destination="studio"
+                data-cta-placement={placement}
+            >
+                Sign in
+            </Button>
+        </Group>
+    );
+}
+
 export interface RailFootProps {
     /** The `cta` id of the sign-in button, which differs between the rail and the drawer. */
     signInCta: string;
     /** Where the sign-in button sits, for the `data-cta-placement` attribute. */
     placement: "nav" | "nav_drawer";
-    /** Leaves out the search box, for the drawer, whose top bar has its own. */
-    withSearch?: boolean;
 }
 
 /** Search, the colour scheme and sign-in, pinned to the foot of the rail. */
-export function RailFoot({ signInCta, placement, withSearch = true }: RailFootProps) {
+export function RailFoot({ signInCta, placement }: RailFootProps) {
     return (
         <Stack
             gap="sm"
             className={classes.railFoot}
         >
-            {withSearch && <SearchDocs mb={0} />}
-            <Group
-                gap="sm"
-                wrap="nowrap"
-            >
-                <ClientOnly
-                    fallback={
-                        <ActionIcon
-                            aria-label="Switch colour scheme"
-                            size={HEADER_CONTROL_SIZE}
-                        >
-                            <Loader size="xs" />
-                        </ActionIcon>
-                    }
-                >
-                    <ColorSchemeToggle />
-                </ClientOnly>
-                <Button
-                    component="a"
-                    href={signInUrl(signInCta)}
-                    target="_blank"
-                    rel="noopener"
-                    variant="filled"
-                    h={HEADER_CONTROL_SIZE}
-                    flex={1}
-                    data-cta={signInCta}
-                    data-cta-destination="studio"
-                    data-cta-placement={placement}
-                >
-                    Sign in
-                </Button>
-            </Group>
+            <SearchDocs mb={0} />
+            <RailAccount
+                signInCta={signInCta}
+                placement={placement}
+            />
         </Stack>
     );
 }

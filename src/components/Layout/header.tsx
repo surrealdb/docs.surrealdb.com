@@ -11,8 +11,8 @@ import { flattenMenuItems, isMenuGroup, type NavEntry, navLinksForProduct } from
 import { getProductFromPath, type ProductId } from "./products";
 import {
     DRAWER_SIGNIN_CTA,
+    RailAccount,
     RailBrand,
-    RailFoot,
     RailHeading,
     RailModel,
     useActiveOverviewHref,
@@ -206,6 +206,10 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
             data-product={viewed}
             data-surreal-accent={viewed === "agent-memory" ? "memory" : "database"}
         >
+            <RailAccount
+                signInCta={DRAWER_SIGNIN_CTA}
+                placement="nav_drawer"
+            />
             <RailModel
                 onSelect={setViewed}
                 selected={viewed}
@@ -246,11 +250,6 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
                     </Stack>
                 </Box>
             )}
-            <RailFoot
-                signInCta={DRAWER_SIGNIN_CTA}
-                placement="nav_drawer"
-                withSearch={false}
-            />
         </Stack>
     );
 }
