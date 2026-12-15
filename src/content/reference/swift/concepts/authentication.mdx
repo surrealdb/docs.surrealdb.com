@@ -1,12 +1,12 @@
 ---
 position: 2
 title: Authentication
-description: Sign in, sign up, authenticate with a token, resume a session and invalidate the current authentication of a connection in the Swift SDK.
+description: Sign in as a system or record user, sign up record users, authenticate with a token or a token pair, refresh and revoke refresh tokens, read the signed-in user, and invalidate or reset a session in the Swift SDK.
 ---
 
 # Authentication
 
-SurrealDB supports a number of methods for authenticating users and securing the database. The Swift SDK exposes these through the methods below.
+SurrealDB has system users, defined on the root, a namespace or a database, and record users, defined with [record access](/docs/reference/query-language/statements/define/access/record). The Swift SDK signs a connection in as either kind with the methods below. Each method acts on one session: the default session of a client, or a [`SurrealSession`](/docs/reference/swift/concepts/multiple-sessions).
 
 <table>
 	<thead>
@@ -17,29 +17,45 @@ SurrealDB supports a number of methods for authenticating users and securing the
 	</thead>
 	<tbody>
 		<tr>
-			<td scope="row" data-label="Method"><a href="#signup"> <code> client.signup(credentials) </code></a></td>
-			<td scope="row" data-label="Description">Signs this connection up to a specific authentication access</td>
+			<td scope="row" data-label="Method"><a href="#signin"> <code> client.signin(credentials) </code></a></td>
+			<td scope="row" data-label="Description">Signs in as a system user or a record user</td>
 		</tr>
 		<tr>
-			<td scope="row" data-label="Method"><a href="#signin"> <code> client.signin(credentials) </code></a></td>
-			<td scope="row" data-label="Description">Signs this connection in to a specific authentication level</td>
+			<td scope="row" data-label="Method"><a href="#signup"> <code> client.signup(credentials) </code></a></td>
+			<td scope="row" data-label="Description">Signs up a new record user</td>
 		</tr>
 		<tr>
 			<td scope="row" data-label="Method"><a href="#authenticate"> <code> client.authenticate(token) </code></a></td>
-			<td scope="row" data-label="Description">Authenticates the current connection with a JWT token</td>
+			<td scope="row" data-label="Description">Authenticates with a token or a token pair</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#refresh"> <code> client.refresh(tokens) </code></a></td>
+			<td scope="row" data-label="Description">Exchanges a refresh token for a new token pair</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#revoke"> <code> client.revoke(tokens) </code></a></td>
+			<td scope="row" data-label="Description">Makes a refresh token unusable</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#info"> <code> client.info() </code></a></td>
+			<td scope="row" data-label="Description">Returns the signed-in record user</td>
 		</tr>
 		<tr>
 			<td scope="row" data-label="Method"><a href="#invalidate"> <code> client.invalidate() </code></a></td>
-			<td scope="row" data-label="Description">Invalidates the authentication for the current connection</td>
+			<td scope="row" data-label="Description">Signs the session out</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#reset"> <code> client.reset() </code></a></td>
+			<td scope="row" data-label="Description">Clears the namespace, database, authentication and variables</td>
 		</tr>
 	</tbody>
 </table>
 
 ## `.signin()` {#signin}
 
-Signs this connection in to a specific authentication level and returns the issued tokens.
+Signs the session in and returns an `AuthTokens` value. `tokens.access` is the access token, and `tokens.refresh` is the refresh token, if the access method issues one.
 
-```swift title="Method Syntax"
+```swift title="Method syntax"
 let tokens = try await client.signin(credentials)
 ```
 
@@ -47,11 +63,21 @@ let tokens = try await client.signin(credentials)
 
 | Argument | Description |
 | --- | --- |
-| `credentials` (required) | The credentials to authenticate with: one of `.root`, `.namespace`, `.database`, `.accessVariables` or `.accessBearer`. |
+| `credentials` (required) | A `SignInCredentials` value. The case selects the kind of user, as the table below shows. |
+
+| Case | Signs in as |
+| --- | --- |
+| `.root(username:password:)` | A root user. |
+| `.namespace(namespace:username:password:)` | A user defined on a namespace. |
+| `.database(namespace:database:username:password:)` | A user defined on a database. |
+| `.accessVariables(namespace:database:access:variables:)` | A record user of a record access method. The access method receives `variables`. |
+| `.accessBearer(namespace:database:access:key:)` | The user of a bearer key from a bearer access method. |
+
+For `.accessVariables`, the namespace and database are optional. The SDK uses the ones that you give, or else the ones that the session has selected, and throws `SurrealError.invalidCredentials` when it has neither. A variable named `ns`, `db` or `ac`, in any case, is also refused, because the server reads those names as the target of the sign-in.
+
+For `.accessBearer`, give the namespace and database of the level that the access method is defined on, and leave out the ones above it. The SDK does not fill them from the selected namespace and database.
 
 ### Example usage
-
-The credentials enum describes the level you wish to authenticate at.
 
 ```swift
 // Root user
@@ -72,7 +98,7 @@ let tokens = try await client.signin(.database(
     password: "secret"
 ))
 
-// Record access with variables
+// Record user
 let tokens = try await client.signin(.accessVariables(
     namespace: "myapp",
     database: "mydb",
@@ -80,20 +106,20 @@ let tokens = try await client.signin(.accessVariables(
     variables: ["email": .string("user@example.com"), "pass": .string("secret")]
 ))
 
-// Bearer token access
+// Bearer key for an access method defined on a database
 let tokens = try await client.signin(.accessBearer(
     namespace: "myapp",
     database: "mydb",
-    access: "account",
-    key: "bearer-token-value"
+    access: "api",
+    key: bearerKey
 ))
 ```
 
 ## `.signup()` {#signup}
 
-Signs a new record-access user up and returns the issued tokens.
+Signs up a new record user with a record access method, signs the session in as that user, and returns the tokens.
 
-```swift title="Method Syntax"
+```swift title="Method syntax"
 let tokens = try await client.signup(credentials)
 ```
 
@@ -101,7 +127,7 @@ let tokens = try await client.signup(credentials)
 
 | Argument | Description |
 | --- | --- |
-| `credentials` (required) | The record-access credentials to sign up with, created via `.accessRecord`. |
+| `credentials` (required) | A `SignUpCredentials.accessRecord(namespace:database:access:variables:)` value. The namespace and database follow the same rules as for `.accessVariables`. |
 
 ### Example usage
 
@@ -116,42 +142,103 @@ let tokens = try await client.signup(.accessRecord(
 
 ## `.authenticate()` {#authenticate}
 
-Authenticates the current connection with a previously issued JWT access token, which resumes a session.
+Authenticates the session with a token that an earlier sign-in issued. Use it to resume a sign-in, for example after your app restarts.
 
-```swift title="Method Syntax"
+The method has two forms. The first takes an access token. The second takes an `AuthTokens` pair: when the access token has expired, it refreshes the pair first, and it returns the pair that the session now uses. Store the returned pair in place of the old one.
+
+```swift title="Method syntax"
 try await client.authenticate(token)
+let current = try await client.authenticate(tokens)
 ```
 
 ### Arguments
 
 | Argument | Description |
 | --- | --- |
-| `token` (required) | The JWT access token to authenticate the connection with. |
+| `token` | A JWT access token. |
+| `tokens` | An `AuthTokens` pair from a record access method with refresh tokens. |
 
 ### Example usage
 
 ```swift
+// With an access token
 try await client.authenticate(tokens.access)
+
+// With a token pair, refreshed when the access token has expired
+tokens = try await client.authenticate(tokens)
 ```
 
-Alternatively, provide a token when constructing the client through a `SessionContext`:
+To apply a token when the client connects, pass it in the `SessionContext` of the client. See [Configuration options](/docs/reference/swift/concepts/connecting-to-surrealdb#configuration-options).
+
+## `.refresh()` {#refresh}
+
+Exchanges the refresh token of a pair for a new pair, and authenticates the session with the new access token. The server revokes the old refresh token. Refresh tokens come from a record access method defined [with a refresh token](/docs/reference/query-language/statements/define/access/record#with-refresh-token).
+
+`AuthTokens.accessExpiry` reads the expiry of the access token from its JWT, so that your app can refresh before the token expires.
+
+```swift title="Method syntax"
+let tokens = try await client.refresh(tokens)
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `tokens` (required) | The current `AuthTokens` pair. A pair with no refresh token throws `SurrealError.invalidCredentials`. |
+
+### Example usage
 
 ```swift
-let client = try SurrealHTTPClient(
-    endpoint: "http://localhost:8000",
-    session: SessionContext(
-        namespace: "myapp",
-        database: "mydb",
-        accessToken: "existing-jwt"
-    )
-)
+if let expiry = tokens.accessExpiry, expiry < Date().addingTimeInterval(60) {
+    tokens = try await client.refresh(tokens)
+}
+```
+
+## `.revoke()` {#revoke}
+
+Revokes the refresh token of a pair, so that it cannot be used again. Call it when a user signs out.
+
+```swift title="Method syntax"
+try await client.revoke(tokens)
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `tokens` (required) | The `AuthTokens` pair whose refresh token to revoke. |
+
+### Example usage
+
+```swift
+try await client.revoke(tokens)
+try await client.invalidate()
+```
+
+## `.info()` {#info}
+
+Returns the record of the signed-in record user, the value of `$auth`. `info()` returns a `SurrealValue`, which is `.none` when the session is not signed in as a record user. `info(as:)` decodes the record, and returns `nil` when there is none.
+
+```swift title="Method syntax"
+let user = try await client.info()
+let user = try await client.info(as: Type.self)
+```
+
+### Example usage
+
+```swift
+struct User: Decodable, Sendable {
+    let email: String
+}
+
+let me = try await client.info(as: User.self)
 ```
 
 ## `.invalidate()` {#invalidate}
 
-Invalidates the authentication for the current connection, which clears the current authentication state.
+Signs the session out. The session keeps its namespace, database and variables. Over HTTP, the method clears the token on the client and does not send a request.
 
-```swift title="Method Syntax"
+```swift title="Method syntax"
 try await client.invalidate()
 ```
 
@@ -160,3 +247,33 @@ try await client.invalidate()
 ```swift
 try await client.invalidate()
 ```
+
+## `.reset()` {#reset}
+
+Clears the namespace, database, authentication and variables of the session, on the server and on the client.
+
+```swift title="Method syntax"
+try await client.reset()
+```
+
+### Example usage
+
+```swift
+try await client.reset()
+```
+
+## Expired and refused tokens
+
+The SDK signs a session out when its access token expires. Calls on the session then run as an anonymous user until you sign in again.
+
+When the client connects or reconnects with a stored token that the server refuses, such as one that has expired, the client drops the token. Calls on that session then throw the error of the server, and its live query streams finish. The calls throw until you call `signin`, `signup`, `authenticate`, `invalidate` or `reset` on the session. Use `SurrealError.isTokenExpired` to tell an expired token from other refusals:
+
+```swift
+do {
+    _ = try await client.select(Person.self)
+} catch let error as SurrealError where error.isTokenExpired {
+    tokens = try await client.authenticate(tokens)
+}
+```
+
+See [Error handling](/docs/reference/swift/concepts/error-handling) for the other errors.

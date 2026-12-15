@@ -1,0 +1,222 @@
+---
+position: 7
+title: Transactions
+description: Group statements that must succeed or fail together in the Swift SDK, either as one BEGIN and COMMIT query with transaction() or as an interactive manual transaction over WebSocket with beginTransaction(), withTransaction(), commit() and cancel().
+---
+
+# Transactions
+
+A transaction applies a group of changes together: either every change is applied, or none of them is. The Swift SDK has two kinds of manual transaction. `transaction(_:)` collects statements and sends them as one `BEGIN` and `COMMIT` query, and it works over HTTP and WebSocket. An interactive transaction stays open on the server while you send statements to it one call at a time, so you can read a result before you decide to commit. Interactive transactions need a WebSocket connection.
+
+<table>
+	<thead>
+		<tr>
+			<th scope="col">Method</th>
+			<th scope="col">Description</th>
+		</tr>
+	</thead>
+	<tbody>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#transaction"> <code> client.transaction(build) </code></a></td>
+			<td scope="row" data-label="Description">Sends a group of statements as one manual transaction</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#begin-transaction"> <code> client.beginTransaction() </code></a></td>
+			<td scope="row" data-label="Description">Opens an interactive transaction on the server</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#with-transaction"> <code> client.withTransaction(body) </code></a></td>
+			<td scope="row" data-label="Description">Runs a closure in an interactive transaction, then commits or cancels it</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#commit"> <code> transaction.commit() </code></a></td>
+			<td scope="row" data-label="Description">Commits an interactive transaction</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#cancel"> <code> transaction.cancel() </code></a></td>
+			<td scope="row" data-label="Description">Discards everything an interactive transaction wrote</td>
+		</tr>
+	</tbody>
+</table>
+
+## `.transaction()` {#transaction}
+
+Collects statements in a `SurrealTransaction`, then sends them in one query between `BEGIN` and `COMMIT`. It returns one [`RPCQueryResult`](/docs/reference/swift/concepts/value-types#rpcqueryresult) for each statement that you append, in order. The results of `BEGIN` and `COMMIT` are not included.
+
+```swift title="Method syntax"
+let results = try await client.transaction { tx in
+    tx.append(sql, bindings: bindings)
+}
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `build` (required) | A closure that receives a `SurrealTransaction` and appends statements to it. |
+
+`SurrealTransaction` has two methods:
+
+| Method | Description |
+| --- | --- |
+| `append(_ sql: String, bindings: [String: SurrealValue])` | Appends SurrealQL with the variables it uses. |
+| `append(_ query: SurrealQuery<T>)` | Appends a query from the [query DSL](/docs/reference/swift/concepts/query-dsl) or a macro, with its bindings. |
+
+### Example usage
+
+```swift
+let results = try await client.transaction { tx in
+    tx.append(
+        "CREATE person CONTENT $content",
+        bindings: ["content": try .fromEncodable(Person(id: nil, name: "Ada", age: 30))]
+    )
+    tx.append(
+        "UPDATE person SET age = 31 WHERE name = $name",
+        bindings: ["name": .string("Ada")]
+    )
+}
+```
+
+A query from a macro carries its bindings. The `#create`, `#update` and `#upsert` macros read their content from a `$content` variable, so append their SurrealQL with the content bound:
+
+```swift
+try await client.transaction { tx in
+    tx.append(#delete(Person.self, where: Person.Fields.age < 18))
+    tx.append(
+        #create(Person.self).sql,
+        bindings: ["content": try .fromEncodable(Person(id: nil, name: "Ada", age: 30))]
+    )
+}
+```
+
+### Variables with the same name
+
+When two statements bind a variable with the same name and different values, the SDK renames the variable of the later statement and rewrites its SurrealQL to match: `$content` becomes `$content_tx1`. This lets you combine queries that were built separately. The SDK does not rename text in strings, quoted identifiers or comments.
+
+### Statements that are refused
+
+`transaction(_:)` adds the `BEGIN` and the `COMMIT` itself. Before it sends anything, it throws `SurrealError.invalidQuery` for a statement that holds:
+
+- A `BEGIN`, `COMMIT` or `CANCEL`.
+- A `RETURN` with more statements after it. Inside a transaction, `RETURN` ends the transaction and commits it, so the statements after it would not run. Use `SELECT` or a bare expression, or move the `RETURN` to the end.
+
+The SDK cannot find a `RETURN` inside a block without parsing the query, so a `RETURN` in a block also ends the transaction.
+
+### Errors and cancelling
+
+To send nothing, throw an error from the closure. The SDK sends no `BEGIN`, and `transaction(_:)` throws your error.
+
+```swift
+try await client.transaction { tx in
+    tx.append(#delete(Person.self, where: Person.Fields.age < 18))
+    if shouldStop { throw AppError.cancelled }
+    tx.append(#select(Person.self))
+}
+```
+
+If a statement fails on the server, SurrealDB cancels the transaction and `transaction(_:)` throws `SurrealError.serverError` with the error of the statement that failed. The server also reports the other statements as not executed or cancelled, and the SDK skips those errors to find the cause. A conflict with another write arrives on the `COMMIT`, and the SDK throws that error. See [Error handling](/docs/reference/swift/concepts/error-handling).
+
+## `.beginTransaction()` {#begin-transaction}
+
+Opens an interactive transaction on the server and returns a `SurrealInteractiveTransaction`. The handle has the same query and data methods as the client, such as `query`, `queryRaw`, `select`, `create`, `update`, `merge` and `delete`, and each call runs inside the transaction. Other sessions see nothing the transaction writes until it commits.
+
+```swift title="Method syntax"
+let tx = try await client.beginTransaction()
+```
+
+Over HTTP, `beginTransaction()` throws `SurrealError.unsupportedFeature`, because the server does not allow interactive transactions there. Use [`transaction(_:)`](#transaction) instead.
+
+The transaction belongs to the connection. If the connection drops, the server ends the transaction, and later calls on the handle throw. A reconnect does not open it again.
+
+### Example usage
+
+```swift
+@SurrealModel("account")
+struct Account: Codable, Sendable {
+    let id: SurrealRecordID?
+    let name: String
+    let balance: Int
+}
+
+let tx = try await client.beginTransaction()
+
+let from = try await tx.select(
+    recordID: SurrealRecordID(table: "account", id: .string("ada")),
+    as: Account.self
+)
+
+if let from, from.balance >= 10 {
+    _ = try await tx.queryRaw("""
+        UPDATE account:ada SET balance -= 10;
+        UPDATE account:bob SET balance += 10;
+        """)
+    try await tx.commit()
+} else {
+    try await tx.cancel()
+}
+```
+
+## `.withTransaction()` {#with-transaction}
+
+Opens an interactive transaction, runs a closure with it, and returns the value of the closure. When the closure returns, the SDK commits the transaction. When the closure throws, the SDK cancels the transaction and throws the error again.
+
+```swift title="Method syntax"
+let value = try await client.withTransaction { tx in
+    // calls on tx
+}
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `body` (required) | An `async` closure that receives the `SurrealInteractiveTransaction`. |
+
+### Example usage
+
+```swift
+try await client.withTransaction { tx in
+    _ = try await tx.create(Account(id: nil, name: "ada", balance: 10))
+    _ = try await tx.create(Account(id: nil, name: "bob", balance: 0))
+}
+```
+
+If the task is cancelled, the SDK still cancels the transaction on the server, so it does not stay open.
+
+## `.commit()` {#commit}
+
+Commits an interactive transaction. If the server cannot commit, for example because of a conflicting write, `commit()` throws and the transaction ends.
+
+```swift title="Method syntax"
+try await tx.commit()
+```
+
+If the task is cancelled before the call, `commit()` throws `CancellationError` and commits nothing. After the SDK sends the commit, cancelling the task does not stop it: `commit()` waits for the answer from the server.
+
+### Example usage
+
+```swift
+let tx = try await client.beginTransaction()
+_ = try await tx.create(Account(id: nil, name: "ada", balance: 10))
+try await tx.commit()
+```
+
+## `.cancel()` {#cancel}
+
+Ends an interactive transaction and discards everything it wrote.
+
+```swift title="Method syntax"
+try await tx.cancel()
+```
+
+### Example usage
+
+```swift
+let tx = try await client.beginTransaction()
+_ = try await tx.create(Account(id: nil, name: "ada", balance: 10))
+try await tx.cancel()
+```
+
+## Transactions in a session
+
+A [session](/docs/reference/swift/concepts/multiple-sessions) has the same methods. `session.transaction(_:)`, `session.beginTransaction()` and `session.withTransaction(_:)` run with the namespace, database, authentication and variables of that session.

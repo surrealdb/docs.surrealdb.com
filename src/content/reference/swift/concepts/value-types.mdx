@@ -1,16 +1,46 @@
 ---
 position: 5
 title: Value types
-description: The value types used by the SurrealDB Swift SDK, including SurrealValue, SurrealRecordID and RPCQueryResult, and how to convert them to and from Codable types.
+description: How SurrealQL values map to Swift types in the Swift SDK - the SurrealValue enum, Codable models, SurrealRecordID, ranges, durations, SurrealFileRef, NONE and NULL, the sized numbers and other values of SurrealDB 4.0 over cbor.2, and RPCQueryResult.
 ---
 
 # Value types
 
-This page describes the core data types used throughout the Swift SDK when working with records and raw queries.
+The Swift SDK represents every SurrealQL value as a case of the `SurrealValue` enum, and converts between `SurrealValue` and your `Codable` types. This page shows which Swift type holds each SurrealQL type, and how the SDK handles the values that Swift has no type for. For the members of each type, see the [data types reference](/docs/reference/swift/api/values).
 
-## `SurrealValue`
+## Type mapping {#type-mapping}
 
-`SurrealValue` is the universal value type used to represent any data that can be sent to or received from SurrealDB. It is most often used when binding parameters to [raw queries](/docs/reference/swift/concepts/executing-queries#query-raw) or when working with dynamically typed data.
+The table shows the `SurrealValue` case for each SurrealQL type, and the Swift types that a property of a model can have to hold it.
+
+| SurrealQL type | `SurrealValue` case | Swift type in a model |
+| --- | --- | --- |
+| `none` | `.none` | A `nil` optional |
+| `null` | `.null` | The inner `nil` of a double optional, such as `Date??` |
+| `bool` | `.bool(Bool)` | `Bool` |
+| `int` | `.int(Int64)` | `Int`, `Int64` and the other integer types |
+| `float` | `.double(Double)` | `Double`, `Float` |
+| `decimal` | `.decimal(String)` | `Decimal`, `String` |
+| `string` | `.string(String)` | `String` |
+| `bytes` | `.bytes(Data)` | `Data` |
+| `datetime` | `.datetime(Date)` | `Date`, `String` |
+| `uuid` | `.uuid(UUID)` | `UUID`, `String` |
+| `duration` | `.duration(String)` | `String` |
+| `array` | `.array([SurrealValue])` | `Array` |
+| `set` | `.set([SurrealValue])` | `Set` |
+| `object` | `.object([String: SurrealValue])` | A `Codable` type, or a `Dictionary` |
+| `record` | `.recordID(SurrealRecordID)` | `SurrealRecordID`, `String` |
+| `table` | `.table(String)` | `String` |
+| `range` | `.range(SurrealRange)` | `SurrealValue` |
+| `geometry` | `.geometry(SurrealGeometry)` | `SurrealValue` |
+| `file` | `.file(SurrealFileRef)` | `SurrealFileRef`, `String` |
+
+A `String` property reads the text form of a record ID, a UUID, a duration, a datetime, a decimal, a table or a file. The SurrealDB 4.0 values are in [their own table](#surrealdb-40-values).
+
+A Swift `Set` is sent as a SurrealDB set. A field defined as `TYPE array<T>` refuses a set, so define the field as `set<T>`, or make the property an `Array`.
+
+## `SurrealValue` {#surrealvalue}
+
+`SurrealValue` holds any value that SurrealDB can send or receive. Use it to bind parameters to [raw queries](/docs/reference/swift/concepts/executing-queries#query-raw), and for data whose shape your code does not know in advance.
 
 ```swift
 let string: SurrealValue = .string("hello")
@@ -25,38 +55,126 @@ let datetime: SurrealValue = .datetime(Date())
 let record: SurrealValue = .recordID(SurrealRecordID(table: "person", id: .string("ada")))
 ```
 
-You can convert between `SurrealValue` and your own `Codable` types:
+### Converting to and from `Codable` types
+
+`SurrealValue.fromEncodable(_:)` encodes a value of an `Encodable` type, and `decode(_:)` decodes a `SurrealValue` into a `Decodable` type. The conversion keeps `Date`, `UUID`, `Data`, `Decimal`, `SurrealRecordID`, `SurrealFileRef` and `SurrealValue` properties as their SurrealDB types.
 
 ```swift
-// Encode a Codable value into a SurrealValue
-let value = try SurrealValue.fromEncodable(myStruct)
-
-// Decode a SurrealValue back into a concrete type
+let value = try SurrealValue.fromEncodable(Person(id: nil, name: "Ada", age: 30))
 let person = try value.decode(Person.self)
 ```
 
-## `SurrealRecordID`
+A `Date` property is stored as a `datetime`. A field defined as `TYPE string` refuses it, so define such a field as `TYPE datetime`, or make the property a `String`. The same applies to `UUID` and `uuid`, and to `Data` and `bytes`.
 
-A `SurrealRecordID` identifies a single record by its table and id. It is used by the record-targeted overloads of [`select`](/docs/reference/swift/concepts/data-manipulation#select), [`create`](/docs/reference/swift/concepts/data-manipulation#create), [`update`](/docs/reference/swift/concepts/data-manipulation#update) and [`delete`](/docs/reference/swift/concepts/data-manipulation#delete).
+## `NONE` and `NULL` {#none-and-null}
+
+SurrealDB has two empty values: `NONE`, which means that a field has no value, and `NULL`. A `nil` optional property is `NONE`, so the SDK writes the record without that field, as a field defined as `option<T>` expects.
+
+A field that holds `NULL`, such as one defined as `TYPE datetime | null`, refuses `NONE`. Model it as a double optional: `var deleted: Date??` reads `NULL` as `.some(nil)` and writes it back as `NULL`, and reads a missing field as `nil`.
 
 ```swift
-let id = SurrealRecordID(table: "person", id: .string("ada"))
-let person: Person? = try await client.select(recordID: id, as: Person.self)
+@SurrealModel("todo")
+struct Todo: Codable, Sendable {
+    let id: String?
+    let title: String
+    var deleted: Date??
+}
 ```
 
-## `RPCQueryResult`
+## `SurrealRecordID` {#surrealrecordid}
 
-`queryRaw` returns an array of `RPCQueryResult`, one per statement in the query. Each result carries a `status` and a `result`.
+A `SurrealRecordID` identifies a record by its table and its key. The key is a `SurrealValue`: a string, a number, a UUID, an array or an object. The methods that act on [one record](/docs/reference/swift/concepts/data-manipulation#select) take a `SurrealRecordID`.
 
 ```swift
-let results: [RPCQueryResult] = try await client.queryRaw(
+let ada = SurrealRecordID(table: "person", id: .string("ada"))
+let reading = SurrealRecordID(table: "reading", id: .array([.string("sensor-1"), .int(42)]))
+
+ada.rawValue // person:ada
+```
+
+`SurrealRecordID(parsing:)` reads a record ID from the SurrealQL text that the server sends over JSON, such as ``person:`a b` `` or `person:[1, 'x']`, and returns `nil` for text that is not one record ID.
+
+## Ranges {#ranges}
+
+A `SurrealRange` is a SurrealQL `range` value, with a `SurrealRangeBound` at each end: `.included(value)`, `.excluded(value)` or `.unbounded`. It converts from a Swift range of `Int64`. A `SurrealRecordRange` is a range of record IDs in one table, which the [record range methods](/docs/reference/swift/concepts/data-manipulation#record-ranges) take.
+
+```swift
+let range = SurrealValue.range(SurrealRange(1..<10))
+let logs = SurrealRecordRange(table: "log", range: SurrealRange(1...10))
+```
+
+## Durations {#durations}
+
+A `.duration` holds the SurrealQL text of a duration, such as `"1h30m"`. `SurrealValue.duration(seconds:nanoseconds:)` makes one from seconds and nanoseconds, and `durationComponents` reads them back. A `.duration` whose text is not a valid duration fails to encode with an `EncodingError`.
+
+```swift
+let timeout = SurrealValue.duration(seconds: 90 * 60) // .duration("1h30m")
+let parts = SurrealValue.duration("2m500ms").durationComponents // (seconds: 120, nanoseconds: 500_000_000)
+```
+
+## Files {#files}
+
+A `SurrealFileRef` is a SurrealQL [file](/docs/reference/query-language/language-primitives/data-types/files) value: a pointer to a file in a bucket, which you define with [`DEFINE BUCKET`](/docs/reference/query-language/statements/define/bucket). It holds the bucket and the key of the file, and adds a `/` to the start of a key that has none. A `SurrealFileRef` property of a model is stored as a file value.
+
+```swift
+let report = SurrealFileRef(bucket: "docs", key: "report.pdf")
+report.rawValue // docs:/report.pdf
+
+let value = SurrealValue.file(report)
+```
+
+Before SurrealDB 4.0, files are an experimental feature: start the server with `--allow-experimental files`. SurrealDB 4.0 has files without the flag.
+
+## SurrealDB 4.0 values {#surrealdb-40-values}
+
+SurrealDB 4.0 adds sized numbers and six other kinds of value. They travel as themselves only over [`cbor.2`](/docs/reference/swift/concepts/connecting-to-surrealdb#wire-protocol), the CBOR dialect that the client negotiates with a SurrealDB 4.0 server.
+
+### Sized numbers
+
+`SurrealValue.sized(SurrealSizedNumber)` holds a fixed-width number: `.i8`, `.u8`, `.i16`, `.u16`, `.i32`, `.u32`, `.u64`, `.f16` or `.f32`. Over `cbor.2`, a value that you send keeps its width, and a sized number from the server decodes to `.sized`. Over plain `cbor` and JSON, the server and the client widen the integers to `int`, a `u64` above `Int64.max` to a decimal, and the floats to `float`. A model property of an integer or floating-point type reads either form.
+
+```swift
+let small: SurrealValue = .sized(.u8(5))
+let half: SurrealValue = .sized(.f16(SurrealFloat16(1.5)))
+```
+
+`.sized(.u8(5))` and `.int(5)` are different `SurrealValue` values, although the server compares them as equal.
+
+### Other kinds
+
+| SurrealDB kind | `SurrealValue` case | Over plain `cbor`, the server sends | Over plain `cbor`, the client sends | Swift type in a model |
+| --- | --- | --- | --- | --- |
+| `date` | `.date(daysSinceEpoch:)` | A datetime at midnight UTC | The same datetime | `Date`, `String` |
+| `timestamp` | `.timestamp(seconds:nanoseconds:)` | A datetime, its time read as UTC | The same datetime | `Date`, `String` |
+| `time` | `.time(nanoseconds:)` | A duration | Text, such as `12:34:56.789` | `String` |
+| `interval` | `.interval(months:days:microseconds:)` | Text, such as `P1Y2M3DT4H5M6.5S` | The same text | `String` |
+| `bigdecimal` | `.bigDecimal(String)` | A decimal if it fits one, or else text | The same | `Decimal`, `String` |
+| `regex` | `.regex(String)` | Nothing: the response fails | The pattern as text | `String` |
+
+A SurrealDB 4.0 server stores a datetime in a `date` or `timestamp` field, and a decimal in a `bigdecimal` field. A value sent as text needs a cast in the query, such as `<time>$t` or `<interval>$i`. JSON carries all six as text.
+
+A `Decimal` property reads a `bigdecimal` only when `Decimal` holds the value exactly. A value with more than 38 significant digits throws a `DecodingError`.
+
+## `RPCQueryResult` {#rpcqueryresult}
+
+`queryRaw()` and [`transaction()`](/docs/reference/swift/concepts/transactions#transaction) return an array of `RPCQueryResult`, one for each statement. Each result has a `status`, `.ok` or `.err`, the `result` as a `SurrealValue`, and the `time` that the statement took. For a failed statement, `result` holds the error message, and `kind` and `details` hold the kind of error.
+
+```swift
+let results = try await client.queryRaw(
     "SELECT * FROM person WHERE age > $minAge;",
     bindings: ["minAge": .int(18)]
 )
 
-for row in results {
-    if row.status == .ok {
-        print(row.result)
+for result in results {
+    switch result.status {
+    case .ok: print(result.result)
+    case .err: print("Failed:", result.result)
     }
 }
+```
+
+Decode a result into a type with `decode(_:)`:
+
+```swift
+let people = try results[0].result.decode([Person].self)
 ```

@@ -1,12 +1,12 @@
 ---
 position: 6
 title: Live queries
-description: Subscribe to real-time changes on a table with live() and AsyncStream, consume LiveEvent values and stop a subscription with kill() in the Swift SDK.
+description: Subscribe to changes on a table with live() and an AsyncStream of LiveEvent values, stream changes as patch operations with liveDiff, attach to a running live query with liveOf(), stop a live query with kill(), and keep streams across a WebSocket reconnect in the Swift SDK.
 ---
 
 # Live queries
 
-Live queries let you subscribe to changes on a table and receive events in real time. They require the [WebSocket client](/docs/reference/swift/concepts/connecting-to-surrealdb#websocket-client) and are delivered as an `AsyncStream<LiveEvent<T>>`.
+A live query sends a notification each time a record that it watches is created, updated or deleted. The Swift SDK delivers the notifications as an `AsyncStream<LiveEvent<T>>`. Live queries need a WebSocket connection: on a client with an HTTP endpoint, `live(_:)` and `liveOf(_:as:)` throw `SurrealError.unsupportedFeature`.
 
 <table>
 	<thead>
@@ -18,48 +18,43 @@ Live queries let you subscribe to changes on a table and receive events in real 
 	<tbody>
 		<tr>
 			<td scope="row" data-label="Method"><a href="#live"> <code> client.live(query) </code></a></td>
-			<td scope="row" data-label="Description">Subscribes to changes via a live query (WebSocket only)</td>
+			<td scope="row" data-label="Description">Starts a live query and streams its notifications</td>
+		</tr>
+		<tr>
+			<td scope="row" data-label="Method"><a href="#live-of"> <code> client.liveOf(queryID, as) </code></a></td>
+			<td scope="row" data-label="Description">Streams the notifications of a live query that is already running</td>
 		</tr>
 		<tr>
 			<td scope="row" data-label="Method"><a href="#kill"> <code> client.kill(liveQueryID) </code></a></td>
-			<td scope="row" data-label="Description">Kills a running live query</td>
+			<td scope="row" data-label="Description">Stops a live query</td>
 		</tr>
 	</tbody>
 </table>
 
 ## `.live()` {#live}
 
-Subscribes to changes on a table and returns an `AsyncStream<LiveEvent<T>>` of events.
+Starts a live query and returns an `AsyncStream<LiveEvent<T>>` of its notifications. Build the query with the `#live` macro or with `SurrealDSL.live(_:where:fetch:)`.
 
-> [!IMPORTANT]
-> Live queries require the WebSocket client. The HTTP client does not support them.
-
-```swift title="Method Syntax"
-try await client.live(query)
+```swift title="Method syntax"
+let stream = try await client.live(query)
 ```
 
 ### Arguments
 
 | Argument | Description |
 | --- | --- |
-| `query` (required) | A live query built with `SurrealDSL.live(_:)` or the `#live` macro. |
+| `query` (required) | A `LiveQuery<T>` from `#live`, `SurrealDSL.live` or [`SurrealDSL.liveDiff`](#diffs). |
 
 ### Example usage
 
 ```swift
-let client = try SurrealWebSocketClient(endpoint: "ws://localhost:8000")
+let client = try SurrealClient(endpoint: "ws://localhost:8000")
 try await client.connect()
 _ = try await client.signin(.root(username: "root", password: "secret"))
 try await client.use(namespace: "myapp", database: "mydb")
 
-let stream = try await client.live(SurrealDSL.live(Person.self))
-```
+let stream = try await client.live(#live(Person.self, where: Person.Fields.age > 18))
 
-### Consuming events
-
-Iterate the stream with `for await` and switch on the event's `action`:
-
-```swift
 for await event in stream {
     switch event.action {
     case .create:
@@ -67,18 +62,67 @@ for await event in stream {
     case .update:
         print("Updated:", event.decoded as Any)
     case .delete:
-        print("Deleted record:", event.recordID)
+        print("Deleted:", event.recordID)
     case .killed:
-        print("Live query was killed")
+        print("The live query ended")
     }
 }
 ```
 
+Each `LiveEvent` has these properties:
+
+| Property | Description |
+| --- | --- |
+| `queryID` | The ID of the live query on the server. |
+| `action` | `.create`, `.update`, `.delete` or `.killed`. |
+| `record` | The ID of the record, as a `SurrealRecordID`, when the notification has one. |
+| `recordID` | The ID of the record as text, such as `person:ada`, or `""` for `.killed`. |
+| `decoded` | The record decoded as `T`, or `nil` if the notification has no record. |
+| `rawPayload` | The record as a `SurrealValue`. |
+
+A `.killed` event is the last event of a stream. The server sends it when it ends the live query, for example after a `KILL` statement, after the table is removed, or after the user loses access. The stream then finishes.
+
+### Reading a stream
+
+An `AsyncStream` gives each event to one iterator. Read a stream from one task only: two tasks that read the same stream each get only some of the events. To use the events in several places, read the stream once and pass each event on.
+
+### Stopping a live query
+
+To stop a live query, cancel the task that reads the stream, or release every reference to the stream. Either one finishes the stream, and the SDK then stops the live query on the server. Leaving the loop with `break` does not stop the live query while something still holds the stream. You can also call [`.kill()`](#kill).
+
+If the task that calls `live(_:)` is cancelled while the server starts the live query, the SDK stops the live query and `live(_:)` throws `CancellationError`.
+
+## `.liveOf()` {#live-of}
+
+Streams the notifications of a live query that is already running on the connection, such as one that a SurrealQL `LIVE SELECT` started. The stream starts with the notifications that arrived before the call, up to 256 for each live query.
+
+The SDK does not know the query, so it cannot start it again after a reconnect: after a reconnect, the stream finishes.
+
+```swift title="Method syntax"
+let stream = try await client.liveOf(queryID, as: Type.self)
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `queryID` (required) | The ID of the live query, which `LIVE SELECT` returns. |
+| `as` (required) | The type to decode the records into. |
+
+### Example usage
+
+```swift
+let results = try await client.queryRaw("LIVE SELECT * FROM person WHERE age > 18;")
+
+guard case .uuid(let id)? = results.first?.result else { return }
+let stream = try await client.liveOf(id, as: Person.self)
+```
+
 ## `.kill()` {#kill}
 
-Kills a running live query by its id, ending the associated `AsyncStream`.
+Stops a live query and finishes its stream.
 
-```swift title="Method Syntax"
+```swift title="Method syntax"
 try await client.kill(liveQueryID: id)
 ```
 
@@ -86,10 +130,30 @@ try await client.kill(liveQueryID: id)
 
 | Argument | Description |
 | --- | --- |
-| `liveQueryID` (required) | The id of the live query to kill, available as `event.queryID` on received events. |
+| `liveQueryID` (required) | The ID of the live query, which each event has as `queryID`. |
 
 ### Example usage
 
 ```swift
 try await client.kill(liveQueryID: event.queryID)
 ```
+
+## Diffs {#diffs}
+
+`SurrealDSL.liveDiff(_:where:)` builds a `LIVE SELECT DIFF` query. Its notifications hold the change to each record as an array of [`SurrealPatchOperation`](/docs/reference/swift/concepts/data-manipulation#patch) values, not the whole record. A new record arrives as one `.replace` of the root path, and a change to a string field arrives as `.change(path:value:)`, which holds a text diff in diff-match-patch format.
+
+```swift
+let changes = try await client.live(SurrealDSL.liveDiff(Person.self))
+
+for await event in changes {
+    for operation in event.decoded ?? [] {
+        print(operation) // .replace(path: "/age", value: .int(37))
+    }
+}
+```
+
+## Reconnection {#reconnection}
+
+When the WebSocket connection drops and the client reconnects, the client starts again each live query that it started with `live(_:)`, with the same bindings, in the namespace and database where it started. The same stream continues. The server gives the live query a new ID, so `event.queryID` changes. Notifications that the server sent while the connection was down are lost. If the client stops reconnecting, the streams finish.
+
+A stream also finishes, with no `.killed` event, when a notification arrives that the SDK cannot decode, such as one for a record that holds a kind of value from a newer server. The SDK stops that live query on the server, and the connection and its other streams continue.

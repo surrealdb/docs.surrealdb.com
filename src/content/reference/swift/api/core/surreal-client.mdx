@@ -1,0 +1,671 @@
+---
+position: 2
+title: SurrealClient
+description: Reference for the SurrealClient actor of the SurrealDB Swift SDK - the initialiser, properties and the methods for connecting, authentication, variables, queries, functions and APIs, records, live queries, sessions, transactions, and import and export.
+---
+
+# `SurrealClient` {#surrealclient}
+
+`SurrealClient` is the entry point of the Swift SDK. It is an actor that holds the connection to a SurrealDB instance and its default session, and has the methods for connecting, authentication, queries, records, live queries, sessions and transactions. A [`SurrealSession`](/docs/reference/swift/api/core/surreal-session) has the same session and record methods, and a [`SurrealInteractiveTransaction`](/docs/reference/swift/api/core/surreal-interactive-transaction) has the record methods, so this page is the reference for all three. For explanations and longer examples, follow the links to the concept pages.
+
+```swift title="Module"
+import SurrealDB
+```
+
+**Conforms to:** `SurrealLiveQueryable`, `SurrealSessionScoped`
+
+**Source:** [Clients.swift](https://github.com/surrealdb/surrealdb.swift/blob/main/Sources/SurrealDB/Runtime/Clients.swift), [Scope.swift](https://github.com/surrealdb/surrealdb.swift/blob/main/Sources/SurrealDB/Runtime/Scope.swift)
+
+Every method on this page is `async`, and every method except `close()` can throw. The signatures leave out the `async throws` that follows each parameter list, unless a method differs.
+
+The table below shows which method fits a task, and where this page covers it.
+
+| Task | Method | Section |
+| --- | --- | --- |
+| Create a client | `SurrealClient(endpoint:)` | [Initialiser](#init) |
+| Open the connection | `.connect()` | [`.connect()`](#connect) |
+| Choose a namespace and database | `.use(namespace:database:)` | [`.use()`](#use) |
+| Sign in | `.signin(_:)` | [`.signin()`](#signin) |
+| Run SurrealQL | `.queryRaw(_:bindings:)` | [`.queryRaw()`](#query-raw) |
+| Read, create or change records | `.select`, `.create`, `.update`, `.merge` | [Data methods](#data-methods) |
+| Group statements that succeed or fail together | `.transaction(_:)`, `.withTransaction(_:)` | [Transaction methods](#transaction-methods) |
+| Watch records change as they happen | `.live(_:)` | [`.live()`](#live) |
+| Run work as another user on the same connection | `.newSession()` | [`.newSession()`](#new-session) |
+| React when the connection drops | `.connectionStatusUpdates()` | [`.connectionStatusUpdates()`](#connection-status-updates) |
+| Back up or load a database | `.export(_:)` and `.import(_:)` | [Import and export](#import-and-export) |
+
+## Initialiser
+
+### `SurrealClient(endpoint:)` {#init}
+
+Creates a client for an endpoint. The initialiser does not open the connection: call [`.connect()`](#connect) before the first request.
+
+```swift title="Syntax"
+init(
+    endpoint: String,
+    wireProtocol: SurrealWireProtocol = .cbor,
+    options: SurrealClientOptions = .init(),
+    websocketOptions: SurrealWebSocketOptions = .init(),
+    session: SessionContext = .init()
+) throws
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `endpoint` | `String` | The address of the instance, such as `ws://127.0.0.1:8000`. The client adds `/rpc` to the path when it does not end with it. |
+| `wireProtocol` | [`SurrealWireProtocol`](/docs/reference/swift/api/types#surrealwireprotocol) | The encoding of requests and responses: `.cbor` (the default) or `.json`. |
+| `options` | [`SurrealClientOptions`](/docs/reference/swift/api/types#surrealclientoptions) | Timeouts, pings, the server version check and `cbor.2` negotiation. |
+| `websocketOptions` | [`SurrealWebSocketOptions`](/docs/reference/swift/api/types#surrealwebsocketoptions) | Reconnection settings. Ignored for an HTTP endpoint. |
+| `session` | [`SessionContext`](/docs/reference/swift/api/types#sessioncontext) | The namespace, database, access token and variables that `connect()` applies to the default session. |
+
+The scheme of the endpoint chooses the engine. The scheme is not case-sensitive.
+
+| Scheme | Engine |
+| --- | --- |
+| `ws`, `wss` | `.webSocket`. Live queries, extra sessions, interactive transactions and automatic reconnection are available. |
+| `http`, `https` | `.http`. Each request is independent. Live queries, extra sessions and interactive transactions throw `SurrealError.unsupportedFeature`. |
+
+Another scheme, or text that is not a URL, throws `SurrealError.invalidEndpoint`. See [Connecting to SurrealDB](/docs/reference/swift/concepts/connecting-to-surrealdb#init).
+
+```swift
+let client = try SurrealClient(endpoint: "ws://127.0.0.1:8000")
+try await client.connect()
+
+_ = try await client.signin(.root(username: "root", password: "secret"))
+try await client.use(namespace: "surrealdb", database: "docs")
+```
+
+## Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `engine` | [`SurrealClient.Engine`](/docs/reference/swift/api/types#engine) | The engine chosen from the scheme of the endpoint: `.webSocket` or `.http`. |
+| `id` | [`SessionID?`](/docs/reference/swift/api/types#sessionid) | Always `nil`, because a client is scoped to the default session of its connection. |
+| `connectionStatus` | [`SurrealConnectionStatus`](/docs/reference/swift/api/types#surrealconnectionstatus) | The current state of the connection, read without waiting. |
+| `scope` | `SurrealScope` | The connection, session and transaction that the calls run in. It has no public members. |
+
+All four are `nonisolated`, so you can read them without `await`.
+
+## Connection methods
+
+### `.connect()` {#connect}
+
+Opens the connection, checks the server version, and applies the [`SessionContext`](/docs/reference/swift/api/types#sessioncontext) that the client was created with. It returns once the server has answered, and throws when the server cannot be reached within `pongTimeout`. Calls made from other tasks while `connect()` runs wait until it has finished, for at most `requestTimeout`.
+
+```swift title="Syntax"
+func connect() async throws
+```
+
+A server outside the supported range throws `SurrealError.unsupportedServerVersion`, unless `checkServerVersion` is `false`. See [`.connect()`](/docs/reference/swift/concepts/connecting-to-surrealdb#connect).
+
+### `.close()` {#close}
+
+Closes the connection and forgets its state: the sign-in, the namespace and database, the variables and the sessions made with `newSession()`. A later `connect()` starts again from the `SessionContext` of the initialiser.
+
+```swift title="Syntax"
+func close() async
+```
+
+### `.version()` {#version}
+
+Returns the version of the server, such as `"3.3.4"`.
+
+```swift title="Syntax"
+func version() async throws -> String
+```
+
+### `.health()` {#health}
+
+Calls the `/health` endpoint of the server over HTTP, whichever engine the client uses, and throws when the server is not healthy.
+
+```swift title="Syntax"
+func health() async throws
+```
+
+### `.connectionStatusUpdates()` {#connection-status-updates}
+
+Returns a stream that starts with the current status and then yields each change. When the reader falls far behind, older updates are dropped and the latest are kept.
+
+```swift title="Syntax"
+nonisolated func connectionStatusUpdates() -> AsyncStream<SurrealConnectionStatus>
+```
+
+See [Connection status](/docs/reference/swift/concepts/connecting-to-surrealdb#connection-status-updates).
+
+### `.use()` {#use}
+
+Selects the namespace and the database of the session. A value of `nil` keeps the current selection for that part.
+
+```swift title="Syntax"
+func use(namespace: String?, database: String?) async throws
+```
+
+See [`.use()`](/docs/reference/swift/concepts/connecting-to-surrealdb#use).
+
+## Authentication methods
+
+### `.signin()` {#signin}
+
+Signs in as a root, namespace or database user, or as a record user of an access method, and returns the tokens that the server issued.
+
+```swift title="Syntax"
+func signin(_ credentials: SignInCredentials) async throws -> AuthTokens
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `credentials` | [`SignInCredentials`](/docs/reference/swift/api/types#signincredentials) | The level to sign in at and its credentials. |
+
+See [`.signin()`](/docs/reference/swift/concepts/authentication#signin).
+
+### `.signup()` {#signup}
+
+Signs up a new record user of a record access method, and returns its tokens.
+
+```swift title="Syntax"
+func signup(_ credentials: SignUpCredentials) async throws -> AuthTokens
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `credentials` | [`SignUpCredentials`](/docs/reference/swift/api/types#signupcredentials) | The access method and the variables that its `SIGNUP` clause reads. |
+
+### `.authenticate()` {#authenticate}
+
+Authenticates the session with an access token. The second form takes a token pair: when the access token has expired, it refreshes the pair first, and it returns the pair now in use.
+
+```swift title="Syntax"
+func authenticate(_ token: String) async throws
+@discardableResult
+func authenticate(_ tokens: AuthTokens) async throws -> AuthTokens
+```
+
+See [`.authenticate()`](/docs/reference/swift/concepts/authentication#authenticate).
+
+### `.refresh()` {#refresh}
+
+Exchanges the refresh token of a pair for a new pair, and authenticates with it. The server revokes the old refresh token. The access method needs `WITH REFRESH`.
+
+```swift title="Syntax"
+func refresh(_ tokens: AuthTokens) async throws -> AuthTokens
+```
+
+### `.revoke()` {#revoke}
+
+Revokes the refresh token of a pair, so that it cannot be used again.
+
+```swift title="Syntax"
+func revoke(_ tokens: AuthTokens) async throws
+```
+
+### `.info()` {#info}
+
+Returns the record of the signed-in record user (`$auth`). The first form returns `.none` when the session is not signed in as a record user. The second form decodes the record, and returns `nil` when there is none.
+
+```swift title="Syntax"
+func info() async throws -> SurrealValue
+func info<T: Decodable & Sendable>(as type: T.Type) async throws -> T?
+```
+
+### `.invalidate()` {#invalidate}
+
+Signs the session out. Over HTTP, the client forgets the token without a request to the server.
+
+```swift title="Syntax"
+func invalidate() async throws
+```
+
+### `.reset()` {#reset}
+
+Clears the namespace, database, authentication and variables of the session, on the server and in the client.
+
+```swift title="Syntax"
+func reset() async throws
+```
+
+## Variable methods
+
+### `.set()` {#set}
+
+Defines the variable `$name` for the session, so that queries can refer to it. Over WebSocket, the server keeps the variable (the `let` RPC method), and the client defines it again after a reconnect. Over HTTP, the client sends it with each query.
+
+```swift title="Syntax"
+func set(_ name: String, value: SurrealValue) async throws
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `name` | `String` | The name of the variable, without `$`. Over HTTP, `access`, `auth`, `session` and `token` are refused. |
+| `value` | [`SurrealValue`](/docs/reference/swift/api/values/surreal-value) | The value of the variable. |
+
+See [`.set()`](/docs/reference/swift/concepts/executing-queries#set).
+
+### `.unset()` {#unset}
+
+Removes a variable that `set` defined.
+
+```swift title="Syntax"
+func unset(_ name: String) async throws
+```
+
+## Query methods
+
+### `.query()` {#query}
+
+Runs a [`SurrealQuery`](/docs/reference/swift/api/types#surrealquery), such as one that a query macro or `SurrealDSL` builds, and decodes the result of each statement as `T`, one element for each statement in order. A statement that returns nothing gives `NONE`, so `T` must accept it, as an optional or `SurrealValue` does. A failed statement throws its error as `SurrealError.serverError`.
+
+```swift title="Syntax"
+func query<T: Decodable & Sendable>(_ query: SurrealQuery<T>) async throws -> [T]
+```
+
+```swift
+let people = try await client.query(#select(Person.self, where: Person.Fields.age > 18))[0]
+```
+
+See [`.query()`](/docs/reference/swift/concepts/executing-queries#query).
+
+### `.queryRaw()` {#query-raw}
+
+Runs SurrealQL text with bound parameters, and returns one [`RPCQueryResult`](/docs/reference/swift/api/types#rpcqueryresult) for each statement. A failed statement is a result with the status `.err`, not an error.
+
+```swift title="Syntax"
+func queryRaw(_ sql: String, bindings: [String: SurrealValue] = [:]) async throws -> [RPCQueryResult]
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sql` | `String` | One or more SurrealQL statements. |
+| `bindings` | `[String: SurrealValue]` | The values of the parameters that `sql` refers to as `$name`. |
+
+See [`.queryRaw()`](/docs/reference/swift/concepts/executing-queries#query-raw).
+
+### `.transaction()` {#transaction}
+
+Collects statements in a [`SurrealTransaction`](/docs/reference/swift/api/types#surrealtransaction) and sends them as one query between `BEGIN` and `COMMIT`. It returns one result for each appended statement. When a statement fails, the server cancels the transaction and the method throws that statement's error as `SurrealError.serverError`. When `build` throws, nothing is sent. This works over both engines.
+
+```swift title="Syntax"
+func transaction(
+    _ build: @Sendable (SurrealTransaction) throws -> Void
+) async throws -> [RPCQueryResult]
+```
+
+A statement that holds its own `BEGIN`, `COMMIT` or `CANCEL`, or a `RETURN` with statements after it, throws `SurrealError.invalidQuery` before anything is sent. See [`.transaction()`](/docs/reference/swift/concepts/transactions#transaction).
+
+## Function and API methods
+
+### `.run()` {#run}
+
+Calls a function by name, such as `string::len` or `fn::greet`, with arguments. The client sends the call as a query with the arguments bound. The second form decodes the result as `T`.
+
+```swift title="Syntax"
+func run(_ name: String, version: String? = nil, arguments: [SurrealValue] = []) async throws -> SurrealValue
+func run<T: Decodable>(
+    _ name: String,
+    version: String? = nil,
+    arguments: [SurrealValue] = [],
+    as type: T.Type
+) async throws -> T
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `name` | `String` | The name of the function. Only letters, digits, `_` and `:` are allowed. |
+| `version` | `String?` | The version of a `DEFINE MODEL` function. Only digits and dots are allowed. |
+| `arguments` | `[SurrealValue]` | The arguments, in order. |
+| `type` | `T.Type` | The type to decode the result as. |
+
+A name or a version with other characters throws `SurrealError.invalidQuery`. A failure in the function throws `SurrealError.serverError`. See [`.run()`](/docs/reference/swift/concepts/executing-queries#run).
+
+### `.api()` {#api}
+
+Calls an endpoint that `DEFINE API` defines on the selected database, through the `/api` HTTP route of the server, as the user of the session. It returns every status as a [`SurrealAPIResponse`](/docs/reference/swift/api/types#surrealapiresponse), including 404 for a path with no endpoint, and returns a redirect instead of following it.
+
+```swift title="Syntax"
+func api(
+    _ path: String,
+    method: SurrealAPIMethod = .get,
+    body: SurrealValue? = nil,
+    headers: [String: String] = [:],
+    query: [String: String] = [:]
+) async throws -> SurrealAPIResponse
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `path` | `String` | The path of the endpoint, such as `/users/ada`. |
+| `method` | [`SurrealAPIMethod`](/docs/reference/swift/api/types#surrealapimethod) | The HTTP method. |
+| `body` | `SurrealValue?` | The request body, sent as CBOR unless `headers` give another `Content-Type`. |
+| `headers` | `[String: String]` | Extra request headers. |
+| `query` | `[String: String]` | The query string parameters. |
+
+Without a selected namespace and database, the method throws `SurrealError.invalidQuery`. See [`.api()`](/docs/reference/swift/concepts/executing-queries#api).
+
+## Data methods
+
+The data methods read and write records with a [model](/docs/reference/swift/api/types#surrealmodel) type. A method that acts on one record takes a [`SurrealRecordID`](/docs/reference/swift/api/values/record-id), and throws `SurrealError.invalidQuery` for a record ID with a range key: use the `range:` form with a [`SurrealRecordRange`](/docs/reference/swift/api/values/range#surrealrecordrange) for those. A method that filters takes a [`SurrealPredicate`](/docs/reference/swift/api/types#surrealpredicate). See [Data manipulation](/docs/reference/swift/concepts/data-manipulation).
+
+### `.select()` {#select}
+
+Selects the records of a model's table, the record with an ID, or the records with an ID in a range.
+
+```swift title="Syntax"
+func select<Model: SurrealModel & Decodable & Sendable>(
+    _ model: Model.Type,
+    where predicate: SurrealPredicate? = nil,
+    limit: Int? = nil,
+    start: Int? = nil
+) async throws -> [Model]
+
+func select<Model: SurrealModel & Decodable & Sendable>(
+    recordID: SurrealRecordID,
+    as model: Model.Type
+) async throws -> Model?
+
+func select<Model: Decodable & Sendable>(
+    range: SurrealRecordRange,
+    as model: Model.Type
+) async throws -> [Model]
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `model` | `Model.Type` | The model type, such as `Person.self`. |
+| `predicate` | `SurrealPredicate?` | Optional. The condition that the records must meet. |
+| `limit` | `Int?` | Optional. The maximum number of records to return. |
+| `start` | `Int?` | Optional. The number of records to skip. |
+| `recordID` | `SurrealRecordID` | The ID of one record. Returns `nil` when there is no such record. |
+| `range` | `SurrealRecordRange` | The table and the range of IDs. |
+
+### `.create()` {#create}
+
+Creates a record in the model's table, with a generated ID or with the ID given.
+
+```swift title="Syntax"
+func create<Model: SurrealModel & Codable & Sendable>(_ value: Model) async throws -> [Model]
+
+func create<Model: SurrealModel & Codable & Sendable>(
+    recordID: SurrealRecordID,
+    content: Model
+) async throws -> Model?
+```
+
+### `.insert()` {#insert}
+
+Inserts one record, or several in one statement, into the model's table, and returns the inserted records.
+
+```swift title="Syntax"
+func insert<Model: SurrealModel & Codable & Sendable>(_ values: [Model]) async throws -> [Model]
+func insert<Model: SurrealModel & Codable & Sendable>(_ value: Model) async throws -> Model?
+```
+
+### `.insertRelation()` {#insert-relation}
+
+Inserts edges into the edge model's table, which must be a relation table. Each edge needs `in` and `out` record IDs.
+
+```swift title="Syntax"
+func insertRelation<Edge: SurrealModel & Codable & Sendable>(_ edges: [Edge]) async throws -> [Edge]
+```
+
+### `.update()` {#update}
+
+Replaces the content of every record that matches the predicate, or of one record. The predicate is required, so that a missing predicate cannot replace every record in the table.
+
+```swift title="Syntax"
+func update<Model: SurrealModel & Codable & Sendable>(
+    _ model: Model.Type,
+    content: Model,
+    where predicate: SurrealPredicate
+) async throws -> [Model]
+
+func update<Model: SurrealModel & Codable & Sendable>(
+    recordID: SurrealRecordID,
+    content: Model
+) async throws -> Model?
+```
+
+### `.updateAll()` {#update-all}
+
+Replaces the content of every record in the model's table.
+
+```swift title="Syntax"
+func updateAll<Model: SurrealModel & Codable & Sendable>(
+    _ model: Model.Type,
+    content: Model
+) async throws -> [Model]
+```
+
+### `.upsert()` {#upsert}
+
+Replaces the content of every record that matches the predicate, or creates a record when none matches. The second form acts on one record, and creates it when it does not exist.
+
+```swift title="Syntax"
+func upsert<Model: SurrealModel & Codable & Sendable>(
+    _ model: Model.Type,
+    content: Model,
+    where predicate: SurrealPredicate
+) async throws -> [Model]
+
+func upsert<Model: SurrealModel & Codable & Sendable>(
+    recordID: SurrealRecordID,
+    content: Model
+) async throws -> Model?
+```
+
+### `.upsertAll()` {#upsert-all}
+
+Replaces the content of every record in the model's table, or creates a record when the table is empty.
+
+```swift title="Syntax"
+func upsertAll<Model: SurrealModel & Codable & Sendable>(
+    _ model: Model.Type,
+    content: Model
+) async throws -> [Model]
+```
+
+### `.merge()` {#merge}
+
+Merges fields into one record, into every record that matches a predicate, or into every record with an ID in a range, and leaves the other fields as they are. `data` is usually a dictionary or a type with only the fields to change. A `nil` optional property is left out, so that field keeps its value. To clear a field, pass `SurrealValue.null` for it.
+
+```swift title="Syntax"
+func merge<Model: Decodable & Sendable>(
+    recordID: SurrealRecordID,
+    with data: some Encodable & Sendable,
+    as model: Model.Type
+) async throws -> Model?
+
+func merge<Model: SurrealModel & Decodable & Sendable>(
+    _ model: Model.Type,
+    with data: some Encodable & Sendable,
+    where predicate: SurrealPredicate
+) async throws -> [Model]
+
+func merge<Model: Decodable & Sendable>(
+    range: SurrealRecordRange,
+    with data: some Encodable & Sendable,
+    as model: Model.Type
+) async throws -> [Model]
+```
+
+### `.patch()` {#patch}
+
+Applies JSON Patch operations to a record. When an operation fails, including a `test`, the record stays as it was and the method throws.
+
+```swift title="Syntax"
+func patch<Model: Decodable & Sendable>(
+    recordID: SurrealRecordID,
+    _ operations: [SurrealPatchOperation],
+    as model: Model.Type
+) async throws -> Model?
+```
+
+The operations are [`SurrealPatchOperation`](/docs/reference/swift/api/types#surrealpatchoperation) values.
+
+### `.relate()` {#relate}
+
+Creates an edge record in the table `edge`, from one record to another (`RELATE from->edge->to`), or from every record in one list to every record in another.
+
+```swift title="Syntax"
+func relate<Edge: Decodable & Sendable>(
+    _ from: SurrealRecordID,
+    _ edge: String,
+    _ to: SurrealRecordID,
+    content: SurrealValue? = nil,
+    as type: Edge.Type
+) async throws -> Edge?
+
+func relate<Edge: Decodable & Sendable>(
+    _ from: [SurrealRecordID],
+    _ edge: String,
+    _ to: [SurrealRecordID],
+    content: SurrealValue? = nil,
+    as type: Edge.Type
+) async throws -> [Edge]
+```
+
+### `.delete()` {#delete}
+
+Deletes every record that matches the predicate, one record, or every record with an ID in a range, and returns the deleted records as they were. The predicate is required, so that a missing predicate cannot empty the table.
+
+```swift title="Syntax"
+func delete<Model: SurrealModel & Decodable & Sendable>(
+    _ model: Model.Type,
+    where predicate: SurrealPredicate
+) async throws -> [Model]
+
+func delete<Model: SurrealModel & Decodable & Sendable>(
+    recordID: SurrealRecordID,
+    as model: Model.Type
+) async throws -> Model?
+
+func delete<Model: Decodable & Sendable>(
+    range: SurrealRecordRange,
+    as model: Model.Type
+) async throws -> [Model]
+```
+
+### `.deleteAll()` {#delete-all}
+
+Deletes every record in the model's table, and returns the records as they were.
+
+```swift title="Syntax"
+func deleteAll<Model: SurrealModel & Decodable & Sendable>(
+    _ model: Model.Type
+) async throws -> [Model]
+```
+
+## Live query methods
+
+Live queries need a WebSocket endpoint. Over HTTP, these methods throw `SurrealError.unsupportedFeature`.
+
+### `.live()` {#live}
+
+Starts a live query and returns a stream of its events. After a reconnect, the client starts the query again with its bindings, and the same stream continues under the new query ID. Iterate the stream from one task: each event goes to one iterator.
+
+```swift title="Syntax"
+func live<T: Decodable & Sendable>(_ query: LiveQuery<T>) async throws -> AsyncStream<LiveEvent<T>>
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `query` | [`LiveQuery<T>`](/docs/reference/swift/api/types#livequery) | A live query that `#live`, `SurrealDSL.live` or `SurrealDSL.liveDiff` builds. |
+
+The events are [`LiveEvent<T>`](/docs/reference/swift/api/types#liveevent) values. See [`.live()`](/docs/reference/swift/concepts/live-queries#live).
+
+### `.liveOf()` {#live-of}
+
+Attaches a stream to a live query that is already running on the connection, such as one that a `LIVE SELECT` statement started. The stream starts with the notifications that arrived before the call. The client does not know the query, so the stream finishes on a reconnect.
+
+```swift title="Syntax"
+func liveOf<T: Decodable & Sendable>(_ queryID: UUID, as type: T.Type) async throws -> AsyncStream<LiveEvent<T>>
+```
+
+### `.kill()` {#kill}
+
+Stops a live query, and finishes its stream.
+
+```swift title="Syntax"
+func kill(liveQueryID: UUID) async throws
+```
+
+## Session methods
+
+Sessions need a WebSocket endpoint. Over HTTP, `newSession()` and `sessions()` throw `SurrealError.unsupportedFeature`. See [Multiple sessions](/docs/reference/swift/concepts/multiple-sessions).
+
+### `.newSession()` {#new-session}
+
+Creates a new session on the same connection. Its namespace, database, authentication and variables start empty.
+
+```swift title="Syntax"
+func newSession() async throws -> SurrealSession
+```
+
+Returns a `SurrealSession`.
+
+### `.sessions()` {#sessions}
+
+Lists the IDs of the sessions on the connection, not including the default session.
+
+```swift title="Syntax"
+func sessions() async throws -> [SessionID]
+```
+
+### `.session(id:)` {#session}
+
+Returns a handle to a session that this client created, without a check that the session still exists. A handle for a session that was closed, or that another client created, throws `SurrealError.invalidSession` on use.
+
+```swift title="Syntax"
+nonisolated func session(id: SessionID) -> SurrealSession
+```
+
+## Transaction methods
+
+`transaction(_:)`, which sends its statements in one query, is under [Query methods](#transaction). The two methods below open an interactive transaction, which needs a WebSocket endpoint. Over HTTP, they throw `SurrealError.unsupportedFeature`. See [Transactions](/docs/reference/swift/concepts/transactions).
+
+### `.beginTransaction()` {#begin-transaction}
+
+Opens a manual transaction on the server. The calls on the returned `SurrealInteractiveTransaction` run inside it until you call `commit()` or `cancel()`.
+
+```swift title="Syntax"
+func beginTransaction() async throws -> SurrealInteractiveTransaction
+```
+
+### `.withTransaction()` {#with-transaction}
+
+Runs `body` in a manual transaction. It commits when `body` returns, and cancels when `body` throws, then throws the error again.
+
+```swift title="Syntax"
+func withTransaction<T: Sendable>(
+    _ body: @Sendable (SurrealInteractiveTransaction) async throws -> T
+) async throws -> T
+```
+
+```swift
+try await client.withTransaction { tx in
+    _ = try await tx.create(Account(name: "ada", balance: 10))
+    _ = try await tx.create(Account(name: "bob", balance: 0))
+}
+```
+
+## Import and export
+
+Both methods use the HTTP routes of the server, whichever engine the client uses, and act on the selected namespace and database as the user of the session. They have no time limit: `requestTimeout` does not apply. Before `connect()` or after `close()`, they throw `SurrealError.notConnected`. See [Import and export](/docs/reference/swift/concepts/import-and-export).
+
+### `.import()` {#import}
+
+Runs a SurrealQL script, such as one that `export()` made, against the selected database. The script must start with `OPTION IMPORT;`, as an export does. An import is not one transaction: when some statements fail, the others still apply, and the method throws `SurrealError.importFailed` with the failures.
+
+```swift title="Syntax"
+func `import`(_ sql: String) async throws
+```
+
+### `.export()` {#export}
+
+Exports the selected database as a SurrealQL script. With no options, it exports everything.
+
+```swift title="Syntax"
+func export(_ options: SurrealExportOptions? = nil) async throws -> String
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `options` | [`SurrealExportOptions?`](/docs/reference/swift/api/types#surrealexportoptions) | Optional. The tables and the kinds of definition to include. |
