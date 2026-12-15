@@ -511,8 +511,8 @@ pages, which stay chronological.
 
 **Escaping parts of a record ID.** Write a table name or record key that needs
 escaping between backticks: ``user:`john-doe` ``. SurrealDB has displayed
-escaped parts this way since 3.0, so the example matches the output a reader
-sees, and a backtick is on every keyboard. The `⟨ ⟩` brackets from 2.x still
+escaped parts this way since 2.6.0, so the example matches the output a reader
+sees, and a backtick is on every keyboard. The `⟨ ⟩` brackets from 2.5 and earlier still
 parse, for compatibility, but an example that uses them teaches a form
 SurrealDB no longer prints, and leaves the reader with two spellings of one
 record ID. Keep `⟨ ⟩` only where the subject is 2.x or the compatibility
@@ -999,7 +999,27 @@ bun run generate:errors             # the newest stable release
 bun run generate:errors --all       # every stable release since 3.0.0
 ```
 
-`scripts/errors/extract.ts` reads `surrealdb/types/src/error.rs` at each tag, with the doc comment of each kind and reason as its meaning, and `generate.ts` writes `public/errors/data.json` and the page. A release that adds a kind, reason or code changes the page, and CI fails on `git diff --exit-code` until the change is committed. Do not edit the page by hand: change `KIND_MEANINGS` or `CODE_NAMES` in `generate.ts`, or the doc comment in the engine, instead. The hand-written [Errors](src/content/reference/server/errors.mdx) page keeps the shape of an error and how to handle each one, and links to the generated lists.
+`scripts/errors/extract.ts` reads `surrealdb/types/src/error.rs` at each tag, with the doc comment of each kind and reason as its meaning, and `generate.ts` writes `public/errors/data.json` and the page. A release that adds a kind, reason or code changes the page, and CI fails on `git diff --exit-code` until the change is committed. A release whose tag is not yet in the public repository, such as one that exists only in `surrealdb-private`, cannot be read in CI: the script keeps the committed data for it and warns, and `check:capabilities` skips it. Regenerate with `SURREALDB_REPO` pointing at a clone that has the tag, and commit the result. Do not edit the page by hand: change `KIND_MEANINGS` or `CODE_NAMES` in `generate.ts`, or the doc comment in the engine, instead. The hand-written [Errors](src/content/reference/server/errors.mdx) page keeps the shape of an error and how to handle each one, and links to the generated lists.
+
+### Protocol names by version
+
+The [protocol names](src/content/reference/server/protocol-names-by-version.mdx) page lists every RPC method, CBOR tag, HTTP route name and experimental feature name, with the release that added it and the release that removed it. It is generated after a release, like the version history chart:
+
+```bash
+bun run generate:protocol
+```
+
+`scripts/protocol/extract.ts` reads the `Method::parse` match, the `TAG_` constants of the CBOR converter and the `FromStr` match of `RouteTarget` and `ExperimentalTarget` at each stable tag since 2.0.0 from the clone at `~/surrealdb` (or `SURREALDB_REPO`), trying each path the file has had, and `generate.ts` writes `public/protocol/data.json` and the page. CI does not run it, because it reads every release. A name that a release adds needs a sentence in `generate.ts`, and the script stops until it has one. Do not edit the page by hand: change the sentence, or the extractor when a source file moves.
+
+### Functions and constants by version
+
+The [functions by version](src/content/reference/server/functions-by-version.mdx) page lists the functions and constants that each release since 2.0.0 added or removed. It is generated from `src/data/function-history.json`, which `bun run generate:function-history` writes from the engine source after a release:
+
+```bash
+bun run generate:function-page
+```
+
+`scripts/function-history/page.ts` reads the data and the headings of the function pages, so each function links to the heading that documents it, and needs no clone of the engine. It also writes `public/function-history/data.json`, which the table on the page reads (`history.html` and `history.js` beside it). The paths that answer to another path are listed in `ALIASES` in that file, left out of the table and named at the end of the page, and the script stops when one of them or its target is not in the data. CI runs it and fails on `git diff --exit-code`. Do not edit the page by hand: the next run overwrites it.
 
 ### Capabilities names
 
@@ -1513,6 +1533,8 @@ The examples on the PHP SDK pages are checked as well. `bun run check:php-snippe
 `<DemoEmbed>` shows a page from `public/` in a frame, with one tab for each
 entry in `pages`. Markdown strips a raw `<iframe>`, so this is the only way to
 embed one. A showcase demo keeps its files in `public/showcase/<name>/`.
+
+The raw `.md` endpoints turn an embed into an "Interactive view" link for each entry in `pages`, because a frame has no text for an agent to read. A link under one of the `DOCUMENT_PREFIXES` in `src/utils/document-links.ts` keeps its address, with no `.md` added, so a new folder of embedded pages is listed there as well.
 
 Two mistakes break an embed on surrealdb.com while it still works in
 `bun run dev`:
