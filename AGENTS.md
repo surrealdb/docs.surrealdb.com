@@ -1012,6 +1012,16 @@ bun run generate:protocol
 
 `scripts/protocol/extract.ts` reads the `Method::parse` match, the `TAG_` constants of the CBOR converter and the `FromStr` match of `RouteTarget` and `ExperimentalTarget` at each stable tag since 2.0.0 from the clone at `~/surrealdb` (or `SURREALDB_REPO`), trying each path the file has had, and `generate.ts` writes `public/protocol/data.json` and the page. CI does not run it, because it reads every release. A name that a release adds needs a sentence in `generate.ts`, and the script stops until it has one. Do not edit the page by hand: change the sentence, or the extractor when a source file moves.
 
+### Functions and constants by version
+
+The [functions by version](src/content/reference/server/functions-by-version.mdx) page lists the functions and constants that each release since 2.0.0 added or removed. It is generated from `src/data/function-history.json`, which `bun run generate:function-history` writes from the engine source after a release:
+
+```bash
+bun run generate:function-page
+```
+
+`scripts/function-history/page.ts` reads the data and the headings of the function pages, so each function links to the heading that documents it, and needs no clone of the engine. It also writes `public/function-history/data.json`, which the table on the page reads (`history.html` and `history.js` beside it). The paths that answer to another path are listed in `ALIASES` in that file, left out of the table and named at the end of the page, and the script stops when one of them or its target is not in the data. CI runs it and fails on `git diff --exit-code`. Do not edit the page by hand: the next run overwrites it.
+
 ### Capabilities names
 
 The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the guide's route names table or its `--allow-experimental` option lacks a name, or lists one the release does not accept. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
