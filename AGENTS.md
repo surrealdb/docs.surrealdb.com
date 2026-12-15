@@ -512,8 +512,8 @@ pages, which stay chronological.
 
 **Escaping parts of a record ID.** Write a table name or record key that needs
 escaping between backticks: ``user:`john-doe` ``. SurrealDB has displayed
-escaped parts this way since 3.0, so the example matches the output a reader
-sees, and a backtick is on every keyboard. The `⟨ ⟩` brackets from 2.x still
+escaped parts this way since 2.6.0, so the example matches the output a reader
+sees, and a backtick is on every keyboard. The `⟨ ⟩` brackets from 2.5 and earlier still
 parse, for compatibility, but an example that uses them teaches a form
 SurrealDB no longer prints, and leaves the reader with two spellings of one
 record ID. Keep `⟨ ⟩` only where the subject is 2.x or the compatibility
