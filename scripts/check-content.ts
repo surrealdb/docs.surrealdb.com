@@ -36,7 +36,8 @@
  * - **link-once**: a link repeated in the prose of a short page, or of one
  *   section of a long page.
  * - **see-also**: a `## See also` link to a page in the same section of Learn,
- *   Integrate or Operate, which the sidebar and Previous and Next already lead to.
+ *   Integrate or Operate, which the sidebar and Previous and Next already lead to,
+ *   or to a page that the body of the page has already linked.
  * - **menu**: a page of 3,000 words or more with no task table, either before
  *   its second `##` heading or in a `## Common tasks` section.
  *
@@ -802,7 +803,40 @@ function checkVersions(file: string, lines: Line[]) {
     }
 }
 
+/** The page a link points at, without its anchor or trailing slash. */
+function linkPage(url: string): string {
+    return url.replace(/#.*$/, "").replace(/\/$/, "");
+}
+
+/**
+ * A `## See also` list names pages the body has not linked, so a link there
+ * that the body already made is a second link to the same page.
+ */
+function checkSeeAlsoRepeats(file: string, lines: Line[]) {
+    const prose = lines.filter((l) => l.kind === "prose");
+    const start = prose.findIndex((l) => /^##\s+See also\s*$/.test(l.text));
+    if (start < 0) return;
+    const linked = new Set<string>();
+    for (const l of prose.slice(0, start)) {
+        for (const m of l.text.matchAll(/\]\((\/docs\/[^)\s]*)/g)) linked.add(linkPage(m[1] ?? ""));
+    }
+    for (const l of prose.slice(start + 1)) {
+        if (/^##\s/.test(l.text)) break;
+        for (const m of l.text.matchAll(/\]\((\/docs\/[^)\s]*)/g)) {
+            const page = linkPage(m[1] ?? "");
+            if (!linked.has(page)) continue;
+            report(
+                file,
+                l.number,
+                "see-also",
+                `${page} is already linked in the body of this page. A See also list names pages the body has not linked, so remove the link from it.`,
+            );
+        }
+    }
+}
+
 function checkSeeAlso(file: string, lines: Line[]) {
+    checkSeeAlsoRepeats(file, lines);
     if (!/^src\/content\/(?:learn|integrate|operate)\//.test(file)) return;
     const prose = lines.filter((l) => l.kind === "prose");
     const start = prose.findIndex((l) => /^##\s+See also\s*$/.test(l.text));

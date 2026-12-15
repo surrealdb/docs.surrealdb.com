@@ -1322,6 +1322,10 @@ function stutteringPathRedirects(): Redirect[] {
             "learn/schema-management/schema-design",
         ],
         ["build/integrations/agent-rules/agent-rules", "integrate/integrations/agent-rules"],
+        [
+            "learn/schema-management/schema-design/sample-industry-schemas",
+            "learn/schema-management/sample-industry-schemas",
+        ],
     ];
 
     return moves.map(([from, to]) => ({
