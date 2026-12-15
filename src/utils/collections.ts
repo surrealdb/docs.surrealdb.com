@@ -5,6 +5,7 @@ import labsBlog from "~/data/labs-blog.json";
 import officialAuthors from "~/data/labs-official-authors.json";
 import type { SdkVersionMap } from "~/lib/versions";
 import { LLMS_TXT_URL } from "./agent-markdown";
+import { DOCUMENT_PREFIXES } from "./document-links";
 import { type labOrigins, labStages, parseLabFilters } from "./labs";
 import { bundleFor, LLMS_BUNDLES, type LlmsBundle } from "./llms-bundles";
 import { stripLanguageTestComments, stripLeadingH1 } from "./markdown";
@@ -269,7 +270,8 @@ export function resolveCollectionEntry(pathname: string): CollectionEntry | unde
  * already-suffixed links untouched.
  *
  * A link whose last segment carries an extension is left alone too, because it
- * addresses a file rather than a page. `/docs/llms.txt` and
+ * addresses a file rather than a page, and so is a link under one of the
+ * `DOCUMENT_PREFIXES`, whose HTML pages are served without an extension. `/docs/llms.txt` and
  * `/docs/llms-full.txt` are the two that matter: they are the indexes this
  * whole convention exists to point an agent at, and suffixing them produced
  * `/docs/llms.txt.md`, which nothing serves. An extension is unambiguous here
@@ -279,7 +281,8 @@ export function resolveCollectionEntry(pathname: string): CollectionEntry | unde
 export function suffixDocsLinks(markdown: string): string {
     const appendMd = (path: string) => {
         const last = path.slice(path.lastIndexOf("/") + 1);
-        return last.includes(".") || path.endsWith("/") ? path : `${path}.md`;
+        const isDocument = DOCUMENT_PREFIXES.some((prefix) => path.startsWith(prefix));
+        return last.includes(".") || path.endsWith("/") || isDocument ? path : `${path}.md`;
     };
 
     return markdown
