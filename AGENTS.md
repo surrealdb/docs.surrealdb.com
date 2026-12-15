@@ -1002,6 +1002,16 @@ bun run generate:errors --all       # every stable release since 3.0.0
 
 `scripts/errors/extract.ts` reads `surrealdb/types/src/error.rs` at each tag, with the doc comment of each kind and reason as its meaning, and `generate.ts` writes `public/errors/data.json` and the page. A release that adds a kind, reason or code changes the page, and CI fails on `git diff --exit-code` until the change is committed. Do not edit the page by hand: change `KIND_MEANINGS` or `CODE_NAMES` in `generate.ts`, or the doc comment in the engine, instead. The hand-written [Errors](src/content/reference/server/errors.mdx) page keeps the shape of an error and how to handle each one, and links to the generated lists.
 
+### Protocol names by version
+
+The [protocol names](src/content/reference/server/protocol-names-by-version.mdx) page lists every RPC method, CBOR tag, HTTP route name and experimental feature name, with the release that added it and the release that removed it. It is generated after a release, like the version history chart:
+
+```bash
+bun run generate:protocol
+```
+
+`scripts/protocol/extract.ts` reads the `Method::parse` match, the `TAG_` constants of the CBOR converter and the `FromStr` match of `RouteTarget` and `ExperimentalTarget` at each stable tag since 2.0.0 from the clone at `~/surrealdb` (or `SURREALDB_REPO`), trying each path the file has had, and `generate.ts` writes `public/protocol/data.json` and the page. CI does not run it, because it reads every release. A name that a release adds needs a sentence in `generate.ts`, and the script stops until it has one. Do not edit the page by hand: change the sentence, or the extractor when a source file moves.
+
 ### Capabilities names
 
 The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the guide's route names table or its `--allow-experimental` option lacks a name, or lists one the release does not accept. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
