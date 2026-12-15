@@ -1,7 +1,7 @@
 ---
 position: 2
 title: Enterprise configuration
-description: "What you can configure on a SurrealDB Agent Memory Enterprise deployment: per-Context settings, deployment settings for models, storage, ingest providers, limits, security and observability, and the behaviour that stays fixed."
+description: "What you can configure on a SurrealDB Agent Memory Enterprise deployment: per-Context settings, deployment settings for licensing, models, storage, ingest providers, limits, security and observability, and the behaviour that stays fixed."
 ---
 
 # Enterprise configuration
@@ -46,9 +46,26 @@ Self-hosted deployments are in development. This section describes how one runs,
 - **Scheduler:** queues the background passes. Run exactly one. It holds a lease in the database, so a second instance waits.
 - **Management API:** creates and manages Contexts, principals and keys.
 
-The API and the management API both answer `GET /api/v1/health` for health checks.
+The API and the management API both answer `GET /api/v1/health` for liveness and `GET /api/v1/ready` for readiness.
 
 Give every process the same model and provider settings. The API calls a model for `/chat`, `/reflect` and extraction on `POST /facts`, and the worker calls one for document ingest and the background passes.
+
+### Licensing
+
+Every server process (`api`, `worker`, `scheduler` and `management`) on a self-hosted deployment requires a [SurrealDB Enterprise licence](/docs/operate/enterprise/product/licensing) that carries the `AGENTMEMORY` entitlement. Set one of the licence sources below on every role; administrative CLI commands (`generate-key`, `bootstrap`, `contexts`, `principals`, `keys` and `whoami`) run without a licence.
+
+| Setting | Environment variable | Default | Notes |
+| --- | --- | --- | --- |
+| Licence key | `SPECTRON_LICENSE_KEY` | None | Validated online against `api.keygen.sh` at startup and while the process runs. Mutually exclusive with `SPECTRON_LICENSE_KEY_FILE` and `SPECTRON_LICENSE_FILE`. |
+| Licence key file | `SPECTRON_LICENSE_KEY_FILE` | None | Absolute path to a file containing the licence key. |
+| Offline licence file | `SPECTRON_LICENSE_FILE` | None | Absolute path to a signed `.lic` file verified locally with no network call. The licence must carry both `AGENTMEMORY` and `OFFLINE`. Cannot be combined with the other `SPECTRON_LICENSE_*` variables. |
+| Attestation cache | `SPECTRON_LICENSE_STATE_PATH` | None | Optional absolute writable path where online validation caches the last signed answer for up to 24 hours across restarts. Use only with a persistent volume that outlives the pod. |
+
+One Enterprise licence with `AGENTMEMORY` covers both your SurrealDB Enterprise database and your Agent Memory processes:
+
+- Agent Memory processes do not register machines or report CPU cores, so scaling API, worker or management replicas does not count towards the licence's node or core limits. Those limits apply only to the SurrealDB Enterprise database nodes.
+- Start at least one SurrealDB Enterprise node before starting Agent Memory, so that a node registers the licence before Agent Memory validates it.
+- A process without a valid licence exits at startup with status `1`. When a running process's licence is revoked, cannot reach `api.keygen.sh` for 24 hours, or reaches the expiry of its `.lic` file, `GET /api/v1/ready` returns `503` while `GET /api/v1/health` continues to return `200`, and the process exits with status `3` after the drain window.
 
 ### Language models
 
@@ -161,7 +178,7 @@ Credentials for S3, Google Cloud Storage and Azure come from the standard enviro
 
 | Setting | Environment variable | Default | Notes |
 | --- | --- | --- | --- |
-| Concurrent requests per API process | `SPECTRON_HTTP_MAX_CONCURRENT_REQUESTS` | `1000` | A request over the limit gets `503` with `Retry-After: 1`. `0` removes the limit. |
+| Concurrent requests per API process | `SPECTRON_HTTP_MAX_CONCURRENT_REQUESTS` | `1000` | A request over the limit gets `503` with `Retry-After: 1`; `/api/v1/health` and `/api/v1/ready` are exempt. `0` removes the limit. |
 | Maximum upload size | `SPECTRON_MAX_UPLOAD_BYTES` | 4 GiB | The largest document `POST /documents` accepts. |
 | Default page size | `SPECTRON_DEFAULT_PAGE_SIZE` | `100` | Used when a list request has no `limit`. |
 | Maximum page size | `SPECTRON_MAX_LIST_LIMIT` | `500` | A larger `limit` is clamped to it. |
@@ -202,8 +219,8 @@ Every listener serves plain HTTP or gRPC. Terminate TLS in a load balancer, ingr
 | OpenTelemetry export | `OTEL_EXPORTER_OTLP_ENDPOINT` | None | Sends traces, logs and metrics over OTLP gRPC. The other standard `OTEL_*` variables also apply. |
 | Service name | `OTEL_SERVICE_NAME` | `spectron` | The service name on exported telemetry. |
 | Environment name | `SPECTRON_DEPLOYMENT_ENV` | `dev` | The `deployment.environment` attribute on exported telemetry. |
-| Log filter | `RUST_LOG` | `spectron=info` and a few library filters | Logs are written as text to standard error. |
-| Quiet routes | `SPECTRON_HTTP_QUIET_ROUTES` | None | Comma-separated route templates, such as `/api/v1/health`, whose access logs drop to debug level. Their metrics are still recorded. |
+| Log filter | `RUST_LOG` | `spectron=info` and a few library filters | Logs are written as text to standard error. Licence events use the `surrealdb::enterprise::license` target. |
+| Quiet routes | `SPECTRON_HTTP_QUIET_ROUTES` | None | Comma-separated route templates, such as `/api/v1/health,/api/v1/ready`, whose access logs drop to debug level. Their metrics are still recorded. |
 
 A REST or gRPC request that carries a W3C `traceparent` header continues the caller's trace. The work it starts, including queued jobs and calls to model providers, stays in that trace, and outbound calls carry a `traceparent` of their own. An incoming `tracestate` is dropped and never forwarded. A delegated request records both principals, as `spectron.on_behalf_of.principal.id` on spans and `audit.on_behalf_of.principal.id` on audit events.
 
