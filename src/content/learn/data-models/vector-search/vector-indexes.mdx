@@ -1,7 +1,7 @@
 ---
 position: 4
 title: Vector indexes
-description: "Choose brute force, HNSW, or DISKANN vector indexes, tune DIMENSION and distance metrics, and use the query cheat sheet with vector::distance::knn()."
+description: "Choose brute force, HNSW, DISKANN, or IVF vector indexes, tune DIMENSION and distance metrics, and use the query cheat sheet with vector::distance::knn()."
 ---
 
 # Vector indexes
@@ -22,21 +22,23 @@ In most cases, you do not need a 100% exact match, and you can give it up for fa
 
 Vector indexes provide this kind of approximate search.
 
-## HNSW and DISKANN
+## HNSW, DISKANN and IVF
 
-SurrealDB offers two **approximate** graph indexes for k-nearest-neighbour search:
+SurrealDB offers three **approximate** indexes for k-nearest-neighbour search:
 
 | Index | Best for | Storage |
 | --- | --- | --- |
 | [HNSW](https://en.wikipedia.org/wiki/Hierarchical_navigable_small_world) ([`DEFINE INDEX … HNSW`](/docs/reference/query-language/statements/define/indexes#hnsw-hierarchical-navigable-small-world)) | Low-latency ANN when the graph fits comfortably in memory with headroom for the bounded vector cache | In-memory hot graph + persistence |
 | [DISKANN](https://arxiv.org/abs/1907.01668) ([`DEFINE INDEX … DISKANN`](/docs/reference/query-language/statements/define/indexes#diskann-disk-based-approximate-nearest-neighbours)) | Very large corpora where RAM cannot hold the full graph - full-precision vectors and graph stay in the key-value store and are paged through a bounded cache | Key-value-backed graph + bounded in-memory cache (64-bit platforms and WebAssembly builds) |
+| IVF ([`DEFINE INDEX … IVF`](/docs/reference/query-language/statements/define/indexes#ivf-inverted-file)) | Very large corpora in a key-value store where each read is slow, because a query reads in a few parallel batches instead of following a graph | Lists of compact codes around centre points, in the key-value store, with nothing held in memory |
 
-Both are [proximity graph](/docs/reference/query-language/statements/define/indexes#hnsw-hierarchical-navigable-small-world)-style indexes. Queries use the same [`<|K, …|>` KNN operator shapes](/docs/reference/query-language/language-primitives/operators#knn); the optimiser picks the index when distances and types line up.
+HNSW and DISKANN are [proximity graph](/docs/reference/query-language/statements/define/indexes#hnsw-hierarchical-navigable-small-world)-style indexes. Queries use the same [`<|K, …|>` KNN operator shapes](/docs/reference/query-language/language-primitives/operators#knn); the optimiser picks the index when distances and types line up.
 
 ## Vector search cheat sheet
 
 - **HNSW** - efficient in-memory approximation for high dimensions or large in-RAM datasets.
 - **DISKANN** - disk-oriented approximation for embeddings that exceed practical memory for a pure HNSW graph.
+- **IVF** - approximation for very large embedding sets in a key-value store, where a graph search would wait on many reads in sequence.
 - **Brute force** - when you do not define an index, when you want exact nearest neighbours, or when you pass an explicit distance function to the query that does not route to your index.
 
 ### HNSW index
@@ -112,6 +114,28 @@ DEFINE INDEX diskann_idx
 DISKANN keeps its graph and full-precision vectors in the key-value store and answers queries through a bounded in-memory cache, so resident memory is bounded by the cache rather than by the dataset. Each vector is stored at the chosen `TYPE`, and a search first compares a compact code of each vector: an 8-bit code for `F32` and `F16` vectors, or a sign-bit code with [`QUANTIZER BINARY`](/docs/reference/query-language/statements/define/indexes#binary-quantisation). The cache is shared across all DISKANN indexes. It defaults to one eighth of the available memory, with a floor of 256 MiB. You can cap it with [`SURREAL_DISKANN_CACHE_SIZE`](/docs/reference/server/environment-variables#cache-config).
 
 DISKANN is available on 64-bit platforms and in WebAssembly builds, including the [Wasm engine](/docs/reference/javascript/engines/wasm) in a browser. Other 32-bit platforms, such as 32-bit x86 and 32-bit Arm, use HNSW instead. See [`DEFINE INDEX` → DISKANN](/docs/reference/query-language/statements/define/indexes#diskann-disk-based-approximate-nearest-neighbours) for the full memory model.
+
+### IVF index
+
+| Parameter | Default | Options | Description |
+| --------- | ------- | ------- | ----------- |
+| DIMENSION |         |         | Vector dimension |
+| DIST      | EUCLIDEAN | EUCLIDEAN, COSINE, INNER_PRODUCT, COSINE_NORMALIZED | Distance |
+| TYPE      | F32     | F64, F32, F16, I64, I32, I16, I8, U8 | Element encoding |
+| NPROBE    | 16      | 1 to 256 | Lists a query reads |
+| CAPACITY  | From DIMENSION | 16 to 8192 | Entries a list holds before it splits |
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE INDEX ivf_idx ON pts FIELDS point IVF DIMENSION 4 DIST COSINE;
+```
+
+An IVF index sorts vectors into lists around centre points and reads only the lists nearest to the query. A query reads in a few parallel batches, the index holds nothing in memory, and no training step is needed before records are added. The second number in `<|K, N|>` is the number of lists to read, and a query returns at most 2048 neighbours. See [`DEFINE INDEX` → IVF](/docs/reference/query-language/statements/define/indexes#ivf-inverted-file) for how it works and when to choose it.
 
 ### Querying
 
