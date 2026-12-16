@@ -1,0 +1,142 @@
+---
+position: 2
+title: Structures that work like an index
+description: "Backlinks over record references, phrase records and standalone analyzers as alternatives to DEFINE INDEX, and when each is the better choice."
+---
+
+# Structures that work like an index
+
+An index maps a value to the records that contain it, so that a query can go straight to them. `DEFINE INDEX` is the usual way to build one, and SurrealDB offers other structures that do the same job. They suit the cases where the values are data in their own right, where the lookup has to go beyond what an index offers, or where only part of an index is needed.
+
+## Record references as an inverted index
+
+Text search is the standard example. An inverted index lists, for each word, the records that contain it. In SurrealDB a field of [record references](/docs/reference/query-language/statements/define/field#defining-a-reference) builds the same list, because every referenced record keeps a backlink to the records that point at it.
+
+The example below stores lines of text. Each line has a `words` field that holds one `word` record for each distinct word in the text. The field is computed from the text by an [analyzer](/docs/learn/data-models/full-text-search/analyzers-and-tokenizers), which lowercases the text and splits it into tokens, and it is marked `REFERENCE`.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[line:one, line:three, line:two]"
+
+*/
+DEFINE ANALYZER simple TOKENIZERS class FILTERS lowercase;
+DEFINE FIELD text ON line TYPE string;
+DEFINE FIELD words ON line TYPE array<record<word>> REFERENCE VALUE
+	array::distinct(
+		search::analyze('simple', text)
+			.filter(|$t| $t.is_alpha())
+			.map(|$t| type::record('word', $t))
+	);
+
+CREATE line:one SET text = 'I like this a lot' RETURN NONE;
+CREATE line:two SET text = 'Do you like this song?' RETURN NONE;
+CREATE line:three SET text = 'I like that one' RETURN NONE;
+
+word:like<~line;
+```
+
+```surql title="Output"
+[line:one, line:three, line:two]
+```
+
+The `<~` operator reads a backlink: `word:like<~line` is the `line` records that refer to `word:like`. No `word` record had to be created first, and the lookup does not scan the `line` table. The same records answer the opposite question, `line:two.words`, which lists the words of a line.
+
+## Phrases and positions
+
+A standard full-text index finds words without regard to their order. A structure that you build yourself can store whatever unit suits the question. Splitting a text into overlapping groups of three words with `.windows(3)` gives a `phrase` record for each group, and a backlink from a phrase finds every line that contains those three words in that order.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[line:two]"
+
+*/
+DEFINE FIELD text ON line TYPE string;
+DEFINE FIELD phrases ON line TYPE array<record<phrase>> REFERENCE VALUE
+	text.lowercase().split(' ').windows(3).map(|$w| type::record('phrase', $w.join(' ')));
+
+CREATE line:one SET text = 'I like this a lot' RETURN NONE;
+CREATE line:two SET text = 'Do you like this song' RETURN NONE;
+CREATE line:three SET text = 'I like that one' RETURN NONE;
+
+phrase:`you like this`<~line;
+```
+
+```surql title="Output"
+[line:two]
+```
+
+`line:one` holds the phrases `i like this`, `like this a` and `this a lot`, so a search for `like this a` finds it and a search for `this like` does not. A field built this way can also hold word pairs, the characters of a name, or any other unit that the `VALUE` expression can produce.
+
+## Analyzers without an index
+
+`DEFINE ANALYZER` is often met as part of a full-text index, but an analyzer is a separate definition. It can be defined and used with no index at all, through [`search::analyze()`](/docs/reference/query-language/functions/database-functions/search#searchanalyze), which returns the tokens an analyzer produces for a piece of text:
+
+```surql
+/**[test]
+
+[[test.results]]
+value = "NONE"
+
+[[test.results]]
+value = "['do', 'you', 'like', 'this', 'song', '?']"
+
+*/
+DEFINE ANALYZER simple TOKENIZERS class FILTERS lowercase;
+
+search::analyze('simple', 'Do you like THIS song?');
+```
+
+```surql title="Output"
+['do', 'you', 'like', 'this', 'song', '?']
+```
+
+The result is an ordinary array, so it can be filtered, counted or turned into records, as in the first example above. An analyzer is a [`FULLTEXT`](/docs/reference/query-language/statements/define/indexes#full-text-search-fulltext-index) index's way of reading text, and the same definition can be attached to an index later without changing it.
+
+## Choosing between a structure and an index
+
+| | Records and references | `DEFINE INDEX` |
+| --- | --- | --- |
+| Use in a query | The lookup is written by the query, as `word:like<~line` | The query planner uses the index for a matching `WHERE` condition |
+| Ranking | None, unless a count is stored | BM25 scores and highlighting with `FULLTEXT` |
+| The entries | Each one is a record with its own fields, relations and permissions | Internal, with no records to read |
+| Unit that is looked up | Anything that an expression can produce, such as a phrase | The value of a field, or the tokens of an analyzer |
+| Maintenance | Kept up to date by the `REFERENCE` field when a record is written | Kept up to date by the index |
+
+Use records and references when the entries are data in their own right, as in the [word lookup walkthrough](/docs/learn/tutorials/walkthroughs/build-a-word-lookup), where a word has a root, meanings and relations. Use an [index](/docs/learn/schema-management/indexes/index-types-and-strategies) when the task is to find and rank matching text, or to check a value quickly in a `WHERE` clause. The two combine: a line can have a full-text index for searching its body and a `words` field for the links between its words.

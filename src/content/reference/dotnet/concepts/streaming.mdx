@@ -1,0 +1,133 @@
+---
+position: 12
+title: Streaming results
+description: Stream SurrealQL results with RawQueryStream in the .NET SDK - read rows with await foreach as SurrealDB sends them, the Begin, Rows, Value, Finished and End frames, provisional rows, several statements, leaving the loop to cancel the query, transactions, memory, and the fallback over HTTP and embedded engines.
+---
+
+# Streaming results
+
+[`.RawQuery()`](/docs/reference/dotnet/concepts/executing-queries#raw_query) waits until every statement has finished, and holds the whole result in memory before it returns. `.RawQueryStream()` returns the result as a series of frames while the query runs, so your code can process the records of a large `SELECT` as they arrive, and can stop the query before it finishes.
+
+The result streams over a WebSocket connection to SurrealDB 3.3 or later. Over HTTP and with an embedded engine, the SDK reads the whole result first and then returns it as frames of the same form, so the same code works on every connection.
+
+```csharp title="Method syntax"
+db.RawQueryStream(query, parameters, cancellationToken)
+```
+
+## Reading rows as they arrive
+
+`.RawQueryStream()` returns an `IAsyncEnumerable<SurrealDbQueryStreamFrame>`, which an `await foreach` loop reads. Each frame is one of the frame types below, so match on its type:
+
+```csharp
+using SurrealDb.Net.Models.Response;
+
+await foreach (var frame in db.RawQueryStream("SELECT * FROM sensor_reading"))
+{
+    switch (frame)
+    {
+        case SurrealDbQueryStreamRowsFrame rows:
+            foreach (var reading in rows.GetValues<SensorReading>())
+            {
+                Process(reading);
+            }
+            break;
+
+        case SurrealDbQueryStreamFinishedFrame finished when !finished.IsOk:
+            Console.WriteLine($"Statement {finished.Index} failed: {finished.Error!.Message}");
+            break;
+    }
+}
+```
+
+A large `SELECT` arrives as many rows frames, so the program processes the first records before the server has sent the last ones.
+
+## Frame types
+
+The frames of a query arrive in this order:
+
+| Frame | When it arrives | Members |
+| --- | --- | --- |
+| `SurrealDbQueryStreamBeginFrame` | Once, first | `Statements`: the most statements that can finish |
+| `SurrealDbQueryStreamRowsFrame` | Zero or more times for each statement that returns rows | `Index`, `.GetValues<T>()` |
+| `SurrealDbQueryStreamValueFrame` | Once for a statement that returns one value | `Index`, `.GetValue<T>()` |
+| `SurrealDbQueryStreamFinishedFrame` | Once at the end of each statement | `Index`, `Time`, `Type`, `Single`, `Error`, `IsOk` |
+| `SurrealDbQueryStreamEndFrame` | Once, last | `Results`: the number of statements that finished, and `Time` |
+
+`Index` is the position of the statement in the query, from 0. A statement such as `RETURN 1 + 2` or `SELECT * FROM ONLY person:tobie` returns one value instead of a list, so it sends a value frame and no rows frames, and its finished frame sets `Single`.
+
+Control flow such as `IF` can skip statements, so fewer statements can finish than `Statements` on the begin frame says. Count the finished frames, or read `Results` on the end frame.
+
+## Rows are provisional until the statement finishes
+
+The rows of a statement are final only when its finished frame arrives. When that frame has an `Error`, the statement failed and the server retracts every row it sent for it. Code that acts on rows as they arrive, for example by writing them to a file, must undo that work when the statement fails. Otherwise, collect the rows and use them after the finished frame:
+
+```csharp
+var pending = new List<SensorReading>();
+
+await foreach (var frame in db.RawQueryStream("SELECT * FROM sensor_reading WHERE value > 90"))
+{
+    if (frame is SurrealDbQueryStreamRowsFrame rows)
+    {
+        pending.AddRange(rows.GetValues<SensorReading>());
+    }
+    else if (frame is SurrealDbQueryStreamFinishedFrame { IsOk: true })
+    {
+        await SaveAsync(pending);
+        pending.Clear();
+    }
+}
+```
+
+## Several statements
+
+In a query with several statements, the frames of different statements can arrive mixed together. Use `Index` to find the statement that a frame belongs to, and read each statement into its own type:
+
+```csharp
+var query = "RETURN time::now(); SELECT * FROM sensor_reading LIMIT 100;";
+
+await foreach (var frame in db.RawQueryStream(query))
+{
+    switch (frame)
+    {
+        case SurrealDbQueryStreamValueFrame { Index: 0 } value:
+            Console.WriteLine($"Started at {value.GetValue<DateTime>()}");
+            break;
+
+        case SurrealDbQueryStreamRowsFrame { Index: 1 } rows:
+            Process(rows.GetValues<SensorReading>());
+            break;
+    }
+}
+```
+
+An error that belongs to no single statement, such as a query that does not parse or a lost connection, is thrown from the loop as an exception.
+
+## Stopping early
+
+Leave the loop with `break` or `return` to stop reading. The SDK then cancels the query on the server, so the server stops producing records:
+
+```csharp
+var count = 0;
+
+await foreach (var frame in db.RawQueryStream("SELECT * FROM sensor_reading"))
+{
+    if (frame is SurrealDbQueryStreamRowsFrame rows)
+    {
+        count += rows.GetValues<SensorReading>().Count;
+        if (count >= 1000)
+        {
+            break;
+        }
+    }
+}
+```
+
+In a [manual transaction](/docs/reference/dotnet/concepts/transactions), `.Commit()` and `.Cancel()` wait until the stream has ended. Finish or leave the loop before you commit, and do not commit from inside the loop.
+
+## Memory
+
+The server does not wait for your loop. The SDK keeps the frames that arrive faster than the loop reads them in memory, so that a slow loop does not delay the other requests on the connection. As a result, a loop that reads slowly can still hold the whole result in memory, as `.RawQuery()` does.
+
+## Connections that do not stream
+
+Over HTTP, with an embedded engine, and with a SurrealDB version earlier than 3.3, the SDK runs the query with `.RawQuery()` and then returns the result as frames. The result of a statement does not say whether it is one value, so a statement whose one value is an array, such as `RETURN [1, 2]`, arrives as rows frames instead of a value frame, and its finished frame does not set `Single`.

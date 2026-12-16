@@ -405,7 +405,10 @@ function derivedFlags(items: Item[], warnings: string[]): Flag[] {
                 if (t) referenced.add(t);
             }
         }
-        for (const v of it.variants ?? [])
+        // Only a clap enum names the commands under it; an enum of the server's
+        // own, such as the parse result that wraps `Cli`, would hide the root.
+        const isClap = /\b(Subcommand|Args|Parser)\b/.test(it.attrs ?? "");
+        for (const v of isClap ? (it.variants ?? []) : [])
             if (v.type) {
                 const t = resolve(innerType(v.type), it);
                 if (t) referenced.add(t);

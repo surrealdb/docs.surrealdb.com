@@ -4,34 +4,17 @@
  *
  * The names come from `surrealdb/rpc/src/capabilities/mod.rs` of
  * surrealdb/surrealdb at the newest stable tag, read from a local clone
- * (`~/surrealdb`, or `SURREALDB_REPO`) or from GitHub when there is none.
+ * (`~/surrealdb`, or `SURREALDB_REPO`) or from GitHub when there is none. A
+ * release whose tag is not public yet cannot be checked, and is reported as
+ * skipped.
  */
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { readReleaseSource } from "./release-source";
 import { ROOT, releaseTags } from "./system-info/data";
 
 const GUIDE = join(ROOT, "src/content/learn/security/authorization/capabilities.mdx");
 const SOURCE = "surrealdb/rpc/src/capabilities/mod.rs";
-const repo = process.env.SURREALDB_REPO ?? join(homedir(), "surrealdb");
-
-async function source(version: string): Promise<string> {
-    if (existsSync(join(repo, ".git"))) {
-        const p = Bun.spawnSync(["git", "-C", repo, "show", `v${version}:${SOURCE}`]);
-
-        if (p.exitCode === 0) return p.stdout.toString();
-    }
-
-    const res = await fetch(
-        `https://raw.githubusercontent.com/surrealdb/surrealdb/v${version}/${SOURCE}`,
-    );
-
-    if (!res.ok) throw new Error(`Cannot read ${SOURCE} at v${version}: ${res.status}`);
-
-    return res.text();
-}
-
 /** The quoted names in the `from_str` match of an enum's `FromStr` impl. */
 function names(code: string, type: string): string[] {
     const start = code.indexOf(`impl std::str::FromStr for ${type}`);
@@ -42,7 +25,13 @@ function names(code: string, type: string): string[] {
 }
 
 const latest = (await releaseTags()).at(-1)!.name;
-const code = await source(latest);
+const code = await readReleaseSource(latest, SOURCE);
+
+if (code === undefined) {
+    console.warn(`[capabilities] ${SOURCE} at v${latest} is not public: skipped`);
+    process.exit(0);
+}
+
 const guide = await Bun.file(GUIDE).text();
 
 const routes = names(code, "RouteTarget");

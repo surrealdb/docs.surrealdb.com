@@ -26,6 +26,7 @@ export const DOCUMENT_PREFIXES = [
     "/docs/llms/",
     "/docs/cli-history/",
     "/docs/engine-settings/",
+    "/docs/function-history/",
     "/docs/parentheses/",
     "/docs/showcase/",
     "/docs/start-builder/",

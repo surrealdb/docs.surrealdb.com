@@ -19,7 +19,6 @@ bun run check:duplicates # warn about pages and examples this branch made repeat
 bun run check:content   # warn about added lines that break a mechanical writing rule
 bun run check:staleness # list pages whose content has not changed for 180 days
 bun run check:search-text # check that the search crawler extracts every page's text
-bun run check:sdk-snippets # check that the docs home page language tabs still match the quickstarts
 bun run check:sdk-parity # check that the SDK concept pages share their addresses
 bun run check:latest    # fail on a change marked Latest outside the latest-main branch
 bun run check:js-snippets # type-check the JavaScript SDK examples against the SDK's types
@@ -29,7 +28,7 @@ bun run check:rust-snippets # type-check the Rust SDK examples against the SDK
 bun run check:php-snippets # analyse the PHP SDK examples against the SDK
 ```
 
-Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one, and a `See also` link to a page in the same section), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
+Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one, and a `See also` link to a page in the same section), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
 
 The [README](README.md) lists every `bun run` command, what CI runs, and what makes each job fail. A change that adds, removes or renames a script in `package.json`, changes a CI workflow, or changes a step a contributor follows also updates the README, in the same change.
 
@@ -389,6 +388,46 @@ stays beside the section it qualifies, however far down that section sits.
 Reordering breaks no links, because anchors come from heading text, but check
 each moved section for references to content that is no longer above it.
 
+**Learn describes the latest release only.** A page under `learn/` teaches
+the current version and names no other. It has no `<Since>` badge, no "From
+SurrealDB 4.0, …" or "Before 4.0, …" sentence, no "(3.1+)" in a heading or a
+table cell, no version tab group and no workaround for an older release. A
+reader on an older version finds that in Reference, and a reader moving between
+versions finds it in the upgrade guide. A page that needs a minimum release states it once as
+a prerequisite ("SurrealDB 4.0 or later").
+
+When a mention of another version turns up in Learn, the fact moves before the
+words leave:
+
+1. Find the Reference page that documents the feature: the statement, clause,
+   function, flag or protocol page. If it already gives the version, in a
+   `<Since>` badge, a sentence or a note, delete the mention from Learn.
+2. If it does not, write the fact there first, in the form this guide gives for
+   Reference: a badge under the heading for a feature or section, a plain
+   sentence for part of a section, and a `> [!NOTE]` that starts "Before
+   SurrealDB X.Y, …" for old behaviour that a reader on that release still sees.
+   Check the version against the engine tags (`git tag --contains` in
+   `~/surrealdb`) or a release binary, and run the example if it changed.
+3. If the change is a migration, such as a rename, a removed feature or a rule
+   that now rejects what used to work, it belongs in the
+   [3.x to 4.x upgrade guide](src/content/operate/upgrading/3x-to-4x.mdx), where
+   it is chronological by design. Reference links to it.
+4. Then edit the Learn sentence so that it states the current behaviour alone.
+   Remove the sentence, not just its version: "A `CANCEL` inside an `IF` rolled
+   nothing back" is history, and "`CANCEL` is only allowed as a top-level
+   statement" is the rule.
+
+A figure that draws both versions, such as a chart of the old and new curve,
+moves to the Reference page that carries the comparison, and one that draws only
+the current behaviour stays in Learn. Where a heading carries a version, its
+anchor changes when the version leaves, so run `bun run check:links`.
+
+A change documented before its release follows the next rule instead: Learn
+describes it with no marker, and the `Latest` marker goes on the Reference page.
+A sentence that says what a setting or default is today is not a version
+mention. "SurrealKV is the recommended engine" stays, and "RocksDB was the
+recommended engine before 4.0" goes.
+
 **Version markers.** `<Since v="…" />` renders as a badge, and a badge reads as
 a label for the block it heads. It goes in one of three places only: on its own
 line directly under the heading of the section it dates, directly under the
@@ -416,7 +455,9 @@ binary, then replace `Latest` with the version it shipped in and send those
 changes in a pull request of their own. A change that did not ship keeps its
 marker.
 
-**Version tabs.** Where `<Tabs>` holds one tab per version, the newest version
+**Version tabs.** Version tabs belong in Reference and in the upgrade guides,
+never in Learn: see **Learn describes the latest release only**. Where
+`<Tabs>` holds one tab per version, the newest version
 comes first, because the first tab is the one shown and the newest release is
 what a reader downloads. "SurrealDB 3.1 and later" goes before "Before
 SurrealDB 3.1". In October 2026, 11 of 46 version tab groups put the older
@@ -470,8 +511,8 @@ pages, which stay chronological.
 
 **Escaping parts of a record ID.** Write a table name or record key that needs
 escaping between backticks: ``user:`john-doe` ``. SurrealDB has displayed
-escaped parts this way since 3.0, so the example matches the output a reader
-sees, and a backtick is on every keyboard. The `⟨ ⟩` brackets from 2.x still
+escaped parts this way since 2.6.0, so the example matches the output a reader
+sees, and a backtick is on every keyboard. The `⟨ ⟩` brackets from 2.5 and earlier still
 parse, for compatibility, but an example that uses them teaches a form
 SurrealDB no longer prints, and leaves the reader with two spellings of one
 record ID. Keep `⟨ ⟩` only where the subject is 2.x or the compatibility
@@ -743,6 +784,17 @@ thing, not when it passes a word count.
 
 **A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
 
+**Do not narrate how the docs are made.** A page talks about its subject and the reader's task, not about the documentation as a thing that was built: how the sidebar is ordered, why a page sits where it does, what template each page follows, that a topic is "spread across the documentation", or what the docs choose to repeat. "Sidebar order: `start` and `sql` first, then alphabetically", "This page sits with the database commands because…", "Each leaf command gets a usage block, a table of its arguments and a note on how it refuses" and "Pick a demo from the sidebar" are all of this kind. A reader who arrives from a search result has no use for them. Say the thing itself, and put a fact that holds for a whole section once, on its hub, as a plain statement.
+
+Orientation for the reader is a different thing, and whether a page needs it depends on how well the reader already knows its subject:
+
+- **The subject is simple and familiar**, such as `DEFINE TABLE`, a data type or installing an SDK. Start with the subject itself and no preparation: "When you define a schema, `DEFINE TABLE`…". A sentence such as "This page describes `DEFINE TABLE`" is filler there.
+- **The subject is new to the reader, narrow or specific, or the page is long.** Examples are a demo, a cookbook recipe, a migration from another product, or a feature the reader has not met yet. A short preparatory sentence is fine there and often needed: "This page shows…", "This guide is for teams that run SurrealDS themselves", "The following sections demonstrate…". Without one, the page opens with an exact noun phrase such as "The history that the Vulcan, Alberta demo gives to Agent Memory…", and the reader wonders why the page assumes they already know about it.
+
+The same goes for a sentence on a long page that says what order its sections take, advice on how to use the page ("work through the changes from the top"), and a pointer to the material ("the example below", "the table below links each task to the section that covers it"). Never replace an orientation sentence with a passive or subjectless version ("is described here", "The recipe follows.", "The SDK is installed first."), which keeps the reference to the page and loses the meaning. A rewrite has to say the same thing at least as clearly as the sentence it replaces.
+
+This is not a rule against the words "this page". The test is whether the sentence prepares the reader for an unfamiliar subject, which is fine, or tells them how the docs were assembled, which never is.
+
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
 "Python quickstart" against "Python SDK", "Authenticating surreal cloud" against
@@ -958,7 +1010,27 @@ bun run generate:errors             # the newest stable release
 bun run generate:errors --all       # every stable release since 3.0.0
 ```
 
-`scripts/errors/extract.ts` reads `surrealdb/types/src/error.rs` at each tag, with the doc comment of each kind and reason as its meaning, and `generate.ts` writes `public/errors/data.json` and the page. A release that adds a kind, reason or code changes the page, and CI fails on `git diff --exit-code` until the change is committed. Do not edit the page by hand: change `KIND_MEANINGS` or `CODE_NAMES` in `generate.ts`, or the doc comment in the engine, instead. The hand-written [Errors](src/content/reference/server/errors.mdx) page keeps the shape of an error and how to handle each one, and links to the generated lists.
+`scripts/errors/extract.ts` reads `surrealdb/types/src/error.rs` at each tag, with the doc comment of each kind and reason as its meaning, and `generate.ts` writes `public/errors/data.json` and the page. A release that adds a kind, reason or code changes the page, and CI fails on `git diff --exit-code` until the change is committed. A release whose tag is not yet in the public repository, such as one that exists only in `surrealdb-private`, cannot be read in CI: the script keeps the committed data for it and warns, and `check:capabilities` skips it. Regenerate with `SURREALDB_REPO` pointing at a clone that has the tag, and commit the result. Do not edit the page by hand: change `KIND_MEANINGS` or `CODE_NAMES` in `generate.ts`, or the doc comment in the engine, instead. The hand-written [Errors](src/content/reference/server/errors.mdx) page keeps the shape of an error and how to handle each one, and links to the generated lists.
+
+### Protocol names by version
+
+The [protocol names](src/content/reference/server/protocol-names-by-version.mdx) page lists every RPC method, CBOR tag, HTTP route name and experimental feature name, with the release that added it and the release that removed it. It is generated after a release, like the version history chart:
+
+```bash
+bun run generate:protocol
+```
+
+`scripts/protocol/extract.ts` reads the `Method::parse` match, the `TAG_` constants of the CBOR converter and the `FromStr` match of `RouteTarget` and `ExperimentalTarget` at each stable tag since 2.0.0 from the clone at `~/surrealdb` (or `SURREALDB_REPO`), trying each path the file has had, and `generate.ts` writes `public/protocol/data.json` and the page. CI does not run it, because it reads every release. A name that a release adds needs a sentence in `generate.ts`, and the script stops until it has one. Do not edit the page by hand: change the sentence, or the extractor when a source file moves.
+
+### Functions and constants by version
+
+The [functions by version](src/content/reference/server/functions-by-version.mdx) page lists the functions and constants that each release since 2.0.0 added or removed. It is generated from `src/data/function-history.json`, which `bun run generate:function-history` writes from the engine source after a release:
+
+```bash
+bun run generate:function-page
+```
+
+`scripts/function-history/page.ts` reads the data and the headings of the function pages, so each function links to the heading that documents it, and needs no clone of the engine. It also writes `public/function-history/data.json`, which the table on the page reads (`history.html` and `history.js` beside it). The paths that answer to another path are listed in `ALIASES` in that file, left out of the table and named at the end of the page, and the script stops when one of them or its target is not in the data. CI runs it and fails on `git diff --exit-code`. Do not edit the page by hand: the next run overwrites it.
 
 ### Capabilities names
 
@@ -1364,30 +1436,26 @@ Each row needs `name` and `description`; `short`, `value`, `type`, `default`,
 carries a column of em-dashes. Use `value` for CLI placeholders and `type` for
 SDK parameter types. Backtick spans inside `description` render as inline code.
 
-## Language tabs on the docs home page
+## The docs home page
 
-The "Connect from your language" section of `src/content/index/index.mdx` is a
-`<Tabs syncKey="language">` group with one tab for each SDK, labelled with the
-language: `Rust`, `JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`,
-`Swift` and `Mojo`. A tab holds the first connection and nothing more: the
-install command where the SDK has a single one, the code that connects, signs
-in and selects a namespace and database, and a sentence that links to the
-language's quickstart. The quickstart under `src/content/index/languages` stays
-the full guide, so the docs home page never repeats its later steps.
+`src/content/index/index.mdx` is built from the home components in
+`src/components/DocsHome`: a `<HomeHero>` with the agent setup card, then one
+`<HomeRow>` for each question a new reader has, holding `<HomeTile>`s,
+`<SdkTiles />`, `<AgentTiles />` or `<HomeSection>` cards. It holds no code: the
+first connection in each language lives in that language's quickstart under
+`src/content/index/languages`. The SDK tiles come from `SDKS` in
+`src/utils/sdks.ts` and the agent tiles from `AGENTS` in `src/utils/agents.ts`,
+so a new SDK or agent is added there and appears on the home page with no edit
+to the page. Each home component has a rule in `src/utils/mdx-to-markdown.ts`,
+so a new one needs a rule there too, or the markdown copy of the page shows its
+raw tag.
 
-A tab is a copy, and a copy drifts. `bun run check:sdk-snippets` fails when a
-line of code in a tab does not appear, after trimming its indentation, in a code
-block of a page the tab links to, and when a quickstart has no tab. The sources
-of a tab are the pages it links to, so a tab that shows an install command links
-to the installation page that the command comes from. To change a snippet,
-change the quickstart first and copy the lines across. A tab may show fewer
-lines than its quickstart, but it may not show a line that the quickstart does
-not have. Comment-only lines are not compared. The check reads the repository
-only, so CI runs it as a failing job.
+## Language tabs
 
-The shared `language` key makes the chosen tab follow the reader. A page that
-groups its own examples by language can reuse the key, with the same labels, so
-that one choice applies to all of them.
+A `<Tabs syncKey="language">` group makes the chosen tab follow the reader. A
+page that groups its examples by language uses the key, with the labels `Rust`,
+`JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`, `Swift` and
+`Mojo`, so that one choice applies to all of them.
 
 ## Concept pages share their addresses across SDKs
 
@@ -1482,6 +1550,8 @@ The examples on the PHP SDK pages are checked as well. `bun run check:php-snippe
 entry in `pages`. Markdown strips a raw `<iframe>`, so this is the only way to
 embed one. A showcase demo keeps its files in `public/showcase/<name>/`.
 
+The raw `.md` endpoints turn an embed into an "Interactive view" link for each entry in `pages`, because a frame has no text for an agent to read. A link under one of the `DOCUMENT_PREFIXES` in `src/utils/document-links.ts` keeps its address, with no `.md` added, so a new folder of embedded pages is listed there as well.
+
 Two mistakes break an embed on surrealdb.com while it still works in
 `bun run dev`:
 
@@ -1510,7 +1580,7 @@ so open each of them afterwards.
 
 ## Diagrams
 
-Explanatory diagrams are drawn in TypeScript, not by hand. Each one is a figure in `scripts/diagrams/figures/*.ts`, built from the shared theme and SVG helpers in `scripts/diagrams/lib.ts`, and `bun run diagrams:render [name]` turns it into a light and dark WebP pair in `src/assets/img/diagrams/`. A page shows a figure with the usual pair:
+Explanatory diagrams come in two kinds. A figure designed by hand, in the Figma file `mcdcK62LxTlRHgolqxqLhf`, is exported as a light and dark WebP pair and added with `bun run diagrams:import NAME light.webp dark.webp --figma FILE LIGHT_NODE DARK_NODE`; its manifest entry has a `design` in place of a `figure` and no file in `scripts/diagrams/figures` draws it, so `diagrams:render` never overwrites it. A figure drawn by code is a figure in `scripts/diagrams/figures/*.ts`, built from the shared theme and SVG helpers in `scripts/diagrams/lib.ts`, and `bun run diagrams:render [name]` turns it into a light and dark WebP pair in `src/assets/img/diagrams/`. A page shows a figure with the usual pair:
 
 ```mdx
 <img src="~/assets/img/diagrams/light/NAME-light.webp" darkSrc="~/assets/img/diagrams/NAME.webp" alt="..." />
@@ -1524,11 +1594,11 @@ Skip minor integration pages, such as the AI framework and data tooling pages un
 
 ### Keeping figures accurate
 
-Every figure file exports `verified`, which says what its figures were checked against and when: a release, a source commit, or the page's own example. A figure can override it with its own `verified`. `bun run diagrams:render` records each figure in `scripts/diagrams/manifest.json`, with a fingerprint of every page section that shows it, and also writes the same provenance into each WebP as XMP.
+Every figure file exports `verified`, and the manifest entry of a designed figure carries the same record. It says what its figures were checked against and when: a release, a source commit, or the page's own example. A figure can override it with its own `verified`. `bun run diagrams:render` and `bun run diagrams:import` record each figure in `scripts/diagrams/manifest.json`, with a fingerprint of every page section that shows it, and also writes the same provenance into each WebP as XMP.
 
 `bun run diagrams:check` compares the sections as they are now with the fingerprints in the manifest, and lists every figure whose section has changed, every figure added to or removed from a page, and every figure with no `verified` record. The check cannot tell whether a figure is now wrong, only that the text it was drawn to match is different, so the next step is to look:
 
-- If the figure no longer matches, fix the figure file, update its `verified`, and render it again.
+- If the figure no longer matches, fix the figure file, update its `verified`, and render it again. A designed figure has no file to fix: ask the designer to change the frame, export it again, and run `diagrams:import NAME light.webp dark.webp`, which keeps its recorded design and `verified` record.
 - If it still matches, run `bun run diagrams:check --accept NAME` to record the current sections.
 
 Run the check before finishing any task that changed content, as the commands at the top of this file say. Also run it after a release, alongside reading the `verified` records: a change to the code a figure depends on, such as a SurrealDB default or an Agent Memory threshold, does not change any page, so the check cannot see it, and the `verified` record says which release or source to check again.

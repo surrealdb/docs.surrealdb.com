@@ -6,9 +6,11 @@ description: "Choosing indexes for lookups, uniqueness, full-text, vectors, and 
 
 # Indexes
 
-Indexes speed up the shapes of queries you run often: equality filters, uniqueness checks, text search, and similarity over vectors.
+An index works like the index at the back of a book. A few extra pages let you find a topic without turning every page of the book, and the cost is those pages: they take space, and they have to be updated whenever the book is revised. A database index does the same. It makes the queries you run often faster, and it costs storage and a little extra work on every write.
 
-You need the same namespace/database scope and privileges as other `DEFINE` statements. Clause-by-clause detail can be found in the [`DEFINE INDEX`](/docs/reference/query-language/statements/define/indexes) page.
+That cost is the reason not to index every field. When a record is created, updated or deleted, each index on its table is updated as well, so more indexes means slower writes and more storage. The difference is small on a small table and grows with the size of the table, so index the fields that queries filter on most often, such as the fields in a `WHERE` clause of a [`SELECT`](/docs/reference/query-language/statements/select), and leave the rest. A table that is mostly written and rarely read needs fewer indexes than one that is read often.
+
+The shapes of queries that indexes speed up are equality filters, uniqueness checks, text search, and similarity over vectors. Clause-by-clause detail can be found in the [`DEFINE INDEX`](/docs/reference/query-language/statements/define/indexes) page.
 
 ## Index types
 
@@ -49,7 +51,7 @@ SELECT title FROM recipe WHERE cuisine = 'Italian';
 
 ### Unique index
 
-A unique index ensures that each value in the index is unique. A unique index helps enforce uniqueness across records by preventing duplicate entries in fields such as user IDs, email addresses, and other unique identifiers.
+A unique index refuses a write that would give two records the same value in the indexed field. Use it for values that identify a record, such as email addresses, usernames and other identifiers.
 
 Two recipes cannot share a URL, so the `slug` field gets a unique index. The [`INFO` statement](/docs/reference/query-language/statements/info) shows the indexes defined on a table.
 
@@ -150,19 +152,14 @@ CREATE recipe:hummus_y2 SET author = 'Yotam', title = 'Hummus';
 
 A composite index also serves queries. The query planner uses it for a `WHERE` clause that filters on its leading fields: `author = 'Yotam'` alone, `author = 'Yotam' AND title = 'Hummus'`, or an equality on `author` followed by a range on the next field. A filter that skips the first field, such as `title = 'Hummus'` on its own, cannot use the index. Use [`EXPLAIN`](/docs/reference/query-language/statements/select#the-explain-clause) to confirm which index a query uses.
 
-> [!NOTE]
-> Before SurrealDB 2.2.0, the query planner used a composite index only for conditions on its first field. Range conditions on a field after an equality prefix use the index from 3.0.0.
-
 ### Count index
 
-<Since v="v3.0.0" />
+A count index keeps a running count of the records in a table, or of the records that match a condition, so that a query for "how many records" does not have to count them one by one. It is declared with the `COUNT` clause on the table as a whole, in place of `FIELDS`, and a query uses it with `count()` and `GROUP ALL`.
 
-A count index uses the `COUNT` special clause instead of the usual `FIELDS` / `COLUMNS` form (which defines a standard B-tree index). Use it with `count()` and `GROUP ALL`.
+- **`COUNT`** - the number of records in the table: `SELECT count() FROM <table> GROUP ALL`.
+- **`COUNT WHERE <condition>`** - the number of records that match the condition, such as the published recipes. The query's `WHERE` clause has to match the index condition exactly.
 
-- **`COUNT`** - full-table counts: `SELECT count() FROM <table> GROUP ALL`.
-- **`COUNT WHERE <condition>`** - filtered counts when the query `WHERE` exactly matches the index condition.
-
-An unconditional count index is optional for full-table counts; SurrealDB already uses a `CountScan` fast path that counts keys without deserialising records. `COUNT WHERE` is most useful for repeated filtered counts without scanning the whole table.
+A plain `COUNT` index does not change much. `SELECT count() FROM <table> GROUP ALL` is already fast without any index, because SurrealDB counts the record keys without reading the records. The index that adds something is `COUNT WHERE`, for a filtered count that a query repeats often.
 
 The home page of the recipe site shows how many recipes the site holds, and how many of them are published. Each of the two counts has an index of its own:
 
@@ -243,11 +240,14 @@ SELECT id, search::highlight('<b>', '</b>', 1) AS title
 [{ id: recipe:risotto, title: 'Mushroom <b>risotto</b>' }]
 ```
 
-- `FULLTEXT`: enables full-text search on the specified field. Before SurrealDB 3.0.0 this clause was `SEARCH`, which 3.x rejects as a parse error.
+- `FULLTEXT`: enables full-text search on the specified field.
 - `ANALYZER recipe_text`: uses a custom [analyzer](/docs/reference/query-language/statements/define/analyzer) called `recipe_text`, which splits the text with the `class` tokenizer and passes each word through the `lowercase` and `ascii` filters, so a search for `Risotto` matches `risotto`.
 - `BM25`: Ranking algorithm used for relevance scoring.
 - `HIGHLIGHTS`: Allows keyword highlighting in search results output when using the [`search::highlight`](/docs/reference/query-language/functions/database-functions/search#searchhighlight) function
 - `FIELDS`: a full-text search index can only be used on one field at a time. To use full-text search on more than one field, use a separate `DEFINE INDEX` statement for each one.
+
+> [!NOTE]
+> An index is not the only structure that maps values to records. [Structures that work like an index](/docs/learn/schema-management/indexes/index-like-structures) covers backlinks over record references, which work as an inverted index that you query yourself, and analyzers, which can be used without an index.
 
 ## Rebuilding indexes
 
@@ -312,28 +312,3 @@ INFO FOR INDEX recipe_author ON recipe;
 ```
 
 Run `INFO FOR INDEX` again until `status` is `ready`.
-
-## The `DEFER` clause
-
-> [!WARNING]
-> `DEFER` is available in SurrealDB 2.5 through 2.x only. On 3.x the clause is rejected at parse time, and this section applies to 2.x deployments, so its example uses the 2.x `SEARCH ANALYZER` clause that 3.x renamed to `FULLTEXT ANALYZER`. On 3.x, use [`CONCURRENTLY`](/docs/reference/query-language/statements/define/indexes#using-concurrently-clause) to build an index in the background - note that it addresses initial builds, not the ongoing write-path queueing `DEFER` provided.
-
-Index updates in SurrealDB occur synchronously during document operations. This ensures immediate consistency, in which all reads return the most recent write. However, this can become a bottleneck during high-volume parallel ingestion, leading to write-write conflicts and increased latency, particularly with Full-Text or Vector indexes.
-
-The `DEFER` clause can be used in this case if eventual consistency is acceptable, namely a setting in which reads may return stale data for a short period, but will eventually converge to the most recent write. An index with this clause will be enqueued in a persistent background queue so that ingestion and indexing are decoupled. On a 2.x deployment of the recipe site that imports thousands of recipes at once, the title search index can be deferred:
-
-```surql notest
-DEFINE ANALYZER recipe_text TOKENIZERS class FILTERS lowercase, ascii;
-DEFINE INDEX recipe_title_search ON recipe FIELDS title
-    SEARCH ANALYZER recipe_text BM25 HIGHLIGHTS DEFER;
-```
-
-Note: As unique indexes offer a guarantee that no records that contravene the index will ever exist, the `UNIQUE` clause cannot be used together with `DEFER`.
-
-## Performance implications
-
-When defining indexes, consider which fields are most frequently queried.
-
-Indexes may improve the performance of SurrealQL statements. This may not be noticeable with small tables but it can be significant for large tables; especially when the indexed fields are used in the `WHERE` clause of a [`SELECT`](/docs/reference/query-language/statements/select) statement.
-
-Indexes can also impact the performance of write operations ([INSERT](/docs/reference/query-language/statements/insert), [UPDATE](/docs/reference/query-language/statements/update), [DELETE](/docs/reference/query-language/statements/delete)) since the index needs to be updated accordingly, so the need for read performance has to be balanced against write performance.

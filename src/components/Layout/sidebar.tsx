@@ -10,7 +10,7 @@ import {
     Text,
 } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
-import { Icon, iconChevronDown } from "@surrealdb/ui";
+import { Eyebrow, Icon, iconChevronDown } from "@surrealdb/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import {
@@ -19,44 +19,30 @@ import {
     type NavLink as NavLinkItem,
     type NavSection,
 } from "~/utils/navigation";
-import { ProductSwitcherSegmented } from "./product-switcher";
-import { getProductFromPath } from "./products";
+import { RailHeading, RailModel, RailOverview } from "./rail";
 import classes from "./style.module.scss";
 
 /**
- * Left inset shared by every sidebar block. The nav links add their own 8px
- * on top, so the label sits just inside the blocks above it rather than
- * flush with them.
+ * Left inset of the rail's blocks. The rail pads its own edge, so the blocks
+ * inside it need none of their own.
  */
-export const SIDEBAR_INSET = 24;
+export const SIDEBAR_INSET = 0;
 
 export interface SidebarPaneProps extends BoxProps {
     children: React.ReactNode;
-    /** Stays above the scrolling listing, so it is in view wherever the listing is scrolled to. */
-    header?: React.ReactNode;
 }
 
 /**
- * Scrollable column for a shell rail. The listing is the one scroll container,
- * and anything given as the `header` stays pinned above it. Shared by the docs
- * tree and the labs filter rail so both panes scroll and fade identically.
+ * A rail's middle, shared by the docs tree and the labs filters so both set
+ * their blocks the same way, in the rail and in the menu drawer alike.
  */
-export function SidebarPane({ children, header, ...props }: SidebarPaneProps) {
+export function SidebarPane({ children, ...props }: SidebarPaneProps) {
     return (
         <Stack
-            pb="sm"
-            gap={0}
+            gap="xl"
             {...props}
         >
-            {header}
-            <Stack
-                gap={0}
-                flex={1}
-                className={classes.sidebarScroll}
-                data-sidebar-scroll
-            >
-                {children}
-            </Stack>
+            {children}
         </Stack>
     );
 }
@@ -113,24 +99,26 @@ export function SidebarSectionHeading({
         <Group
             align="center"
             gap="sm"
-            mt={compact ? 0 : "lg"}
-            mb={compact ? 4 : "sm"}
-            px="sm"
+            mt={compact ? 0 : "md"}
+            mb={compact ? 2 : "xs"}
+            px={14}
+            py={compact ? 7 : 0}
             wrap="nowrap"
         >
             {eyebrow ? (
-                <Text
+                <Eyebrow
                     component="h3"
-                    className={classes.navSectionLabel}
                     flex={1}
+                    m={0}
                 >
                     {label}
-                </Text>
+                </Eyebrow>
             ) : (
                 <Text
                     component="h3"
-                    fz={small ? 14 : 16}
-                    fw={500}
+                    fz="sm"
+                    fw={small ? 400 : 500}
+                    c="var(--surreal-text-primary)"
                     flex={1}
                 >
                     {label}
@@ -156,24 +144,85 @@ function hasActiveDescendant(urlPathname: string, links: NavLinkItem[]): boolean
     return false;
 }
 
+/**
+ * A page that has pages under it. Its text links to the page, and a separate
+ * button opens or closes the pages under it without leaving the current one.
+ * It is open while the current page is inside it, and stays open once the
+ * reader has opened it.
+ */
+function SidebarNavBranch({
+    link,
+    active,
+    current,
+    children,
+}: {
+    link: NavLinkItem;
+    active: boolean;
+    current: boolean;
+    children: React.ReactNode;
+}) {
+    const [opened, setOpened] = useState(current);
+    const bodyId = useId();
+    const reducedMotion = useReducedMotion();
+
+    useEffect(() => {
+        if (current) setOpened(true);
+    }, [current]);
+
+    return (
+        <Box>
+            <Group
+                gap={0}
+                wrap="nowrap"
+                align="center"
+            >
+                <NavLink
+                    className={classes.sidebarNavLink}
+                    label={link.title}
+                    href={docsHref(link.path)}
+                    aria-current={active ? "page" : undefined}
+                    active={active}
+                    flex={1}
+                />
+                <ActionIcon
+                    variant="transparent"
+                    className={classes.sidebarToggle}
+                    size="sm"
+                    onClick={() => setOpened((value) => !value)}
+                    aria-expanded={opened}
+                    aria-controls={bodyId}
+                    aria-label={`${opened ? "Close" : "Open"} ${link.title}`}
+                >
+                    <Icon
+                        path={iconChevronDown}
+                        size="sm"
+                        className={classes.sidebarChevron}
+                        data-open={opened || undefined}
+                    />
+                </ActionIcon>
+            </Group>
+            <Collapse
+                expanded={opened}
+                id={bodyId}
+                transitionDuration={reducedMotion ? 0 : 250}
+                transitionTimingFunction="cubic-bezier(0.16, 1, 0.3, 1)"
+            >
+                <Box pl={16}>{children}</Box>
+            </Collapse>
+        </Box>
+    );
+}
+
 function SidebarNavLink({ link }: { link: NavLinkItem }) {
     const { urlPathname } = usePageContext();
     const active = normalize(urlPathname) === normalize(link.path);
 
     if (link.children?.length) {
-        const expanded = active || hasActiveDescendant(urlPathname, link.children);
-
         return (
-            <NavLink
-                className={classes.sidebarNavLink}
-                label={link.title}
-                href={docsHref(link.path)}
-                childrenOffset={16}
-                opened={expanded}
-                aria-expanded={expanded}
-                aria-current={active ? "page" : undefined}
+            <SidebarNavBranch
+                link={link}
                 active={active}
-                py="xs"
+                current={active || hasActiveDescendant(urlPathname, link.children)}
             >
                 {link.children.map((child) => (
                     <SidebarNavLink
@@ -181,7 +230,7 @@ function SidebarNavLink({ link }: { link: NavLinkItem }) {
                         link={child}
                     />
                 ))}
-            </NavLink>
+            </SidebarNavBranch>
         );
     }
 
@@ -192,7 +241,6 @@ function SidebarNavLink({ link }: { link: NavLinkItem }) {
             href={docsHref(link.path)}
             aria-current={active ? "page" : undefined}
             active={active}
-            py="xs"
         />
     );
 }
@@ -494,63 +542,49 @@ export interface SidebarProps extends BoxProps {
     versionSelector?: React.ReactNode;
 }
 
+/**
+ * The rail's middle on a documentation page: the model switch, the sections of
+ * the product's docs and the topics of the current section.
+ */
 export function Sidebar({ navigation, groups, versionSelector, ...props }: SidebarProps) {
     const { urlPathname } = usePageContext();
-    const product = getProductFromPath(urlPathname);
     const nav = useRevealCurrentPage(urlPathname);
     // With no group holding the current page, as on a hub page, the first group
     // is the place to start.
     const startGroup = groups?.some((group) => groupContains(group, urlPathname)) ? -1 : 0;
 
     return (
-        <SidebarPane
-            {...props}
-            header={
-                <>
-                    {/* The product switch and the version menu are controls, not
-                        navigation within this product's docs, so they stay above
-                        the listing. */}
-                    <Box
-                        px={SIDEBAR_INSET}
-                        mb="md"
-                    >
-                        <ProductSwitcherSegmented current={product} />
-                    </Box>
-                    {versionSelector && (
-                        <Box
-                            px={SIDEBAR_INSET}
-                            mt="sm"
-                            mb="md"
-                        >
-                            {versionSelector}
-                        </Box>
-                    )}
-                </>
-            }
-        >
-            <Stack
-                gap={groups ? 2 : "lg"}
+        <SidebarPane {...props}>
+            <RailModel />
+            {versionSelector}
+            <RailOverview />
+            <Box
                 component="nav"
+                aria-label="Topics"
                 ref={nav}
-                px={SIDEBAR_INSET}
+                className={classes.railTopics}
             >
-                {groups
-                    ? groups.map((group, index) => (
-                          <SidebarGroup
-                              key={group.path}
-                              group={group}
-                              start={
-                                  index === startGroup && groupRows(group) <= START_OPEN_MAX_ROWS
-                              }
-                          />
-                      ))
-                    : navigation.map((section) => (
-                          <SidebarSection
-                              key={section.title}
-                              section={section}
-                          />
-                      ))}
-            </Stack>
+                <RailHeading>Topics</RailHeading>
+                <Stack gap={groups ? 2 : "lg"}>
+                    {groups
+                        ? groups.map((group, index) => (
+                              <SidebarGroup
+                                  key={group.path}
+                                  group={group}
+                                  start={
+                                      index === startGroup &&
+                                      groupRows(group) <= START_OPEN_MAX_ROWS
+                                  }
+                              />
+                          ))
+                        : navigation.map((section) => (
+                              <SidebarSection
+                                  key={section.title}
+                                  section={section}
+                              />
+                          ))}
+                </Stack>
+            </Box>
         </SidebarPane>
     );
 }
