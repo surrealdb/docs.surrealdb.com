@@ -784,6 +784,17 @@ thing, not when it passes a word count.
 
 **A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
 
+**Do not narrate how the docs are made.** A page talks about its subject and the reader's task, not about the documentation as a thing that was built: how the sidebar is ordered, why a page sits where it does, what template each page follows, that a topic is "spread across the documentation", or what the docs choose to repeat. "Sidebar order: `start` and `sql` first, then alphabetically", "This page sits with the database commands because…", "Each leaf command gets a usage block, a table of its arguments and a note on how it refuses" and "Pick a demo from the sidebar" are all of this kind. A reader who arrives from a search result has no use for them. Say the thing itself, and put a fact that holds for a whole section once, on its hub, as a plain statement.
+
+Orientation for the reader is a different thing, and whether a page needs it depends on how well the reader already knows its subject:
+
+- **The subject is simple and familiar**, such as `DEFINE TABLE`, a data type or installing an SDK. Start with the subject itself and no preparation: "When you define a schema, `DEFINE TABLE`…". A sentence such as "This page describes `DEFINE TABLE`" is filler there.
+- **The subject is new to the reader, narrow or specific, or the page is long.** Examples are a demo, a cookbook recipe, a migration from another product, or a feature the reader has not met yet. A short preparatory sentence is fine there and often needed: "This page shows…", "This guide is for teams that run SurrealDS themselves", "The following sections demonstrate…". Without one, the page opens with an exact noun phrase such as "The history that the Vulcan, Alberta demo gives to Agent Memory…", and the reader wonders why the page assumes they already know about it.
+
+The same goes for a sentence on a long page that says what order its sections take, advice on how to use the page ("work through the changes from the top"), and a pointer to the material ("the example below", "the table below links each task to the section that covers it"). Never replace an orientation sentence with a passive or subjectless version ("is described here", "The recipe follows.", "The SDK is installed first."), which keeps the reference to the page and loses the meaning. A rewrite has to say the same thing at least as clearly as the sentence it replaces.
+
+This is not a rule against the words "this page". The test is whether the sentence prepares the reader for an unfamiliar subject, which is fine, or tells them how the docs were assembled, which never is.
+
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
 "Python quickstart" against "Python SDK", "Authenticating surreal cloud" against
@@ -1564,7 +1575,7 @@ so open each of them afterwards.
 
 ## Diagrams
 
-Explanatory diagrams are drawn in TypeScript, not by hand. Each one is a figure in `scripts/diagrams/figures/*.ts`, built from the shared theme and SVG helpers in `scripts/diagrams/lib.ts`, and `bun run diagrams:render [name]` turns it into a light and dark WebP pair in `src/assets/img/diagrams/`. A page shows a figure with the usual pair:
+Explanatory diagrams come in two kinds. A figure designed by hand, in the Figma file `mcdcK62LxTlRHgolqxqLhf`, is exported as a light and dark WebP pair and added with `bun run diagrams:import NAME light.webp dark.webp --figma FILE LIGHT_NODE DARK_NODE`; its manifest entry has a `design` in place of a `figure` and no file in `scripts/diagrams/figures` draws it, so `diagrams:render` never overwrites it. A figure drawn by code is a figure in `scripts/diagrams/figures/*.ts`, built from the shared theme and SVG helpers in `scripts/diagrams/lib.ts`, and `bun run diagrams:render [name]` turns it into a light and dark WebP pair in `src/assets/img/diagrams/`. A page shows a figure with the usual pair:
 
 ```mdx
 <img src="~/assets/img/diagrams/light/NAME-light.webp" darkSrc="~/assets/img/diagrams/NAME.webp" alt="..." />
@@ -1578,11 +1589,11 @@ Skip minor integration pages, such as the AI framework and data tooling pages un
 
 ### Keeping figures accurate
 
-Every figure file exports `verified`, which says what its figures were checked against and when: a release, a source commit, or the page's own example. A figure can override it with its own `verified`. `bun run diagrams:render` records each figure in `scripts/diagrams/manifest.json`, with a fingerprint of every page section that shows it, and also writes the same provenance into each WebP as XMP.
+Every figure file exports `verified`, and the manifest entry of a designed figure carries the same record. It says what its figures were checked against and when: a release, a source commit, or the page's own example. A figure can override it with its own `verified`. `bun run diagrams:render` and `bun run diagrams:import` record each figure in `scripts/diagrams/manifest.json`, with a fingerprint of every page section that shows it, and also writes the same provenance into each WebP as XMP.
 
 `bun run diagrams:check` compares the sections as they are now with the fingerprints in the manifest, and lists every figure whose section has changed, every figure added to or removed from a page, and every figure with no `verified` record. The check cannot tell whether a figure is now wrong, only that the text it was drawn to match is different, so the next step is to look:
 
-- If the figure no longer matches, fix the figure file, update its `verified`, and render it again.
+- If the figure no longer matches, fix the figure file, update its `verified`, and render it again. A designed figure has no file to fix: ask the designer to change the frame, export it again, and run `diagrams:import NAME light.webp dark.webp`, which keeps its recorded design and `verified` record.
 - If it still matches, run `bun run diagrams:check --accept NAME` to record the current sections.
 
 Run the check before finishing any task that changed content, as the commands at the top of this file say. Also run it after a release, alongside reading the `verified` records: a change to the code a figure depends on, such as a SurrealDB default or an Agent Memory threshold, does not change any page, so the check cannot see it, and the `verified` record says which release or source to check again.
