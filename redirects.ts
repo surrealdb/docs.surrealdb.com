@@ -1336,8 +1336,10 @@ function stutteringPathRedirects(): Redirect[] {
 }
 
 /**
- * Two more pages folded for the same reason. `blink` became a section of the
- * demos index it sat under; `ai-agents/ai-frameworks` was a middleman that
+ * Pages folded for the same reason. `reactive-patterns` became
+ * `automatic-behaviour`, which covers events, computed fields and the other
+ * definitions that act on their own; `blink` became a section of the demos
+ * index it sat under; `ai-agents/ai-frameworks` was a middleman that
  * listed the frameworks and then told the reader to start from the integrations
  * overview instead, so it now redirects to that overview directly.
  */
