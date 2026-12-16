@@ -1,0 +1,256 @@
+---
+position: 2
+title: Automatic behaviour
+description: "What the database does without a query: computed and derived fields, reference actions, table views, events and expiring records."
+---
+
+# Automatic behaviour
+
+A schema can do more than describe data. Several definitions make the database act on its own, so a value is worked out, a related record is cleaned up or a summary is kept current without the application sending a query for it.
+
+| To make the database... | Use | Runs |
+| --- | --- | --- |
+| Fill in a value that the writer left out | [`DEFAULT`](/docs/reference/query-language/statements/define/field#using-the-default-clause-to-set-a-default-value) | On create |
+| Set a value from the other fields of the record | [`VALUE`](/docs/reference/query-language/statements/define/field#using-the-value-clause-to-set-a-fields-value) | On every write |
+| Work out a value when the record is read | [`COMPUTED`](/docs/learn/schema-management/computed-data/computed-fields) | On every read |
+| Clean up records that point at a deleted record | [`REFERENCE ... ON DELETE`](/docs/reference/query-language/statements/define/field#defining-a-reference) | On delete |
+| Keep a summary table in step with another table | [`AS SELECT`](/docs/reference/query-language/statements/define/table#pre-computed-table-views) | On every write to the source |
+| Run any logic after a write | [`DEFINE EVENT`](/docs/learn/schema-management/events-and-triggers/defining-events) | On create, update or delete |
+| Remove records that are too old | A computed field or an event | See [Records that expire](#records-that-expire) |
+
+## Values set on write
+
+A field with a `DEFAULT` takes its value when a record is created without one, and a field with a `VALUE` clause is set from an expression every time the record is written. Neither needs a query from the application, and the second keeps a derived value from going out of date. A `READONLY` field keeps the value it was given at creation.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: note:1, slug: 'hello-world', title: 'Hello World' }]"
+
+[[test.results]]
+value = "[{ id: note:1, slug: 'hello-again', title: 'Hello Again' }]"
+
+*/
+DEFINE FIELD created_at ON note DEFAULT time::now() READONLY;
+DEFINE FIELD updated_at ON note VALUE time::now();
+DEFINE FIELD slug ON note VALUE string::slug(title);
+
+CREATE note:1 SET title = 'Hello World';
+UPDATE note:1 SET title = 'Hello Again';
+```
+
+The slug follows the title, and `updated_at` changes on every write, while `created_at` stays as it was. The [computed fields](/docs/learn/schema-management/computed-data/computed-fields) page explains when to work a value out on read instead of storing it.
+
+## Actions on delete
+
+A field that holds a [record reference](/docs/reference/query-language/statements/define/field#defining-a-reference) can say what happens to the record that holds it when the record it points at is deleted. `ON DELETE CASCADE` deletes the referring record, `ON DELETE UNSET` clears the field, and `ON DELETE REJECT` refuses the delete.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: user:ana }, { id: user:ben }]"
+
+[[test.results]]
+value = "[{ author: user:ana, editor: user:ben, id: post:one }]"
+
+[[test.results]]
+value = "[{ author: user:ben, editor: user:ana, id: post:two }]"
+
+[[test.results]]
+value = "[]"
+
+[[test.results]]
+value = "[{ author: user:ben, id: post:two }]"
+
+*/
+DEFINE FIELD author ON post TYPE record<user> REFERENCE ON DELETE CASCADE;
+DEFINE FIELD editor ON post TYPE option<record<user>> REFERENCE ON DELETE UNSET;
+
+CREATE user:ana, user:ben;
+CREATE post:one SET author = user:ana, editor = user:ben;
+CREATE post:two SET author = user:ben, editor = user:ana;
+
+DELETE user:ana;
+SELECT * FROM post;
+```
+
+```surql title="Output"
+[{ author: user:ben, id: post:two }]
+```
+
+Deleting `user:ana` deletes `post:one`, whose author she was, and clears the `editor` field of `post:two`.
+
+## Tables that stay up to date
+
+A table defined with `AS SELECT` holds the result of a query over another table, and the database updates it whenever the source table is written. This suits counts, averages and other summaries that a page reads often.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: review:1, product: product:mug, rating: 5 }]"
+
+[[test.results]]
+value = "[{ id: review:2, product: product:mug, rating: 3 }]"
+
+[[test.results]]
+value = "[{ average: 4.0f, id: review_stats:[product:mug], product: product:mug, reviews: 2 }]"
+
+[[test.results]]
+value = "[]"
+
+[[test.results]]
+value = "[{ average: 5.0f, id: review_stats:[product:mug], product: product:mug, reviews: 1 }]"
+
+*/
+DEFINE TABLE review SCHEMALESS;
+DEFINE TABLE review_stats AS
+    SELECT product, count() AS reviews, math::mean(rating) AS average
+    FROM review GROUP BY product;
+
+CREATE review:1 SET product = product:mug, rating = 5;
+CREATE review:2 SET product = product:mug, rating = 3;
+SELECT * FROM review_stats;
+
+DELETE review:2;
+SELECT * FROM review_stats;
+```
+
+The first `SELECT` gives two reviews with an average of 4, and the second gives one review with an average of 5, because the deleted review left the view as well.
+
+## Events
+
+An event is the most general of these, because its body can hold any SurrealQL: writing an audit record, updating other tables or throwing an error to refuse a change. [Defining events](/docs/learn/schema-management/events-and-triggers/defining-events) covers the variables an event reads, and the choice between the two ways to run one:
+
+| | Synchronous (the default) | `ASYNC` |
+| --- | --- | --- |
+| Transaction | The same as the write | A separate one, afterwards |
+| If the event fails | The write is rolled back | The write stays, and the event can be retried |
+| What the reader sees | The effects of the event as soon as the write returns | The effects a moment later |
+| Use it for | Rules that must always hold, and records that must exist, such as an audit trail | Slow or unreliable work, such as calling another service |
+
+Queries inside an event [skip permission checks](/docs/learn/schema-management/events-and-triggers/defining-events#events-and-permissions), so an event that handles anything sensitive has to check it explicitly. A [live query](/docs/learn/querying/real-time/live-queries) is different: it does not run logic in the database but tells a subscribed client that a record changed, and the client decides what to do.
+
+Behaviour that is built from several events and live queries is harder to follow than any one of them. Add them one at a time, once the explicit queries they replace behave correctly.
+
+## Records that expire
+
+SurrealDB does not yet have a time-to-live (TTL) setting or a built-in scheduler, so a record stays until something deletes it. Two patterns cover most needs in the meantime: hide a record's value once it is too old, or delete old records as new ones arrive.
+
+### Hiding expired values with a computed field
+
+A `COMPUTED` field is worked out each time the record is read, so it can compare the current time with a stored timestamp. The field below returns the invite code for an hour and `NONE` after that, and a second field says whether the invite has expired:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{ code: 'NEW456', expired: false, id: invite:new },
+	{ code: NONE, expired: true, id: invite:old }
+]'''
+
+*/
+DEFINE FIELD created_at ON invite DEFAULT time::now();
+DEFINE FIELD code ON invite COMPUTED
+	IF time::now() - created_at < 1h { secret } ELSE { NONE };
+DEFINE FIELD expired ON invite COMPUTED time::now() - created_at >= 1h;
+
+CREATE invite:old SET secret = 'OLD123', created_at = time::now() - 2h;
+CREATE invite:new SET secret = 'NEW456';
+
+SELECT id, code, expired FROM invite;
+```
+
+```surql title="Output"
+[
+	{ code: 'NEW456', expired: false, id: invite:new },
+	{ code: NONE, expired: true, id: invite:old }
+]
+```
+
+A query can then leave expired records out with `WHERE !expired`. The expired record and its `secret` are still stored, so give `secret` a [field permission](/docs/reference/query-language/statements/define/field) if it must not be read directly.
+
+### Deleting old records with an event
+
+An [event](/docs/reference/query-language/statements/define/event) can delete the records that have expired each time a new record is created:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[session:recent]"
+
+*/
+DEFINE FIELD created_at ON session DEFAULT time::now();
+DEFINE INDEX session_created ON session FIELDS created_at;
+
+DEFINE EVENT expire_old ON session WHEN $event = 'CREATE' THEN {
+    DELETE session WHERE created_at < time::now() - 1h;
+};
+
+CREATE session:old SET created_at = time::now() - 2h;
+CREATE session:recent SET created_at = time::now() - 10m;
+
+SELECT VALUE id FROM session;
+```
+
+```surql title="Output"
+[session:recent]
+```
+
+The expired `session:old` is deleted when `session:recent` is created. The index on `created_at` keeps the `DELETE` fast, because it runs on every create. Old records stay until the next record is created, so a table that stops receiving writes keeps them. For cleanup on a fixed schedule instead, run the `DELETE` statement from an external scheduler such as `cron`, for example with [`surreal db sql`](/docs/reference/cli/db/commands/sql).
