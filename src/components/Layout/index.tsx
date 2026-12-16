@@ -3,6 +3,7 @@ import { Eyebrow } from "@surrealdb/ui";
 import { Fragment } from "react";
 import { PageContentActions } from "~/components/ContentActions";
 import { PageAside, PageAsideCollapse } from "~/components/PageAside";
+import { ReadingStatus } from "~/components/ReadingStatus";
 import { RelatedContent } from "~/components/RelatedContent";
 import type { PageData } from "~/utils/data";
 import { CopyPageMenu } from "../CopyPageMenu";
@@ -103,6 +104,12 @@ export function DefaultLayout({
                                     >
                                         {data.title}
                                     </Title>
+                                    {data.contentHash && (
+                                        <ReadingStatus
+                                            path={data.contentPath}
+                                            hash={data.contentHash}
+                                        />
+                                    )}
                                 </Box>
                                 <CopyPageMenu />
                             </Group>
