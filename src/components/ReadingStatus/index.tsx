@@ -2,38 +2,39 @@ import { Badge, Button, Group } from "@mantine/core";
 import { useEffect, useState } from "react";
 
 /**
- * Where a reader stands with a page, kept in their own browser only. A visit
- * is recorded automatically; "read" is recorded only when they mark it.
+ * Where a reader stands with a page, kept in their own browser only. A page
+ * counts as read once the reader has spent `READ_AFTER_SECONDS` on it with the
+ * tab visible and has scrolled it themselves, or the page fits in the window.
  */
-type Status = "new" | "visited" | "read" | "updated" | "read-updated";
+type Status = "unread" | "read" | "updated";
 
-/** What is stored for each page: the page's hash at the time, and whether it was marked read. */
-interface Entry {
-    h: string;
-    read: boolean;
-}
+/** Seconds a page must be visible before it counts as read. */
+const READ_AFTER_SECONDS = 10;
 
+/** Keys that scroll the page, which count as the reader scrolling. */
+const SCROLL_KEYS = new Set(["ArrowDown", "PageDown", "End", " "]);
+
+/** Each page's entry holds its content hash at the time the reader read it. */
 const STORAGE_PREFIX = "docs-reading:";
 
 const LABELS: Record<Status, { label: string; color: string }> = {
-    new: { label: "Not visited before", color: "gray" },
-    visited: { label: "Visited", color: "gray" },
+    unread: { label: "Not read yet", color: "gray" },
     read: { label: "Read", color: "green" },
-    updated: { label: "Updated since your last visit", color: "orange" },
-    "read-updated": { label: "Updated since you read it", color: "orange" },
+    updated: { label: "Updated since you read it", color: "orange" },
 };
 
-function load(key: string): Entry | null {
+function load(key: string): string | null {
     try {
-        return JSON.parse(localStorage.getItem(key) ?? "null");
+        return localStorage.getItem(key);
     } catch {
         return null;
     }
 }
 
-function save(key: string, entry: Entry) {
+function store(key: string, hash: string | null) {
     try {
-        localStorage.setItem(key, JSON.stringify(entry));
+        if (hash) localStorage.setItem(key, hash);
+        else localStorage.removeItem(key);
     } catch {
         // Storage can be full or disabled; the status then lasts for this visit only.
     }
@@ -50,27 +51,53 @@ export function ReadingStatus({ path, hash }: ReadingStatusProps) {
     const key = STORAGE_PREFIX + path;
     const [status, setStatus] = useState<Status | null>(null);
 
-    // The status shows the page as the reader found it on arrival. A visit then
-    // records the current hash, except on a page marked read, which keeps the
-    // hash it was read at until the reader marks it read again.
     useEffect(() => {
         const saved = load(key);
 
-        if (!saved) setStatus("new");
-        else if (saved.h === hash) setStatus(saved.read ? "read" : "visited");
-        else setStatus(saved.read ? "read-updated" : "updated");
+        setStatus(!saved ? "unread" : saved === hash ? "read" : "updated");
 
-        if (!saved?.read) save(key, { h: hash, read: false });
+        if (saved === hash) return;
+
+        // Wheel, touch and key input rather than the `scroll` event, which an
+        // `#anchor` link also fires when it opens the page part way down.
+        let scrolled = document.documentElement.scrollHeight <= window.innerHeight;
+        let seconds = 0;
+
+        const onInput = (event: Event) => {
+            if (!(event instanceof KeyboardEvent) || SCROLL_KEYS.has(event.key)) scrolled = true;
+        };
+
+        const timer = setInterval(() => {
+            if (document.visibilityState === "visible") seconds++;
+
+            if (seconds >= READ_AFTER_SECONDS && scrolled) {
+                store(key, hash);
+                setStatus("read");
+                stop();
+            }
+        }, 1000);
+
+        const stop = () => {
+            clearInterval(timer);
+            window.removeEventListener("wheel", onInput);
+            window.removeEventListener("touchmove", onInput);
+            window.removeEventListener("keydown", onInput);
+        };
+
+        window.addEventListener("wheel", onInput, { passive: true });
+        window.addEventListener("touchmove", onInput, { passive: true });
+        window.addEventListener("keydown", onInput);
+
+        return stop;
     }, [key, hash]);
 
     // Rendered in the browser only, since the server cannot know the reader's history.
     if (!status) return null;
 
-    const read = status === "read";
-
-    const toggle = () => {
-        save(key, { h: hash, read: !read });
-        setStatus(read ? "visited" : "read");
+    // Marking a page unread does not restart tracking, so it stays unread for this visit.
+    const markUnread = () => {
+        store(key, null);
+        setStatus("unread");
     };
 
     return (
@@ -84,13 +111,15 @@ export function ReadingStatus({ path, hash }: ReadingStatusProps) {
             >
                 {LABELS[status].label}
             </Badge>
-            <Button
-                size="compact-xs"
-                variant="subtle"
-                onClick={toggle}
-            >
-                {read ? "Mark as unread" : "Mark as read"}
-            </Button>
+            {status === "read" && (
+                <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    onClick={markUnread}
+                >
+                    Mark as unread
+                </Button>
+            )}
         </Group>
     );
 }
