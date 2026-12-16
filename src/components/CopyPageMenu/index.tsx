@@ -1,4 +1,4 @@
-import { Button, Loader, Menu, Stack, Text, ThemeIcon } from "@mantine/core";
+import { Button, Loader, Menu, Stack, Text } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import {
     Icon,
@@ -15,6 +15,7 @@ import {
 import { useMemo, useState } from "react";
 import { SETUP_PROMPT } from "~/utils/agents";
 import { trackEvent, trackSetupPromptCopy } from "~/utils/analytics";
+import classes from "./style.module.scss";
 
 const LLM_PREFIXES = {
     chatGpt: "https://chatgpt.com/?hints=search&q=",
@@ -91,8 +92,9 @@ export function CopyPageMenu() {
 
     return (
         <Menu
-            width={280}
+            width={320}
             withinPortal
+            classNames={{ dropdown: classes.dropdown, item: classes.item }}
             trigger="click-hover"
             transitionProps={{
                 transition: "scale-y",
@@ -116,13 +118,10 @@ export function CopyPageMenu() {
             <Menu.Dropdown>
                 <Menu.Item
                     leftSection={
-                        <ThemeIcon variant="light">
-                            <Icon
-                                path={iconCopy}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconCopy}
+                            size="md"
+                        />
                     }
                     onClick={handleCopyMarkdown}
                 >
@@ -143,13 +142,10 @@ export function CopyPageMenu() {
                 </Menu.Item>
                 <Menu.Item
                     leftSection={
-                        <ThemeIcon variant="light">
-                            <Icon
-                                path={iconText}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconText}
+                            size="md"
+                        />
                     }
                     rightSection={
                         <Icon
@@ -176,13 +172,10 @@ export function CopyPageMenu() {
                 </Menu.Item>
                 <Menu.Item
                     leftSection={
-                        <ThemeIcon variant="light">
-                            <Icon
-                                path={iconAI}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconAI}
+                            size="md"
+                        />
                     }
                     onClick={handleCopySetupPrompt}
                     data-cta="docs_page_menu_setup_prompt"
@@ -204,13 +197,10 @@ export function CopyPageMenu() {
                 </Menu.Item>
                 <Menu.Item
                     leftSection={
-                        <ThemeIcon variant="light">
-                            <Icon
-                                path={iconChatGPT}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconChatGPT}
+                            size="md"
+                        />
                     }
                     rightSection={
                         <Icon
@@ -239,13 +229,10 @@ export function CopyPageMenu() {
                 </Menu.Item>
                 <Menu.Item
                     leftSection={
-                        <ThemeIcon variant="light">
-                            <Icon
-                                path={iconClaude}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconClaude}
+                            size="md"
+                        />
                     }
                     rightSection={
                         <Icon

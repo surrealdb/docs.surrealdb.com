@@ -278,16 +278,16 @@ export function SdkTiles() {
                                 <Image
                                     src={scope[`Light${sdk.icon}`]}
                                     alt=""
-                                    w={20}
-                                    h={20}
+                                    w={32}
+                                    h={32}
                                     fit="contain"
                                     darkHidden
                                 />
                                 <Image
                                     src={scope[`Dark${sdk.icon}`]}
                                     alt=""
-                                    w={20}
-                                    h={20}
+                                    w={32}
+                                    h={32}
                                     fit="contain"
                                     lightHidden
                                 />
@@ -317,7 +317,7 @@ export function AgentTiles() {
                         mark={
                             <AgentBrand
                                 agent={agent.id}
-                                size={20}
+                                size={32}
                             />
                         }
                     />
@@ -329,8 +329,8 @@ export function AgentTiles() {
                         <Image
                             src={pictoMCP}
                             alt=""
-                            w={20}
-                            h={20}
+                            w={32}
+                            h={32}
                             fit="contain"
                         />
                     }

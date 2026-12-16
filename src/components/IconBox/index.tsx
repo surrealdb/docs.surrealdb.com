@@ -149,7 +149,7 @@ export function IconBox({
                     mt="sm"
                     fz="sm"
                     className={classes.description}
-                    data-indented={tile || undefined}
+                    data-indented={(tile && Boolean(resolvedLightSrc)) || undefined}
                 >
                     {description}
                 </Text>

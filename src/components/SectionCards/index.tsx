@@ -33,6 +33,15 @@ function pictoSource(name: string | undefined): string | undefined {
     return name ? (getIconScope()[name] ?? name) : undefined;
 }
 
+/**
+ * Whether a card's icon is a picto, which is drawn as a glyph on a square of the
+ * product colour. A language or brand logo keeps its own colours instead: as a
+ * one-colour mask it would come out as a blank square.
+ */
+function isPicto(card: HubCard): boolean {
+    return card.picto?.startsWith("@ui/picto") ?? false;
+}
+
 function iconOf(card: HubCard): { light: string; dark: string } | string | undefined {
     const light = pictoSource(card.picto);
     const dark = pictoSource(card.pictoDark);
@@ -67,7 +76,7 @@ export function SectionCards({ paths, pages, columns, children }: SectionCardsPr
                     description={card.description}
                     href={docsHref(card.path)}
                     icon={iconOf(card)}
-                    tile
+                    tile={isPicto(card)}
                 />
             ))}
             {children}
