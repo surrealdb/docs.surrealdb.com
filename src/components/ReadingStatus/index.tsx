@@ -1,5 +1,6 @@
 import { Badge, Button, Group } from "@mantine/core";
 import { useEffect, useState } from "react";
+import { readHash, setReadHash } from "~/utils/reading";
 
 /**
  * Where a reader stands with a page, kept in their own browser only. A page
@@ -14,45 +15,24 @@ const READ_AFTER_SECONDS = 10;
 /** Keys that scroll the page, which count as the reader scrolling. */
 const SCROLL_KEYS = new Set(["ArrowDown", "PageDown", "End", " "]);
 
-/** Each page's entry holds its content hash at the time the reader read it. */
-const STORAGE_PREFIX = "docs-reading:";
-
 const LABELS: Record<Status, { label: string; color: string }> = {
     unread: { label: "Not read yet", color: "gray" },
     read: { label: "Read", color: "green" },
     updated: { label: "Updated since you read it", color: "orange" },
 };
 
-function load(key: string): string | null {
-    try {
-        return localStorage.getItem(key);
-    } catch {
-        return null;
-    }
-}
-
-function store(key: string, hash: string | null) {
-    try {
-        if (hash) localStorage.setItem(key, hash);
-        else localStorage.removeItem(key);
-    } catch {
-        // Storage can be full or disabled; the status then lasts for this visit only.
-    }
-}
-
 export interface ReadingStatusProps {
-    /** The page's source file, relative to `src/content`, which keys its entry. */
+    /** The page's URL path without `/docs`, which keys its entry. */
     path: string;
     /** The page's current content hash. */
     hash: string;
 }
 
 export function ReadingStatus({ path, hash }: ReadingStatusProps) {
-    const key = STORAGE_PREFIX + path;
     const [status, setStatus] = useState<Status | null>(null);
 
     useEffect(() => {
-        const saved = load(key);
+        const saved = readHash(path);
 
         setStatus(!saved ? "unread" : saved === hash ? "read" : "updated");
 
@@ -71,7 +51,7 @@ export function ReadingStatus({ path, hash }: ReadingStatusProps) {
             if (document.visibilityState === "visible") seconds++;
 
             if (seconds >= READ_AFTER_SECONDS && scrolled) {
-                store(key, hash);
+                setReadHash(path, hash);
                 setStatus("read");
                 stop();
             }
@@ -89,14 +69,14 @@ export function ReadingStatus({ path, hash }: ReadingStatusProps) {
         window.addEventListener("keydown", onInput);
 
         return stop;
-    }, [key, hash]);
+    }, [path, hash]);
 
     // Rendered in the browser only, since the server cannot know the reader's history.
     if (!status) return null;
 
     // Marking a page unread does not restart tracking, so it stays unread for this visit.
     const markUnread = () => {
-        store(key, null);
+        setReadHash(path, null);
         setStatus("unread");
     };
 

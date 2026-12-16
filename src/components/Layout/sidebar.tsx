@@ -19,6 +19,7 @@ import {
     type NavLink as NavLinkItem,
     type NavSection,
 } from "~/utils/navigation";
+import { useReadHash } from "~/utils/reading";
 import { RailHeading, RailModel, RailOverview } from "./rail";
 import classes from "./style.module.scss";
 
@@ -129,6 +130,29 @@ export function SidebarSectionHeading({
     );
 }
 
+/**
+ * A dot on a link to a page that changed since the reader read it. Pages the
+ * reader has not read get none, so the dots stay rare enough to notice.
+ */
+function UpdatedDot({ link }: { link: NavLinkItem }) {
+    const readAt = useReadHash(link.path);
+
+    if (!link.hash || !readAt || readAt === link.hash) return null;
+
+    return (
+        <Box
+            component="span"
+            role="img"
+            aria-label="Updated since you read it"
+            title="Updated since you read it"
+            w={6}
+            h={6}
+            bg="orange"
+            bdrs="50%"
+        />
+    );
+}
+
 function normalize(href: string) {
     return href.replace(/\/$/, "");
 }
@@ -180,6 +204,7 @@ function SidebarNavBranch({
                     className={classes.sidebarNavLink}
                     label={link.title}
                     href={docsHref(link.path)}
+                    rightSection={<UpdatedDot link={link} />}
                     aria-current={active ? "page" : undefined}
                     active={active}
                     flex={1}
@@ -239,6 +264,7 @@ function SidebarNavLink({ link }: { link: NavLinkItem }) {
             className={classes.sidebarNavLink}
             label={link.title}
             href={docsHref(link.path)}
+            rightSection={<UpdatedDot link={link} />}
             aria-current={active ? "page" : undefined}
             active={active}
         />

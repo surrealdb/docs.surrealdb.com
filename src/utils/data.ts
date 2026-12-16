@@ -20,6 +20,7 @@ import {
     sectionOfHub,
     soloCollectionOf,
 } from "./navigation";
+import { withGroupHashes, withSectionHashes } from "./page-hashes";
 import { type AdjacentPages, adjacentPages } from "./page-sequence";
 import { categoryTrail, documentTitle } from "./page-title";
 import type { ProductId } from "./product";
@@ -188,15 +189,15 @@ export function resolveDataFromCollection<K extends keyof CollectionMap>(
     return {
         content,
         headings,
-        navigation,
+        navigation: withSectionHashes(navigation),
         startNavigation: {
-            surrealdb: withoutSectionHubs(buildNavigation("index", "")),
-            "agent-memory": withoutSectionHubs(
-                buildNavigation("agent-memory/index", "agent-memory"),
+            surrealdb: withSectionHashes(withoutSectionHubs(buildNavigation("index", ""))),
+            "agent-memory": withSectionHashes(
+                withoutSectionHubs(buildNavigation("agent-memory/index", "agent-memory")),
             ),
         },
         adjacent: adjacentPages(context.urlPathname, navigation),
-        sectionNavigation,
+        sectionNavigation: sectionNavigation && withGroupHashes(sectionNavigation),
         hub: sectionHubOf(context.urlPathname),
         folders: folderCardsIn(entry.content),
         contentPath,
