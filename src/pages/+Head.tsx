@@ -3,10 +3,9 @@
 import "~/assets/styles/layers.scss";
 import "@mantine/core/styles.layer.css";
 import "@mantine/spotlight/styles.layer.css";
-import "@surrealdb/ui/styles.css";
 import "@surrealdb/ui/fonts.css";
+import "@surrealdb/ui/styles.css";
 import "~/assets/styles/global.scss";
-import "~/assets/styles/override.scss";
 
 import { ColorSchemeScript } from "@mantine/core";
 import { usePageContext } from "vike-react/usePageContext";
