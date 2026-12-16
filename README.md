@@ -135,8 +135,9 @@ These write files that are committed, so run them and commit the result with the
 
 | Command | What it does |
 | --- | --- |
-| `bun run diagrams:render [name]` | Draw a figure from `scripts/diagrams/figures` as light and dark WebP files. |
+| `bun run diagrams:render [name]` | Draw a figure from `scripts/diagrams/figures` as light and dark WebP files. Figures designed by hand are not redrawn. |
 | `bun run diagrams:check` | List the figures whose page sections changed since they were drawn. Use `--accept <name>` when a figure still matches. |
+| `bun run diagrams:import <name> <light.webp> <dark.webp>` | Add a figure designed by hand, such as a frame exported from Figma. It writes the pair to `src/assets/img/diagrams` with provenance and records the figure in the manifest, so `diagrams:check` still watches the pages that show it. |
 | `bun run diagrams:share` | Copy the figures listed in `scripts/diagrams/shared.json` to `public/diagrams`, where SurrealDB University lessons link to them. `diagrams:render` does this as well. |
 | `bun run screenshots:check` | List the Studio screenshots whose interface has changed, from a local clone of surrealdb/studio. |
 | `bun run screenshots:capture` | Take the scripted Studio screenshots again. |

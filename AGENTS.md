@@ -1569,7 +1569,7 @@ so open each of them afterwards.
 
 ## Diagrams
 
-Explanatory diagrams are drawn in TypeScript, not by hand. Each one is a figure in `scripts/diagrams/figures/*.ts`, built from the shared theme and SVG helpers in `scripts/diagrams/lib.ts`, and `bun run diagrams:render [name]` turns it into a light and dark WebP pair in `src/assets/img/diagrams/`. A page shows a figure with the usual pair:
+Explanatory diagrams come in two kinds. A figure designed by hand, in the Figma file `mcdcK62LxTlRHgolqxqLhf`, is exported as a light and dark WebP pair and added with `bun run diagrams:import NAME light.webp dark.webp --figma FILE LIGHT_NODE DARK_NODE`; its manifest entry has a `design` in place of a `figure` and no file in `scripts/diagrams/figures` draws it, so `diagrams:render` never overwrites it. A figure drawn by code is a figure in `scripts/diagrams/figures/*.ts`, built from the shared theme and SVG helpers in `scripts/diagrams/lib.ts`, and `bun run diagrams:render [name]` turns it into a light and dark WebP pair in `src/assets/img/diagrams/`. A page shows a figure with the usual pair:
 
 ```mdx
 <img src="~/assets/img/diagrams/light/NAME-light.webp" darkSrc="~/assets/img/diagrams/NAME.webp" alt="..." />
@@ -1583,11 +1583,11 @@ Skip minor integration pages, such as the AI framework and data tooling pages un
 
 ### Keeping figures accurate
 
-Every figure file exports `verified`, which says what its figures were checked against and when: a release, a source commit, or the page's own example. A figure can override it with its own `verified`. `bun run diagrams:render` records each figure in `scripts/diagrams/manifest.json`, with a fingerprint of every page section that shows it, and also writes the same provenance into each WebP as XMP.
+Every figure file exports `verified`, and the manifest entry of a designed figure carries the same record. It says what its figures were checked against and when: a release, a source commit, or the page's own example. A figure can override it with its own `verified`. `bun run diagrams:render` and `bun run diagrams:import` record each figure in `scripts/diagrams/manifest.json`, with a fingerprint of every page section that shows it, and also writes the same provenance into each WebP as XMP.
 
 `bun run diagrams:check` compares the sections as they are now with the fingerprints in the manifest, and lists every figure whose section has changed, every figure added to or removed from a page, and every figure with no `verified` record. The check cannot tell whether a figure is now wrong, only that the text it was drawn to match is different, so the next step is to look:
 
-- If the figure no longer matches, fix the figure file, update its `verified`, and render it again.
+- If the figure no longer matches, fix the figure file, update its `verified`, and render it again. A designed figure has no file to fix: ask the designer to change the frame, export it again, and run `diagrams:import NAME light.webp dark.webp`, which keeps its recorded design and `verified` record.
 - If it still matches, run `bun run diagrams:check --accept NAME` to record the current sections.
 
 Run the check before finishing any task that changed content, as the commands at the top of this file say. Also run it after a release, alongside reading the `verified` records: a change to the code a figure depends on, such as a SurrealDB default or an Agent Memory threshold, does not change any page, so the check cannot see it, and the `verified` record says which release or source to check again.
