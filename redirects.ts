@@ -1344,6 +1344,11 @@ function stutteringPathRedirects(): Redirect[] {
 function shortPageFoldRedirects(): Redirect[] {
     return [
         {
+            source: "/learn/schema-management/events-and-triggers/reactive-patterns",
+            destination: "/docs/learn/schema-management/events-and-triggers/automatic-behaviour",
+            statusCode: 301,
+        },
+        {
             source: "/explore/tutorials/demos/blink",
             destination: "/learn/tutorials/demos/overview#blink-note-taking-app",
             statusCode: 301,

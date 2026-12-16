@@ -785,6 +785,10 @@ thing, not when it passes a word count.
 
 **A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
 
+**Do not describe the docs themselves.** A page states its subject and does not talk about its own structure or the material around it: "This page covers…", "This section explains…", "The pages here…", "The reference has the full syntax", "Pick a demo from the sidebar", "The rest of this guide…", "the pages do not repeat this". Most readers skim or arrive from a search result, and a sentence about the page is one they have to read before reaching the content. Say the thing itself, and put a fact that holds for a whole section once, on its hub, as a plain statement. A link to the reference page for a statement goes on the first mention of that statement, so it needs no sentence of its own.
+
+The exception is a page that assumes the reader is sitting down to learn, which in practice means the walkthroughs under `learn/tutorials/walkthroughs`, and the courses and other step-by-step guides that are read in order. There, "the rest of this guide", "in the next step" and "when you finish, you will have…" orient the reader in a sequence. Pointing at a specific example ("the query below", "the example above") is a reference to the material, not a description of the docs, and stays.
+
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
 "Python quickstart" against "Python SDK", "Authenticating surreal cloud" against
