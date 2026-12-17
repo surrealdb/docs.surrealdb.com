@@ -1360,6 +1360,16 @@ function stutteringPathRedirects(): Redirect[] {
 function shortPageFoldRedirects(): Redirect[] {
     return [
         {
+            source: "/learn/data-models/graph/creating-relations",
+            destination: "/docs/learn/data-models/graph/creating-and-traversing-relations",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/graph/graph-traversal",
+            destination: "/docs/learn/data-models/graph/creating-and-traversing-relations",
+            statusCode: 301,
+        },
+        {
             source: "/learn/data-models/document/nested-objects-and-arrays",
             destination: "/docs/learn/data-models/document/overview#nested-objects-and-arrays",
             statusCode: 301,

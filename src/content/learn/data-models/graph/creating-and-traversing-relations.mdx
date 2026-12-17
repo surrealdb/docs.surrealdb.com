@@ -1,0 +1,965 @@
+---
+position: 2
+title: Creating and traversing relations
+description: Create graph edges with RELATE and store data on them, follow them forwards and backwards with the arrow syntax, filter a traversal by edge table and edge fields, define relation tables, and debug paths in SurrealDB Studio.
+---
+
+# Creating and traversing relations
+
+Nodes in a SurrealDB graph are records in ordinary tables, such as users, posts or companies. Edges are records in tables of their own, created with [`RELATE`](/docs/reference/query-language/statements/relate), and a query follows them with the `->` and `<-` arrow syntax. This page covers both halves, from creating a single edge to filters that choose which edges a query follows.
+
+## Creating nodes and edge records
+
+SurrealDB uses `RELATE` to form the usual graph triple: subject → predicate → object.
+
+Using `RELATE`, you can model primary relationships from something like an e-commerce flow: wish list, cart, order, and review. These become your edge tables.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+RELATE person:billy->wishlist->product:01HGAR7A0R9BETTCMATM6SSXPT;
+RELATE person:vanessa->cart->product:01GXRS3FZG8Y8SDBNHMC14N25X;
+RELATE person:loki->order->product:tesseract;
+RELATE person:u1cczojntb5kvos2ugue->review->product:8g8ftj1mblza2vikm680;
+```
+
+Here, existing record IDs from the `person` and `product` tables are used. The edge tables sit between them and are created by these `RELATE` statements.
+
+After you run `RELATE`, edge records gain two standard fields: `in` and `out`. The `in` field holds the ID of the record on the left side of the statement, and `out` the ID on the right. The triple can also be read as:
+
+- `in -> id -> out`
+
+where the first node is `in`, the edge is the record’s `id`, and the second node is `out`.
+
+## Adding data to edge tables with `SET` and `CONTENT`
+
+Unlike in graph-only databases, **edges in SurrealDB are tables**, so you can store fields on them like any other record.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+RELATE person:j151lkm3k1dytd53y0i5->wishlist->product:r5pgmgjmr57kjvm2j1g1
+  SET time.created_at = time::now();
+
+CREATE product:crystal_cave SET name = "The Crystal Cave", price = 5;
+CREATE person:brian SET address = "555 Brian Street";
+RELATE person:brian->order-> product:crystal_cave
+  SET quantity = 2;
+```
+
+You can both create an `order` relationship and query through it to pull data from `product` and `person`:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+  { 
+    price: 10, 
+    product_name: 'The Crystal Cave', 
+    quantity: 2, 
+    shipping_address: '555 Brian Street' 
+  }
+]'''
+
+*/
+-- Setup from the example above
+CREATE product:crystal_cave SET name = "The Crystal Cave", price = 5;
+CREATE person:brian SET address = "555 Brian Street";
+RELATE person:brian->order-> product:crystal_cave
+  SET quantity = 2;
+
+SELECT 
+    quantity, 
+    out.name AS product_name,
+    out.price * quantity AS price,
+    in.address AS shipping_address
+FROM order;
+```
+
+```surql title="Output"
+[
+  { 
+    price: 10, 
+    product_name: 'The Crystal Cave', 
+    quantity: 2, 
+    shipping_address: '555 Brian Street' 
+  }
+]
+```
+
+That shows how to read fields on the edge table directly.
+
+## Creating a graph relation with metadata on the edge
+
+This pattern is like the examples above, except the `user` record does not keep a `comments` field. A `wrote` edge connects user and comment, and **the edge record** stores context (location, device, mood):
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+LET $new_user = CREATE ONLY user SET name = "User McUserson";
+LET $new_comment = CREATE ONLY comment SET 
+    text = "I learned something new!", 
+    created_at = time::now();
+
+RELATE $new_user->wrote->$new_comment SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+```
+
+## Basic forward and reverse traversals
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE users:alice;
+CREATE post:helloworld SET title = "Hello, world!";
+RELATE users:alice->wrote->post:helloworld;
+
+SELECT ->wrote->post.* AS userPosts
+  FROM users:alice;
+```
+
+- `FROM users:alice` starts at that node.
+- `->wrote->post.*` follows the `wrote` edge to posts and returns full post records as `userPosts`.
+
+Traverse in the reverse direction (for example, from a post to its authors):
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE users:alice;
+CREATE post:helloworld SET title = "Hello, world!";
+RELATE users:alice->wrote->post:helloworld;
+
+SELECT <-wrote<-users AS authors
+  FROM post:helloworld;
+```
+
+`<-wrote<-users` means “follow any `wrote` edge **into** this post from a `users` record”.
+
+The `wrote` edge is a record of its own, with `in` and `out` fields that hold the two ends, so the same edge serves both directions:
+
+<img src="~/assets/img/diagrams/light/graph-edge-record-light.webp" darkSrc="~/assets/img/diagrams/graph-edge-record.webp" alt="users:alice on the left and post:helloworld on the right, joined through an edge record wrote:8x2k whose in field is users:alice and whose out field is post:helloworld. Below, SELECT ->wrote->post FROM users:alice walks the edge from left to right, and SELECT <-wrote<-users FROM post:helloworld walks the same edge from right to left." />
+
+### A single related record as a value
+
+A traversal always returns an array, even when a record has only one edge of that kind. When there is only ever one, take the first element, either of the traversal or of the field read through it:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		all_names: ['visa'],
+		also_name: 'visa',
+		name: 'visa'
+	}
+]'''
+
+*/
+CREATE user:1;
+CREATE card:1 SET name = 'visa';
+RELATE user:1->has_card->card:1;
+
+SELECT
+	->has_card->card.name AS all_names,
+	(->has_card->card.name)[0] AS name,
+	->has_card->card[0].name AS also_name
+FROM user:1;
+```
+
+```surql title="Output"
+[
+	{
+		all_names: ['visa'],
+		also_name: 'visa',
+		name: 'visa'
+	}
+]
+```
+
+Taking `[0]` assumes there is only one. If a user has a second card, `[0]` returns one of the two and the other is ignored without an error. To make the query fail instead, select from the traversal with [`ONLY`](/docs/reference/query-language/statements/select#the-only-clause), which returns a single value and returns an error if the traversal holds more than one:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		name: 'visa'
+	}
+]'''
+
+*/
+-- Setup from the example above
+CREATE user:1;
+CREATE card:1 SET name = 'visa';
+RELATE user:1->has_card->card:1;
+
+SELECT (SELECT VALUE name FROM ONLY ->has_card->card) AS name FROM user:1;
+```
+
+```surql title="Output"
+[
+	{
+		name: 'visa'
+	}
+]
+```
+
+After a second card is related to the same user, the same query returns an error:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = true
+
+*/
+CREATE card:2 SET name = 'amex';
+RELATE user:1->has_card->card:2;
+
+SELECT (SELECT VALUE name FROM ONLY ->has_card->card) AS name FROM user:1;
+```
+
+```surql title="Error output"
+'Expected a single result output when using the ONLY keyword'
+```
+
+A user with no card gets `NONE` rather than an error. [`SPLIT`](/docs/reference/query-language/statements/select#the-split-clause) does not help here: it does not split the array that a traversal returns, and on a stored array it returns one result per element rather than an error.
+
+To prevent a second card instead of detecting it, add a [`UNIQUE` index](/docs/reference/query-language/statements/define/indexes#unique-index) on the edge's `in` field, so that a user cannot have a second `has_card` edge.
+
+## Chaining paths
+
+From comments, find authors and then all of their comments:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE user:mcuserson, comment:one, comment:two;
+RELATE user:mcuserson->wrote->[comment:one, comment:two];
+
+SELECT <-wrote<-user->wrote->comment FROM comment;
+```
+
+## Traverse directly from a record id
+
+Traversal can start at one or more record IDs **without** wrapping everything in `SELECT`:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE ONLY user:mcuserson SET name = "User McUserson";
+CREATE ONLY comment:one SET 
+    text = "I learned something new!", 
+    created_at = time::now();
+CREATE ONLY cat:pumpkin SET name = "Pumpkin";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+RELATE user:mcuserson->likes->cat:pumpkin;
+```
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[user:mcuserson]"
+
+[[test.results]]
+value = "[cat:pumpkin]"
+
+*/
+-- Setup from the example above
+CREATE ONLY user:mcuserson SET name = "User McUserson";
+CREATE ONLY comment:one SET text = "I learned something new!";
+CREATE ONLY cat:pumpkin SET name = "Pumpkin";
+RELATE user:mcuserson->wrote->comment:one;
+RELATE user:mcuserson->likes->cat:pumpkin;
+
+-- Equivalent to:
+-- SELECT VALUE <-wrote<-user FROM ONLY comment:one;
+comment:one<-wrote<-user;
+//- [user:mcuserson]
+
+-- Equivalent to:
+-- SELECT VALUE ->likes->cat FROM ONLY user:mcuserson;
+user:mcuserson->likes->cat;
+//- [cat:pumpkin]
+```
+
+To include fields when starting from an id, use destructuring:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+CREATE ONLY user:mcuserson SET name = "User McUserson";
+CREATE ONLY cat:pumpkin SET name = "Pumpkin";
+RELATE user:mcuserson->likes->cat:pumpkin;
+
+-- Equivalent to:
+-- SELECT name, ->likes->cat AS cats FROM ONLY user:mcuserson;
+user:mcuserson.{ name, cats: ->likes->cat };
+```
+
+## Filtering a traversal
+
+An arrow itself is already a filter on the edge table. For example, `->wrote->comment` follows only `wrote` edges and leaves every other kind alone. Two further filters sit alongside it - one on the edge's own fields, and one on how many edge tables to follow at once.
+
+These examples use a user with two outgoing edges, one of which carries fields:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE user:mcuserson SET name = "User McUserson";
+CREATE comment:one SET text = "I learned something new!";
+CREATE cat:pumpkin SET name = "Pumpkin";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+RELATE user:mcuserson->likes->cat:pumpkin;
+```
+
+A condition in parentheses applies to the edge, and only the edges that pass it are followed:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[comment:one]"
+
+*/
+-- Setup from the example above
+CREATE user:mcuserson SET name = "User McUserson";
+CREATE comment:one SET text = "I learned something new!";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+SELECT VALUE ->(wrote WHERE location = "Arizona")->comment FROM ONLY user:mcuserson;
+```
+
+```surql title="Output"
+[comment:one]
+```
+
+The fields named in the condition are the edge's own, so a condition nothing matches ends the walk there:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[]"
+
+*/
+-- Setup from the example above
+CREATE user:mcuserson SET name = "User McUserson";
+CREATE comment:one SET text = "I learned something new!";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+SELECT VALUE ->(wrote WHERE location = "Oregon")->comment FROM ONLY user:mcuserson;
+```
+
+```surql title="Output"
+[]
+```
+
+Square brackets look and act similar but are a different mechanism. `[WHERE ...]` is the generic [array filter](/docs/reference/query-language/language-primitives/data-types/arrays#filtering-and-mapping-with-array-functions), so `->wrote[WHERE location = "Arizona"]->comment` walks every `wrote` edge and then filters the array that comes back. Inside the parentheses the condition is part of the path instead, and becomes the edge scan's own predicate, so edges that fail it are never followed. Both return the same records, and [`EXPLAIN`](/docs/reference/query-language/statements/explain) shows the difference: the parenthesised form carries a `predicate` on the scan, the bracketed one carries none. On a record with a few edges the difference does not matter, while on one with thousands, only the first stays fast.
+
+To follow edges to one specific record, name its ID in the condition on the target table. A record ID straight after the arrow, as in `->follows->user:janet`, is a parse error:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[user:janet]"
+
+*/
+CREATE user:ann, user:janet, user:bob;
+RELATE user:ann->follows->[user:janet, user:bob];
+
+SELECT VALUE ->follows->(user WHERE id = user:janet) FROM ONLY user:ann;
+```
+
+```surql title="Output"
+[user:janet]
+```
+
+A [range](/docs/reference/query-language/statements/relate#ranges-inside-graph-queries) with the same start and end, `->follows->user:janet..=janet`, gives the same result.
+
+To ask only whether the edge exists, compare the traversal with the ID instead:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "true"
+
+*/
+-- Setup from the example above
+CREATE user:ann, user:janet, user:bob;
+RELATE user:ann->follows->[user:janet, user:bob];
+
+SELECT VALUE ->follows->user CONTAINS user:janet FROM ONLY user:ann;
+```
+
+```surql title="Output"
+true
+```
+
+Naming several edge tables walks all of them at once, and `?` stands for any table:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[comment:one, cat:pumpkin]"
+
+*/
+-- Setup from the example above
+CREATE user:mcuserson SET name = "User McUserson";
+CREATE comment:one SET text = "I learned something new!";
+CREATE cat:pumpkin SET name = "Pumpkin";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+RELATE user:mcuserson->likes->cat:pumpkin;
+
+SELECT VALUE ->(wrote, likes)->? FROM ONLY user:mcuserson;
+```
+
+```surql title="Output"
+[comment:one, cat:pumpkin]
+```
+
+`->?->?` therefore follows every edge leaving a record, whatever its type. Where the edges on a record are not known in advance, reading the table name off each one gives the kinds of relationship it actually has:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['likes', 'wrote']"
+
+*/
+-- Setup from the example above
+CREATE user:mcuserson SET name = "User McUserson";
+CREATE comment:one SET text = "I learned something new!";
+CREATE cat:pumpkin SET name = "Pumpkin";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+RELATE user:mcuserson->likes->cat:pumpkin;
+
+SELECT VALUE array::distinct(->?.map(|$e| $e.id.tb())) FROM ONLY user:mcuserson;
+```
+
+```surql title="Output"
+['likes', 'wrote']
+```
+
+An edge is a record like any other, so the same question can be asked from the edge table instead, with `in` and `out` naming the two ends:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		mood: 'happy',
+		out: comment:one
+	}
+]'''
+
+*/
+-- Setup from the example above
+CREATE user:mcuserson SET name = "User McUserson";
+CREATE comment:one SET text = "I learned something new!";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+SELECT out, mood FROM wrote WHERE location = "Arizona";
+```
+
+```surql title="Output"
+[
+	{
+		mood: 'happy',
+		out: comment:one
+	}
+]
+```
+
+Both forms reach the same edges. The arrow suits a walk that carries on to the records at the far end, and the table form suits a question about the edges themselves.
+
+### Records with no edges
+
+A traversal that finds no edges returns an empty array, and an empty array is falsy, so `!` in front of a path selects the records that have no edge in that direction. In a tree where each record points to its parent with a `child_of` edge, the roots are the records with no outgoing `child_of`, and the leaves are the records with no incoming one:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[thing:a]"
+
+[[test.results]]
+value = "[thing:d]"
+
+*/
+CREATE thing:a, thing:b, thing:c, thing:d;
+RELATE thing:b->child_of->thing:a;
+RELATE thing:c->child_of->thing:a;
+RELATE thing:d->child_of->thing:b;
+RELATE thing:d->child_of->thing:c;
+
+-- Roots: no parent
+SELECT VALUE id FROM thing WHERE !->child_of;
+//- [thing:a]
+
+-- Leaves: no children
+SELECT VALUE id FROM thing WHERE !<-child_of;
+//- [thing:d]
+```
+
+Each record checks only its own edges, so the query does not need to collect the ids of every child first.
+
+## Define a table as a relation for type safety and SurrealDB Studio
+
+Defining a table as `TYPE RELATION` restricts it to valid graph edges between records.
+
+Adding `TYPE RELATION` to [`DEFINE TABLE`](/docs/reference/query-language/statements/define/table) is enough to enforce that behaviour.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE likes TYPE RELATION;
+```
+
+Constraining `in` and `out` record types ensures only intended record types can be linked:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE likes TYPE RELATION IN person OUT blog_post | book;
+```
+
+Strict relation definitions also feed [SurrealDB Studio](/docs/reference/studio)’s Designer view.
+
+Create some data and relate it:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE person:one, book:one, blog_post:one;
+RELATE person:one->likes->book:one;
+RELATE person:one->likes->blog_post:one;
+```
+
+Before the table is defined as a relation, SurrealDB Studio only sees schemaless tables:
+
+![SurrealDB Studio designer view showing four schemaless tables without a specified connection between them.](~/assets/img/surrealdb/models/schema1.png)
+
+Defining the table as a `TYPE RELATION` clarifies that `likes` is a graph table:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE likes TYPE RELATION;
+CREATE person:one, book:one, blog_post:one;
+RELATE person:one->likes->book:one;
+RELATE person:one->likes->blog_post:one;
+```
+
+![SurrealDB Studio designer view showing three schemaless tables together with a likes table that has been defined as a relation.](~/assets/img/surrealdb/models/schema2.png)
+
+With `IN` and `OUT` specified, Designer can show the full relation:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE likes 
+	TYPE RELATION
+	IN person 
+	OUT blog_post | book;
+CREATE person:one, book:one, blog_post:one;
+RELATE person:one->likes->book:one;
+RELATE person:one->likes->blog_post:one;
+```
+
+![SurrealDB Studio designer view showing four schemafull tables: three regular tables and one relation table linking them.](~/assets/img/surrealdb/models/schema3.png)
+
+## Using SurrealDB Studio Explorer to debug paths
+
+SurrealDB Studio’s [Explorer view](/docs/reference/studio) lets you step through records and relations one hop at a time, useful for building intuition for queries like `SELECT ->wrote->comment FROM user`.
+
+Example setup with two outgoing edges:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE user:mcuserson SET name = "User McUserson";
+CREATE comment:one SET 
+    text = "I learned something new!", 
+    created_at = time::now();
+CREATE cat:pumpkin SET name = "Pumpkin";
+
+RELATE user:mcuserson->wrote->comment:one SET
+	location = "Arizona",
+	os = "Windows 11",
+	mood = "happy";
+
+RELATE user:mcuserson->likes->cat:pumpkin;
+```
+
+Walkthrough:
+
+* Open `user`, then `user:mcuserson`.
+* Open the **Relations** tab (outgoing `->`).
+* Follow `wrote` into its edge record, then `comment` to the comment record, matching `->wrote->comment`.
+
+Working backward in the Explorer is a good way to assemble a path while learning the syntax.
+
+## See also
+
+* [Idioms: recursive paths](/docs/reference/query-language/language-primitives/idioms#recursive-paths)
