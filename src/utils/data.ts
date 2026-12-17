@@ -3,6 +3,7 @@ import type { PageContext } from "vike/types";
 import { type CollectionMap, getCollection, getCollectionEntry } from "vike-content-collection";
 import { useConfig } from "vike-react/useConfig";
 import { COLLECTION_ROUTES, folderCardsIn, sectionHubOf } from "./collections";
+import { contentHash } from "./content-hash";
 import { lastModifiedFor } from "./last-modified";
 import { type DocHeading, resolveMarkdown } from "./markdown";
 import { BASE_URL, type BreadcrumbItem, metaDescription } from "./meta";
@@ -19,6 +20,7 @@ import {
     sectionOfHub,
     soloCollectionOf,
 } from "./navigation";
+import { withGroupHashes, withSectionHashes } from "./page-hashes";
 import { type AdjacentPages, adjacentPages } from "./page-sequence";
 import { categoryTrail, documentTitle } from "./page-title";
 import type { ProductId } from "./product";
@@ -54,6 +56,8 @@ export interface PageData {
     description: string;
     /** When the page's source last changed, as an ISO 8601 date, if known. */
     lastModified?: string;
+    /** A fingerprint of the page's text, which the reading tracker compares across visits. */
+    contentHash?: string;
     /** University lessons and blog posts on the same subject, if any. */
     related: RelatedItem[];
 }
@@ -185,15 +189,15 @@ export function resolveDataFromCollection<K extends keyof CollectionMap>(
     return {
         content,
         headings,
-        navigation,
+        navigation: withSectionHashes(navigation),
         startNavigation: {
-            surrealdb: withoutSectionHubs(buildNavigation("index", "")),
-            "agent-memory": withoutSectionHubs(
-                buildNavigation("agent-memory/index", "agent-memory"),
+            surrealdb: withSectionHashes(withoutSectionHubs(buildNavigation("index", ""))),
+            "agent-memory": withSectionHashes(
+                withoutSectionHubs(buildNavigation("agent-memory/index", "agent-memory")),
             ),
         },
         adjacent: adjacentPages(context.urlPathname, navigation),
-        sectionNavigation,
+        sectionNavigation: sectionNavigation && withGroupHashes(sectionNavigation),
         hub: sectionHubOf(context.urlPathname),
         folders: folderCardsIn(entry.content),
         contentPath,
@@ -202,6 +206,7 @@ export function resolveDataFromCollection<K extends keyof CollectionMap>(
         title: entry.metadata.title ?? "",
         description: description ?? "",
         lastModified: lastModifiedFor(context.urlPathname),
+        contentHash: contentHash(entry.content),
         related: getRelated(
             [DOCS_BASE, ...prefixSegments, ...path.split("/")].filter(Boolean).join("/"),
         ),

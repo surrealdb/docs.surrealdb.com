@@ -19,6 +19,7 @@ import {
     type NavLink as NavLinkItem,
     type NavSection,
 } from "~/utils/navigation";
+import { useReadHash } from "~/utils/reading";
 import { RailHeading, RailModel, RailOverview } from "./rail";
 import classes from "./style.module.scss";
 
@@ -129,6 +130,29 @@ export function SidebarSectionHeading({
     );
 }
 
+/**
+ * A dot on a link to a page that changed since the reader read it. Pages the
+ * reader has not read get none, so the dots stay rare enough to notice.
+ */
+function UpdatedDot({ link }: { link: NavLinkItem }) {
+    const readAt = useReadHash(link.path);
+
+    if (!link.hash || !readAt || readAt === link.hash) return null;
+
+    return (
+        <Box
+            component="span"
+            role="img"
+            aria-label="Updated since you read it"
+            title="Updated since you read it"
+            w={6}
+            h={6}
+            bg="orange"
+            bdrs="50%"
+        />
+    );
+}
+
 function normalize(href: string) {
     return href.replace(/\/$/, "");
 }
@@ -180,6 +204,7 @@ function SidebarNavBranch({
                     className={classes.sidebarNavLink}
                     label={link.title}
                     href={docsHref(link.path)}
+                    rightSection={<UpdatedDot link={link} />}
                     aria-current={active ? "page" : undefined}
                     active={active}
                     flex={1}
@@ -239,6 +264,7 @@ function SidebarNavLink({ link }: { link: NavLinkItem }) {
             className={classes.sidebarNavLink}
             label={link.title}
             href={docsHref(link.path)}
+            rightSection={<UpdatedDot link={link} />}
             aria-current={active ? "page" : undefined}
             active={active}
         />
@@ -258,6 +284,7 @@ export function SidebarSection({ section }: { section: NavSection }) {
             <SidebarSectionHeading
                 href={target ? docsHref(target.path) : undefined}
                 active={landing ? normalize(urlPathname) === normalize(landing.path) : false}
+                trailing={landing && <UpdatedDot link={landing} />}
             >
                 {section.title}
             </SidebarSectionHeading>
@@ -310,6 +337,8 @@ interface SidebarDisclosureProps {
     start?: boolean;
     /** Sets it as a part of a group, with a smaller heading and no rail. */
     small?: boolean;
+    /** The page the heading is, when it has no row of its own, for its updated dot. */
+    landing?: NavLinkItem;
     children: React.ReactNode;
 }
 
@@ -327,6 +356,7 @@ function SidebarDisclosure({
     current,
     start = false,
     small = false,
+    landing,
     children,
 }: SidebarDisclosureProps) {
     const [opened, setOpened] = useState(current || start);
@@ -362,22 +392,25 @@ function SidebarDisclosure({
                 href={href}
                 active={active}
                 trailing={
-                    <ActionIcon
-                        variant="transparent"
-                        className={classes.sidebarToggle}
-                        size="sm"
-                        onClick={toggle}
-                        aria-expanded={opened}
-                        aria-controls={bodyId}
-                        aria-label={`${opened ? "Close" : "Open"} ${title}`}
-                    >
-                        <Icon
-                            path={iconChevronDown}
+                    <>
+                        {landing && <UpdatedDot link={landing} />}
+                        <ActionIcon
+                            variant="transparent"
+                            className={classes.sidebarToggle}
                             size="sm"
-                            className={classes.sidebarChevron}
-                            data-open={opened || undefined}
-                        />
-                    </ActionIcon>
+                            onClick={toggle}
+                            aria-expanded={opened}
+                            aria-controls={bodyId}
+                            aria-label={`${opened ? "Close" : "Open"} ${title}`}
+                        >
+                            <Icon
+                                path={iconChevronDown}
+                                size="sm"
+                                className={classes.sidebarChevron}
+                                data-open={opened || undefined}
+                            />
+                        </ActionIcon>
+                    </>
                 }
             >
                 {title}
@@ -409,10 +442,13 @@ function SidebarLeaf({
     title,
     path,
     small = false,
+    landing,
 }: {
     title: string;
     path: string;
     small?: boolean;
+    /** The page the row is, for its updated dot. */
+    landing?: NavLinkItem;
 }) {
     const { urlPathname } = usePageContext();
 
@@ -422,6 +458,7 @@ function SidebarLeaf({
             small={small}
             href={docsHref(path)}
             active={normalize(urlPathname) === normalize(path)}
+            trailing={landing && <UpdatedDot link={landing} />}
         >
             {title}
         </SidebarSectionHeading>
@@ -445,6 +482,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
             <SidebarLeaf
                 title={group.title}
                 path={group.landing?.path ?? group.path}
+                landing={group.landing}
             />
         );
     }
@@ -458,6 +496,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
             }
             current={groupContains(group, urlPathname)}
             start={start}
+            landing={group.landing}
         >
             {group.links.map((link) => (
                 <SidebarNavLink
@@ -478,6 +517,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
                             small
                             title={section.title}
                             path={section.landing.path}
+                            landing={section.landing}
                         />
                     );
                 }
@@ -495,6 +535,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
                         }
                         current={sectionContains(section, urlPathname)}
                         start={index === startPart && section.links.length <= START_OPEN_MAX_ROWS}
+                        landing={section.landing}
                     >
                         {section.links.map((link) => (
                             <SidebarNavLink
