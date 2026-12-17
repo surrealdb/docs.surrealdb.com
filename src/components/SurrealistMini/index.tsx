@@ -59,6 +59,7 @@ export function SurrealistMini({ theme, ...props }: SurrealistMiniProps) {
                 aria-hidden
             />
             <KitSurrealistMini
+                className={classes.frame}
                 config={{
                     ...props,
                     theme: scheme,

@@ -1360,6 +1360,16 @@ function stutteringPathRedirects(): Redirect[] {
 function shortPageFoldRedirects(): Redirect[] {
     return [
         {
+            source: "/learn/data-models/document/nested-objects-and-arrays",
+            destination: "/docs/learn/data-models/document/overview#nested-objects-and-arrays",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/document/common-patterns",
+            destination: "/docs/learn/data-models/document/mongodb-and-couchbase",
+            statusCode: 301,
+        },
+        {
             source: "/learn/schema-management/events-and-triggers/reactive-patterns",
             destination: "/docs/learn/schema-management/events-and-triggers/automatic-behaviour",
             statusCode: 301,
