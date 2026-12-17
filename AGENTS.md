@@ -19,7 +19,6 @@ bun run check:duplicates # warn about pages and examples this branch made repeat
 bun run check:content   # warn about added lines that break a mechanical writing rule
 bun run check:staleness # list pages whose content has not changed for 180 days
 bun run check:search-text # check that the search crawler extracts every page's text
-bun run check:sdk-snippets # check that the docs home page language tabs still match the quickstarts
 bun run check:sdk-parity # check that the SDK concept pages share their addresses
 bun run check:latest    # fail on a change marked Latest outside the latest-main branch
 bun run check:js-snippets # type-check the JavaScript SDK examples against the SDK's types
@@ -29,7 +28,7 @@ bun run check:rust-snippets # type-check the Rust SDK examples against the SDK
 bun run check:php-snippets # analyse the PHP SDK examples against the SDK
 ```
 
-Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one, and a `See also` link to a page in the same section), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task changed the docs home page or a quickstart under `src/content/index/languages`, also run `bun run check:sdk-snippets`, which CI also runs: see [Language tabs on the docs home page](#language-tabs-on-the-docs-home-page). When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
+Always run `bun run qa` then `bun run qc` before finishing any task. When the task changed anything under `src/content`, also run `bun run diagrams:check`, and deal with every figure it lists as described under [Keeping figures accurate](#keeping-figures-accurate), and run `bun run check:links`, which CI also runs. It fails on a link to a page that does not exist, on an anchor that names no heading on its page, so a renamed heading needs every link to it updated, and on a link that reaches its page only through a redirect - a moved page, a short URL, a trailing slash, a `.html` file in `public/` or a folder without a page - so a moved page needs the links to it updated too, not just a rule in `redirects.ts`. Write links as full `/docs/...` paths: a relative link fails as well. It also fails when a section hub's cards drift from its sidebar, as described under [Section hubs](#section-hubs). Then run `bun run check:doc-tests`, which CI also runs: it fails when a SurrealQL example has no test config or its config disagrees with the page. See [Tested examples](#tested-examples). Also run `bun run check:content`, which CI runs as a warning: it lists the lines you added that break a mechanical rule in this guide (dashes, American spellings, idioms, Title Case headings, wrapped paragraphs, the old record ID brackets, `IF ... THEN ... END`, bare `//` comments, `Response` titles and `root` passwords), and the component rules (a `<SurrealistMini>` that renders empty, an `<iframe>`, an unknown callout kind, an image with no alt text, a misplaced `<Since>` badge, version tabs with the older version first, and a link repeated on a short page or in one section of a long one, and a `See also` link to a page in the same section), and fixing them is part of the task. CI also fails when `public/llms.txt` differs from the output of `bun run generate:llms`, so run it and commit the result when a page is added, moved or retitled. When the task added, renamed or removed a page under `src/content/reference/<sdk>/concepts`, also run `bun run check:sdk-parity`, which CI also runs: see [Concept pages share their addresses across SDKs](#concept-pages-share-their-addresses-across-sdks).
 
 The [README](README.md) lists every `bun run` command, what CI runs, and what makes each job fail. A change that adds, removes or renames a script in `package.json`, changes a CI workflow, or changes a step a contributor follows also updates the README, in the same change.
 
@@ -785,6 +784,17 @@ thing, not when it passes a word count.
 
 **A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
 
+**Do not narrate how the docs are made.** A page talks about its subject and the reader's task, not about the documentation as a thing that was built: how the sidebar is ordered, why a page sits where it does, what template each page follows, that a topic is "spread across the documentation", or what the docs choose to repeat. "Sidebar order: `start` and `sql` first, then alphabetically", "This page sits with the database commands because…", "Each leaf command gets a usage block, a table of its arguments and a note on how it refuses" and "Pick a demo from the sidebar" are all of this kind. A reader who arrives from a search result has no use for them. Say the thing itself, and put a fact that holds for a whole section once, on its hub, as a plain statement.
+
+Orientation for the reader is a different thing, and whether a page needs it depends on how well the reader already knows its subject:
+
+- **The subject is simple and familiar**, such as `DEFINE TABLE`, a data type or installing an SDK. Start with the subject itself and no preparation: "When you define a schema, `DEFINE TABLE`…". A sentence such as "This page describes `DEFINE TABLE`" is filler there.
+- **The subject is new to the reader, narrow or specific, or the page is long.** Examples are a demo, a cookbook recipe, a migration from another product, or a feature the reader has not met yet. A short preparatory sentence is fine there and often needed: "This page shows…", "This guide is for teams that run SurrealDS themselves", "The following sections demonstrate…". Without one, the page opens with an exact noun phrase such as "The history that the Vulcan, Alberta demo gives to Agent Memory…", and the reader wonders why the page assumes they already know about it.
+
+The same goes for a sentence on a long page that says what order its sections take, advice on how to use the page ("work through the changes from the top"), and a pointer to the material ("the example below", "the table below links each task to the section that covers it"). Never replace an orientation sentence with a passive or subjectless version ("is described here", "The recipe follows.", "The SDK is installed first."), which keeps the reference to the page and loses the meaning. A rewrite has to say the same thing at least as clearly as the sentence it replaces.
+
+This is not a rule against the words "this page". The test is whether the sentence prepares the reader for an unfamiliar subject, which is fine, or tells them how the docs were assembled, which never is.
+
 **One home per topic.** Where a subject genuinely needs both a guide and a
 reference, write both, and give them titles that survive being seen apart -
 "Python quickstart" against "Python SDK", "Authenticating surreal cloud" against
@@ -1421,30 +1431,26 @@ Each row needs `name` and `description`; `short`, `value`, `type`, `default`,
 carries a column of em-dashes. Use `value` for CLI placeholders and `type` for
 SDK parameter types. Backtick spans inside `description` render as inline code.
 
-## Language tabs on the docs home page
+## The docs home page
 
-The "Connect from your language" section of `src/content/index/index.mdx` is a
-`<Tabs syncKey="language">` group with one tab for each SDK, labelled with the
-language: `Rust`, `JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`,
-`Swift` and `Mojo`. A tab holds the first connection and nothing more: the
-install command where the SDK has a single one, the code that connects, signs
-in and selects a namespace and database, and a sentence that links to the
-language's quickstart. The quickstart under `src/content/index/languages` stays
-the full guide, so the docs home page never repeats its later steps.
+`src/content/index/index.mdx` is built from the home components in
+`src/components/DocsHome`: a `<HomeHero>` with the agent setup card, then one
+`<HomeRow>` for each question a new reader has, holding `<HomeTile>`s,
+`<SdkTiles />`, `<AgentTiles />` or `<HomeSection>` cards. It holds no code: the
+first connection in each language lives in that language's quickstart under
+`src/content/index/languages`. The SDK tiles come from `SDKS` in
+`src/utils/sdks.ts` and the agent tiles from `AGENTS` in `src/utils/agents.ts`,
+so a new SDK or agent is added there and appears on the home page with no edit
+to the page. Each home component has a rule in `src/utils/mdx-to-markdown.ts`,
+so a new one needs a rule there too, or the markdown copy of the page shows its
+raw tag.
 
-A tab is a copy, and a copy drifts. `bun run check:sdk-snippets` fails when a
-line of code in a tab does not appear, after trimming its indentation, in a code
-block of a page the tab links to, and when a quickstart has no tab. The sources
-of a tab are the pages it links to, so a tab that shows an install command links
-to the installation page that the command comes from. To change a snippet,
-change the quickstart first and copy the lines across. A tab may show fewer
-lines than its quickstart, but it may not show a line that the quickstart does
-not have. Comment-only lines are not compared. The check reads the repository
-only, so CI runs it as a failing job.
+## Language tabs
 
-The shared `language` key makes the chosen tab follow the reader. A page that
-groups its own examples by language can reuse the key, with the same labels, so
-that one choice applies to all of them.
+A `<Tabs syncKey="language">` group makes the chosen tab follow the reader. A
+page that groups its examples by language uses the key, with the labels `Rust`,
+`JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`, `Swift` and
+`Mojo`, so that one choice applies to all of them.
 
 ## Concept pages share their addresses across SDKs
 

@@ -126,7 +126,7 @@ export function FeedbackModal({ sentiment, opened, onClose, path }: FeedbackModa
                         <Button onClick={handleClose}>Cancel</Button>
                         <Button
                             onClick={handleSubmit}
-                            variant="gradient"
+                            variant="filled"
                             loading={state === "sending"}
                         >
                             {state === "failed" ? "Try again" : "Submit"}

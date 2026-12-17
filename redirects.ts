@@ -1336,13 +1336,20 @@ function stutteringPathRedirects(): Redirect[] {
 }
 
 /**
- * Two more pages folded for the same reason. `blink` became a section of the
- * demos index it sat under; `ai-agents/ai-frameworks` was a middleman that
+ * Pages folded for the same reason. `reactive-patterns` became
+ * `automatic-behaviour`, which covers events, computed fields and the other
+ * definitions that act on their own; `blink` became a section of the demos
+ * index it sat under; `ai-agents/ai-frameworks` was a middleman that
  * listed the frameworks and then told the reader to start from the integrations
  * overview instead, so it now redirects to that overview directly.
  */
 function shortPageFoldRedirects(): Redirect[] {
     return [
+        {
+            source: "/learn/schema-management/events-and-triggers/reactive-patterns",
+            destination: "/docs/learn/schema-management/events-and-triggers/automatic-behaviour",
+            statusCode: 301,
+        },
         {
             source: "/explore/tutorials/demos/blink",
             destination: "/learn/tutorials/demos/overview#blink-note-taking-app",
