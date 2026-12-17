@@ -27,12 +27,17 @@
  * - **alt**: an image with no alt text, which is all the `.md` endpoints serve.
  * - **since**: a `<Since>` badge anywhere but directly under a heading, directly
  *   under the frontmatter or in a table cell.
+ * - **version**: a version named in Learn, as a `<Since>` badge, a "From 4.0"
+ *   or "Before 4.0" phrase, a "(3.1+)" label, or a mention of an earlier release.
+ *   Learn describes the latest release, and Reference and the upgrade guide
+ *   carry the history.
  * - **tabs**: a group of version tabs with the older version first, or a
  *   `surrealdb-version` group whose labels the version menu cannot match.
  * - **link-once**: a link repeated in the prose of a short page, or of one
  *   section of a long page.
  * - **see-also**: a `## See also` link to a page in the same section of Learn,
- *   Integrate or Operate, which the sidebar and Previous and Next already lead to.
+ *   Integrate or Operate, which the sidebar and Previous and Next already lead to,
+ *   or to a page that the body of the page has already linked.
  * - **menu**: a page of 3,000 words or more with no task table, either before
  *   its second `##` heading or in a `## Common tasks` section.
  *
@@ -759,7 +764,79 @@ function checkMenu(file: string, lines: Line[]) {
  * Previous and Next, so a link to it adds nothing, and a list that holds only
  * such links is removed.
  */
+/** Phrases that name another release in a Learn page. */
+const VERSION_PHRASES: [RegExp, string][] = [
+    [/<Since\b/, "a `<Since>` badge"],
+    [
+        /\b(?:from|before|since|prior to|until)\s+(?:SurrealDB\s+|version\s+)?v?\d+\.\d+/i,
+        "a phrase that dates the feature",
+    ],
+    [/\bv?\d+\.\d+(?:\.\d+)?\+(?![\w])/, "a version with a plus sign"],
+    [/(?<!run )\b(?:in|on)\s+(?:SurrealDB\s+)?v?[234]\.(?:x|\d+)\b/i, "a named release"],
+    [
+        /\b(?:earlier|older|previous|prior)\s+(?:versions?|releases?)\b(?! of)/i,
+        "an earlier release",
+    ],
+    [/SurrealDB\s+\d+\.\d+(?:\.\d+)?\s+and\s+later/i, "a version range"],
+];
+
+/**
+ * Learn describes the latest release. A version named there belongs in
+ * Reference, or in the upgrade guide when it is a migration. A line that links to
+ * the upgrade guide is the pointer to it, so it is left alone.
+ */
+function checkVersions(file: string, lines: Line[]) {
+    if (!/^src\/content\/learn\//.test(file)) return;
+    for (const l of lines) {
+        if (l.kind !== "prose" || l.text.includes("/docs/operate/upgrading")) continue;
+        const text = mask(l.text);
+        for (const [pattern, what] of VERSION_PHRASES) {
+            if (!pattern.test(text)) continue;
+            report(
+                file,
+                l.number,
+                "version",
+                `Learn describes the latest release, but this line has ${what}. Move the version to the Reference page for the feature, or to the upgrade guide for a migration, and state the current behaviour here.`,
+            );
+            break;
+        }
+    }
+}
+
+/** The page a link points at, without its anchor or trailing slash. */
+function linkPage(url: string): string {
+    return url.replace(/#.*$/, "").replace(/\/$/, "");
+}
+
+/**
+ * A `## See also` list names pages the body has not linked, so a link there
+ * that the body already made is a second link to the same page.
+ */
+function checkSeeAlsoRepeats(file: string, lines: Line[]) {
+    const prose = lines.filter((l) => l.kind === "prose");
+    const start = prose.findIndex((l) => /^##\s+See also\s*$/.test(l.text));
+    if (start < 0) return;
+    const linked = new Set<string>();
+    for (const l of prose.slice(0, start)) {
+        for (const m of l.text.matchAll(/\]\((\/docs\/[^)\s]*)/g)) linked.add(linkPage(m[1] ?? ""));
+    }
+    for (const l of prose.slice(start + 1)) {
+        if (/^##\s/.test(l.text)) break;
+        for (const m of l.text.matchAll(/\]\((\/docs\/[^)\s]*)/g)) {
+            const page = linkPage(m[1] ?? "");
+            if (!linked.has(page)) continue;
+            report(
+                file,
+                l.number,
+                "see-also",
+                `${page} is already linked in the body of this page. A See also list names pages the body has not linked, so remove the link from it.`,
+            );
+        }
+    }
+}
+
 function checkSeeAlso(file: string, lines: Line[]) {
+    checkSeeAlsoRepeats(file, lines);
     if (!/^src\/content\/(?:learn|integrate|operate)\//.test(file)) return;
     const prose = lines.filter((l) => l.kind === "prose");
     const start = prose.findIndex((l) => /^##\s+See also\s*$/.test(l.text));
@@ -831,6 +908,7 @@ for (const file of files) {
     checkComponents(file, lines);
     checkMenu(file, lines);
     checkSeeAlso(file, lines);
+    checkVersions(file, lines);
 }
 
 findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);

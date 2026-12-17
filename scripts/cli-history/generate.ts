@@ -7,8 +7,9 @@
  * Reads every release tag of a local clone of surrealdb/surrealdb, at
  * ~/surrealdb or SURREALDB_REPO, with git only (nothing is checked out). Fetch
  * the clone's tags first (`git -C ~/surrealdb fetch --tags`), and have `gh`
- * signed in, since release dates come from the GitHub releases. Intermediate
- * files go in generated/cli-history.
+ * signed in, since release dates come from the GitHub releases of
+ * surrealdb/surrealdb, or of SURREALDB_RELEASES_REPO when a release is tagged
+ * in another repository first. Intermediate files go in generated/cli-history.
  *
  * Steps: releases.json (gh) -> extract.ts (snapshots.json) -> aggregate.ts
  * (public-data.json) -> drop the 1.0.0 pre-releases -> data.json.
@@ -29,7 +30,7 @@ const releases = Bun.spawnSync(
         "release",
         "list",
         "-R",
-        "surrealdb/surrealdb",
+        process.env.SURREALDB_RELEASES_REPO ?? "surrealdb/surrealdb",
         "--limit",
         "300",
         "--json",

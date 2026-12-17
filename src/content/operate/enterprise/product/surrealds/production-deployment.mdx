@@ -1,0 +1,323 @@
+---
+position: 4
+title: Production deployment
+description: "Plan a production SurrealDS deployment with the Kubernetes operator: one namespace and one operator per environment across separate production and non-production accounts, GitOps with Argo CD, a pull-through registry such as Harbor, the security settings the operator applies, network policies, and sending telemetry to Datadog or another OpenTelemetry backend."
+---
+
+# Production deployment with the operator
+
+This page is for a platform team that runs SurrealDS groups with the [Kubernetes operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator) in more than one environment. It explains how to lay out clusters, accounts and namespaces, how to deploy with GitOps and a private registry, which security settings the operator applies, and how to send telemetry to your observability platform. It assumes that you have read the operator page, and, on a public cloud, [AWS, Azure and Google Cloud](/docs/operate/enterprise/product/surrealds/cloud-providers).
+
+| Task | Section |
+| --- | --- |
+| Decide where the operator runs and what each environment gets | [Lay out environments](#lay-out-environments) |
+| See a worked layout for development, staging and production | [Example: three environments on two clusters](#example-three-environments-on-two-clusters) |
+| Choose between an operator per environment, a cluster-wide operator and a shared group | [Choose a layout](#choose-a-layout) |
+| Upgrade the operator one environment at a time | [Run one operator for each environment](#run-one-operator-for-each-environment) |
+| Create the bucket, IAM role and secrets for an environment | [Provision the cloud resources](#provision-the-cloud-resources) |
+| Deploy the operator and groups from Git | [Deploy with Argo CD](#deploy-with-argo-cd) |
+| Pull images through Harbor or another proxy | [Use a pull-through registry](#use-a-pull-through-registry) |
+| Check the pods against a hardened cluster's policies | [Security settings](#security-settings) |
+| Set up users and capabilities in each environment | [Configure database access in each environment](#configure-database-access-in-each-environment) |
+| Write network policies | [Network policies](#network-policies) |
+| Send metrics, logs and traces to Datadog | [Observability](#observability) |
+
+## Lay out environments
+
+A SurrealDS group is one `SurrealDS` resource in one namespace. An operator watches every namespace of its cluster by default (`watchAllNamespaces: true`), or only the namespace that it is installed in (`watchAllNamespaces: false`).
+
+The recommended layout follows the boundaries that you already have:
+
+- **One cluster per account.** Keep production in its own cloud account and its own cluster. Non-production environments can share a cluster in a non-production account.
+- **One namespace per environment.** In a shared non-production cluster, give each environment, such as `dev` and `staging`, its own namespace and its own `SurrealDS` resource.
+- **One operator per environment.** Install the chart in each environment's namespace with `watchAllNamespaces: false`, so that each environment upgrades its operator on its own, `dev` first. [Choose a layout](#choose-a-layout) compares this with one operator for the whole cluster.
+
+Each environment gets its own copy of everything that holds data or grants access:
+
+| Item | Why it is per environment |
+| --- | --- |
+| `SurrealDS` resource | Each group is its own database. Groups do not share nodes. |
+| Object store location | Use a separate bucket for each group, or at least a separate `s3.prefix`. Two groups must never write to the same prefix. |
+| IAM role or workload identity | Grant each group's ServiceAccount access to its own location only, so that a non-production group cannot read production data. |
+| Root credentials Secret | Different root passwords for each environment. |
+| TLS Secret | Separate certificates for each group, so that a node of one group cannot join another. |
+| Licence Secret | The licence that covers that environment. |
+
+A dedicated namespace per environment also lets you apply a `ResourceQuota`, a `NetworkPolicy` and RBAC to each environment on its own. Pin the operator chart version and the `spec.image` of each environment in Git, and promote a new version from `dev` to `staging` and then to production.
+
+### Choose a layout
+
+There are three ways to run several environments in one cluster:
+
+- **A. An operator per environment.** Each environment's namespace holds its own operator, with `watchAllNamespaces: false`, and its own `SurrealDS` group.
+- **B. One operator for the cluster.** One operator, with `watchAllNamespaces: true`, manages a `SurrealDS` group in each environment's namespace.
+- **C. One shared group.** One `SurrealDS` group serves every environment, and each environment is a namespace inside SurrealDB.
+
+<img src="~/assets/img/diagrams/light/surrealds-environments-choice-light.webp" darkSrc="~/assets/img/diagrams/surrealds-environments-choice.webp" alt="Three layouts side by side. A, recommended: the namespaces dev and staging each hold their own SurrealDB operator and their own SurrealDS group, and each group writes to its own S3 bucket. B: one operator in the namespace surrealdb-operator-system manages a SurrealDS group in each of the namespaces dev and staging, and each group writes to its own S3 bucket. C: one SurrealDS group in one namespace holds the SurrealQL namespaces dev and staging, and both share one S3 bucket." />
+
+| | A. Operator per environment | B. One operator for the cluster | C. One shared group |
+| --- | --- | --- | --- |
+| Operator upgrades | `dev`, then `staging`, then production | Every environment in the cluster at once | Every environment at once |
+| SurrealDB version | Set for each environment | Set for each environment | One version for all of them |
+| Nodes for `dev` and `staging` | Two groups, for example 6 nodes | Two groups, for example 6 nodes | One group, for example 3 nodes |
+| Isolation | Separate nodes, bucket, IAM role and Secrets | Separate nodes, bucket, IAM role and Secrets | Users scoped to a SurrealQL namespace |
+| Root user and capabilities | Set for each environment | Set for each environment | Shared |
+| Operator installs to maintain | One for each environment | One for each cluster | One for each cluster |
+
+Use layout A. Each environment then runs its own operator and its own SurrealDB version, so an operator upgrade, a SurrealDB upgrade or a configuration change reaches `dev` and `staging` before it reaches production, and a problem in one environment cannot affect another. Layout B has one operator to maintain for each cluster, and suits a team that does not need to test operator upgrades in one environment first. Layout C costs the fewest nodes, and suits environments that only need their data kept apart, but every environment that shares the group takes each upgrade at the same time. [Run one operator for each environment](#run-one-operator-for-each-environment) gives the rules for layout A.
+
+### How a group finds its operator
+
+A `SurrealDS` resource has no field that names an operator. An operator manages every `SurrealDS` resource in the namespaces that it watches: every namespace of the cluster with `watchAllNamespaces: true`, or only the namespace that it is installed in with `watchAllNamespaces: false`. Everything that belongs to a group is in the namespace of its `SurrealDS` resource: the Secrets it refers to, and the StatefulSets, Services, ConfigMaps and volumes that the operator creates for it.
+
+Two versions are set in two places:
+
+- **The operator version** is the chart version. It also decides the version of the `SurrealDS` CustomResourceDefinition.
+- **The SurrealDB version** of each group is its `spec.image`. One operator can run groups on different SurrealDB versions, so `dev` can move to a new release before production.
+
+### Example: three environments on two clusters
+
+This example uses layout A, with `dev` and `staging` in a non-production cluster and production in a cluster of its own, each cluster in its own cloud account:
+
+| Cluster | Namespace | What it holds |
+| --- | --- | --- |
+| Non-production | `dev` | An operator with `watchAllNamespaces: false`, the `dev` `SurrealDS` resource and its Secrets. |
+| Non-production | `staging` | An operator with `watchAllNamespaces: false`, the `staging` `SurrealDS` resource and its Secrets. |
+| Production | `prod` | An operator with `watchAllNamespaces: false`, the production `SurrealDS` resource and its Secrets. |
+
+<img src="~/assets/img/diagrams/light/surrealds-environments-layout-light.webp" darkSrc="~/assets/img/diagrams/surrealds-environments-layout.webp" alt="Two AWS accounts, each with an EKS cluster. The non-production cluster has the namespaces dev and staging, and the production cluster has the namespace prod. Each namespace holds its own SurrealDB operator, with watchAllNamespaces set to false, which manages the SurrealDS group in that namespace. Each group has 3 nodes and its own spec.image, and its ServiceAccount surrealdb-sa is annotated with its own IAM role, such as surrealds-dev, which grants access to its own S3 bucket with its own KMS key." />
+
+A Git repository for this layout can keep the operator values for each environment apart from the groups:
+
+```text
+surrealds/
+  operator/
+    dev/values.yaml           # chart version, registry, security settings
+    staging/values.yaml
+    prod/values.yaml
+  groups/
+    dev/surrealds.yaml
+    staging/surrealds.yaml
+    prod/surrealds.yaml
+```
+
+Each group's file differs only in what is per environment: the namespace, the image tag while a new release moves through the environments, the bucket or prefix, the role annotation and the names of the Secrets. The `dev` group could look like this:
+
+```yaml title="groups/dev/surrealds.yaml"
+apiVersion: operator.surrealdb.com/v1alpha1
+kind: SurrealDS
+metadata:
+  name: surrealds
+  namespace: dev
+spec:
+  image: <your-registry>/surrealdb/surrealdb-enterprise:v4.1.0
+  replicas: 3
+  rootCredentials:
+    secretRef:
+      name: surrealds-root
+  licenseFile:
+    secretRef:
+      name: surrealdb-license-file
+  serviceAccountAnnotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::<non-prod-account>:role/surrealds-dev
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi
+  shale:
+    volumeClaimTemplate:
+      storageClassName: <your-storage-class>
+      resources:
+        requests:
+          storage: 50Gi
+    tlsSecretRef:
+      name: surrealds-tls
+    s3:
+      bucket: <dev-bucket>
+      prefix: surrealds
+      region: <your-region>
+```
+
+The `staging` file changes `namespace`, `bucket` and the role, so that each group has its own bucket. The production file uses the bucket and role in the production account. With EKS Pod Identity instead of IRSA, leave out `serviceAccountAnnotations` and create the association for the ServiceAccount `surrealdb-sa` in each namespace.
+
+### Run one operator for each environment
+
+In layout A, each environment has its own operator, so an operator upgrade reaches `dev` before `staging` and production. To set it up:
+
+- Install the chart once in each namespace, such as `dev` and `staging`, with `watchAllNamespaces: false` and a release name of its own. Each operator then manages only the groups in its own namespace.
+- The CustomResourceDefinition stays cluster-wide, so all the operators in the cluster use one copy of it. Apply it from the newest chart version in the cluster before you upgrade any operator, and let only one Argo CD application manage it: set `skipCrds: true` in the Helm source of the others.
+- Do not mix the two modes in one cluster. An operator with `watchAllNamespaces: true` manages the groups in every namespace, including the namespaces of other operators.
+- The chart grants each operator its permissions through a ClusterRole, also with `watchAllNamespaces: false`. The setting limits which groups an operator manages, not what its ServiceAccount can access.
+
+For layout B, install the chart once in each cluster, in its own namespace such as `surrealdb-operator-system`, with `watchAllNamespaces: true`. Every environment in the cluster then runs the same operator version.
+
+### Provision the cloud resources
+
+The operator creates the Kubernetes objects of a group from its `SurrealDS` resource: the StatefulSet, the PersistentVolumeClaims, the Services and the ConfigMaps. Everything else is created by your own tooling, such as Terraform, OpenTofu, Crossplane or AWS Controllers for Kubernetes, before the group starts. On AWS, each environment needs:
+
+| Resource | Scope | Notes |
+| --- | --- | --- |
+| S3 bucket | One for each group | Default encryption on. A bucket for each group keeps its bucket policy, KMS key, lifecycle rules and deletion separate from every other group. With a customer managed KMS key, the role also needs `kms:Decrypt` and `kms:GenerateDataKey`. Groups can share a bucket with a separate `s3.prefix` each, but two groups must never use the same prefix. |
+| IAM role | One for each group | Trusted by the ServiceAccount `surrealdb-sa` in the group's namespace, through IRSA or EKS Pod Identity. Grants access to that group's bucket only. |
+| Secrets | One set for each group | Root credentials, the licence file and the node TLS certificates, for example in AWS Secrets Manager, copied into the namespace by External Secrets Operator. |
+| StorageClass | One for each cluster | Encrypted EBS volumes for the commit log, through the EBS CSI driver. |
+| Namespace | One for each group | With its own `ResourceQuota`, `NetworkPolicy` and RBAC. |
+
+The IAM policy that the nodes need is in [Give the SurrealDS nodes an IAM role](/docs/operate/enterprise/product/surrealds/cloud-providers#give-the-surrealds-nodes-an-iam-role).
+
+## Deploy with Argo CD
+
+The operator and the groups are ordinary Kubernetes resources, so Argo CD can deploy both. Use two applications for each environment, or for each cluster in layout B:
+
+1. **The operator.** An Argo CD application for the `surrealdb-operator` Helm chart, with the chart version pinned. Argo CD applies the chart's `crds/` directory on each sync, so a chart upgrade also upgrades the `SurrealDS` CustomResourceDefinition. Enable the `ServerSideApply=true` sync option: the CustomResourceDefinition is large, and server-side apply is also how the [upgrade steps](/docs/operate/enterprise/product/surrealds/kubernetes-operator#upgrade-the-operator) apply it.
+2. **The groups.** One application, or one per environment, for the namespaces, Secrets references and `SurrealDS` resources. Sync it after the operator application, for example with a sync wave, because a `SurrealDS` resource is refused until its CustomResourceDefinition exists.
+
+Some resources need care in Git:
+
+- **Secrets.** Keep the root credentials, the TLS material and the licence out of Git. Create them with a secret manager integration, such as External Secrets Operator or Sealed Secrets, under the names that the `SurrealDS` resource refers to. The TLS Secret is one Secret that holds `ca.crt` and, for each node, `node-<id>.crt` and `node-<id>.key`. A cert-manager `Certificate` writes `tls.crt`, `tls.key` and `ca.crt` to a Secret of its own, so its output cannot be used as the TLS Secret directly.
+- **The node ServiceAccount.** The operator creates and owns the ServiceAccount of the nodes, named in `serviceAccountName` (or `surrealdb-sa`), applies `serviceAccountAnnotations` to it, and deletes it with the group. Do not also define that ServiceAccount in Git. Put its annotations, such as the IAM role, in `serviceAccountAnnotations`.
+- **Resources the operator creates.** The StatefulSets, Services, ConfigMaps, PodDisruptionBudget, volumes and HTTPRoutes belong to the operator. Keep them out of Git, and let Argo CD track only the `SurrealDS` resource. On that resource the operator writes only its `status` and a finalizer. Neither is in your manifest, so Argo CD does not report them as drift.
+- **Deletion.** The finalizer lets the operator remove the resources of a group when you delete it. If Argo CD prunes a `SurrealDS` resource, the group is deleted. The commit log volumes and the data in the object store follow [Delete the group](/docs/operate/enterprise/product/surrealds/kubernetes-operator#delete-the-group).
+
+A change to most `spec` fields restarts the nodes one at a time. Check the result of a sync with `kubectl get sds` and the conditions described in [Status and troubleshooting](/docs/operate/enterprise/product/surrealds/kubernetes-operator#status-and-troubleshooting).
+
+## Use a pull-through registry
+
+A cluster that pulls every image through a registry proxy, such as Harbor with a proxy cache project, needs two images:
+
+| Image | Upstream |
+| --- | --- |
+| The operator | `ghcr.io/surrealdb/surrealdb-operator` |
+| SurrealDB Enterprise | `docker.io/surrealdb/surrealdb-enterprise` |
+
+Point the chart value `image.repository` at the proxy path of the operator image, and set `spec.image` of each group to the proxy path of the Enterprise image, with an explicit version tag. If the proxy needs credentials, set `imagePullSecrets` in the chart values and `spec.imagePullSecrets` in each group. [Install from your own registry](/docs/operate/enterprise/product/surrealds/kubernetes-operator#install-from-your-own-registry) shows the same settings for a registry that holds copies instead of a cache.
+
+The chart itself comes from `https://helm.surrealdb.com`. If Argo CD cannot reach it, mirror the chart repository, or push the chart to an OCI registry, and point the operator application at the mirror.
+
+## Security settings
+
+The operator renders the node pods to meet the Kubernetes [Restricted Pod Security Standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted), so a namespace with the label `pod-security.kubernetes.io/enforce: restricted` accepts them. Every node pod gets these settings, and you do not need to set them:
+
+| Setting | Value |
+| --- | --- |
+| `runAsNonRoot` (pod and container) | `true` |
+| `runAsUser`, `runAsGroup` | `65532` |
+| `fsGroup` | `65532`, so the node can write to its commit log volume |
+| `allowPrivilegeEscalation` | `false` |
+| `capabilities.drop` | `ALL` |
+| `seccompProfile.type` | `RuntimeDefault` |
+
+The operator's own pod runs as non-root, with `allowPrivilegeEscalation: false` and all capabilities dropped, but its chart sets no seccomp profile. A namespace that enforces the Restricted standard refuses it until you add one. The chart values `podSecurityContext` and `securityContext` replace the defaults as a whole, so repeat them when you add to them:
+
+```yaml title="operator-values.yaml"
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+```
+
+If your policy engine, such as Kyverno or OPA Gatekeeper, asks for a setting that the node pods do not have, tell SurrealDB which rule it is, because the node pod template is rendered by the operator and cannot be patched in place.
+
+Other recommendations:
+
+- **Object store access without stored keys.** On EKS, give the node ServiceAccount an IAM role through EKS Pod Identity or IRSA, and leave out `s3.credentialsSecretRef`. [Give the SurrealDS nodes an IAM role](/docs/operate/enterprise/product/surrealds/cloud-providers#give-the-surrealds-nodes-an-iam-role) has the steps and the smallest IAM policy that the nodes need.
+- **Encryption at rest.** Use a StorageClass with encrypted volumes for the commit log, and default encryption on the bucket. A bucket that encrypts with a customer managed AWS KMS key also needs `kms:Decrypt` and `kms:GenerateDataKey` in the nodes' IAM policy.
+- **Mutual TLS between nodes.** The nodes always authenticate each other with the certificates in `shale.tlsSecretRef`. Keep the CA key outside the cluster.
+- **Root credentials.** Use a strong root password, and create other users with only the access they need with [`DEFINE USER`](/docs/reference/query-language/statements/define/user) and [`DEFINE ACCESS`](/docs/reference/query-language/statements/define/access).
+- **Client traffic.** Publish the client Service only through an internal load balancer or a Gateway with TLS, as shown in [Reach the group from outside the cluster](/docs/operate/enterprise/product/surrealds/cloud-providers#reach-the-group-from-outside-the-cluster).
+- **Licence without internet access.** Use a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file), so that the nodes need no egress to the licence service.
+
+## Configure database access in each environment
+
+The settings below apply inside SurrealDB, so they are the same whether you run one group per environment or share a group.
+
+**Use the root user to set up the database only.** `rootCredentials` creates the first root user when a group starts with no root user. Changing the Secret later does not change the password of that user, so rotate it with [`ALTER USER`](/docs/reference/query-language/statements/alter/user), and keep the root credentials of each environment different:
+
+```surql notest
+ALTER USER root ON ROOT PASSWORD 'a-new-strong-password';
+```
+
+**Give each application its own user, with the narrowest role.** Define the user on the namespace or database that the application reads, with [`DEFINE USER`](/docs/reference/query-language/statements/define/user), or let applications sign in with tokens from your identity provider through [`DEFINE ACCESS ... TYPE JWT`](/docs/reference/query-language/statements/define/access/jwt):
+
+```surql notest
+DEFINE USER orders_app ON DATABASE PASSWORD 'secret' ROLES EDITOR;
+DEFINE USER reporting ON DATABASE PASSWORD 'secret' ROLES VIEWER;
+```
+
+**Allow only the capabilities that the application uses.** Deny all [capabilities](/docs/learn/security/authorization/capabilities) by default and allow each one that you need, with `spec.env`:
+
+```yaml title="surrealds.yaml"
+spec:
+  env:
+    - name: SURREAL_CAPS_DENY_ALL
+      value: "true"
+    - name: SURREAL_CAPS_ALLOW_FUNC
+      value: "array,string,math,time"
+```
+
+**Keep the same settings in every environment.** Keep the capabilities in the `SurrealDS` resource, and the `DEFINE NAMESPACE`, `DEFINE DATABASE`, `DEFINE USER`, `DEFINE ACCESS` and schema statements in Git, and apply them to each environment in order. Then staging runs with the settings that production runs with, and a setting that breaks an application fails before production.
+
+## Network policies
+
+A SurrealDS group uses these connections. Allow them, and deny the rest:
+
+| From | To | Port | Purpose |
+| --- | --- | --- | --- |
+| Clients, Gateway or load balancer | Nodes | 8000 TCP | SurrealDB queries. |
+| Nodes | Nodes of the same group | 7400 UDP | Peer transport between nodes (QUIC with mutual TLS). |
+| Nodes | Nodes of the same group | 7401 TCP | Admin endpoint. Each node reads the status of the other nodes. |
+| Operator | Nodes | 7401 TCP | The operator asks each node for its role before it marks the group ready. |
+| Operator | Nodes | 8000 TCP | Only while a group fills from `migrateFrom`: the operator reads the copy's progress from the first node. |
+| Nodes | The `migrateFrom` source | The source's port | Only while a group fills from another instance. |
+| Operator | Kubernetes API server | 443 TCP | Watches and manages resources. |
+| Nodes | Object store | 443 TCP | Reads and writes the database. |
+| Nodes | Cloud identity endpoint | 443 TCP, or 80 TCP to `169.254.170.23` for EKS Pod Identity | Exchanges the ServiceAccount identity for credentials. |
+| Nodes | Licence service (`api.keygen.sh`) | 443 TCP | Only with a licence key, not with a licence file. |
+| Nodes | OpenTelemetry collector or agent | 4317 TCP | Only if you send telemetry. |
+| Nodes and operator | Cluster DNS | 53 UDP and TCP | Name resolution. |
+
+Select the node pods of a group named `<name>` with the labels `app.kubernetes.io/instance: <name>` and `surreal.cloud/component: surrealds`. Check the labels on your pods with `kubectl get pods --show-labels`.
+
+## Observability
+
+SurrealDB sends metrics and traces over OpenTelemetry (OTLP), and on SurrealDB Enterprise also audit and slow-query records when you turn them on. Other log output goes to the container's standard output, where your log agent collects it. There is no product-specific integration for an observability platform, so point the nodes at an OpenTelemetry endpoint that your platform accepts. [Telemetry (OTLP)](/docs/operate/observability/telemetry) lists the variables, and [SurrealDS metrics and alerts](/docs/operate/observability/surrealds-metrics) lists the alerts to set on a group.
+
+### Send telemetry to Datadog
+
+The Datadog Agent can receive OTLP directly. In the values of the Datadog Helm chart, turn on the OTLP gRPC receiver:
+
+```yaml title="datadog-values.yaml"
+datadog:
+  otlp:
+    receiver:
+      protocols:
+        grpc:
+          enabled: true
+```
+
+The Agent runs as a DaemonSet, and with the chart's default host port it listens on port 4317 of each Kubernetes node. Point each SurrealDS node at the Agent on its own Kubernetes node with `spec.env`:
+
+```yaml
+spec:
+  env:
+    - name: HOST_IP
+      valueFrom:
+        fieldRef:
+          fieldPath: status.hostIP
+    - name: SURREAL_TELEMETRY_PROVIDER
+      value: otlp
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://$(HOST_IP):4317
+```
+
+`HOST_IP` must come before `OTEL_EXPORTER_OTLP_ENDPOINT`, because Kubernetes expands `$(HOST_IP)` only from variables defined earlier in the list. To stop sending traces, also set `SURREAL_TELEMETRY_DISABLE_TRACING` to `true`.
+
+If you already run an OpenTelemetry Collector, send the nodes to the Collector instead, and export to Datadog with the Collector's Datadog exporter.

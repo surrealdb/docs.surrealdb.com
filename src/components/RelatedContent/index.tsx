@@ -51,7 +51,7 @@ export function RelatedContent({ items }: RelatedContentProps) {
                         >
                             <Icon
                                 path={ICONS[item.kind]}
-                                color="violet"
+                                c="var(--surreal-accent-text)"
                                 mt={2}
                             />
                             <Box miw={0}>

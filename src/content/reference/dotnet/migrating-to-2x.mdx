@@ -1,0 +1,161 @@
+---
+position: 4
+title: Migrating to .NET SDK 2.x
+description: Move a .NET project from SurrealDb.Net 1.x to 2.x, which adds support for SurrealDB 4.0. Covers sessions and manual transactions over HTTP, Dahomey.Cbor 1.28, ulong and Half values, new interface members, and embedded data opened with a full endpoint.
+---
+
+# Migrating to .NET SDK 2.x
+
+Version 2 of the .NET SDK adds support for SurrealDB 4.0. Most projects update without code changes, but some changes can break a project written for version 1. This guide lists each of them, with the 1.x code and the 2.x code that replaces it where the code changes. The sections are in order of how many projects each change usually affects, so work through them from the top.
+
+> [!IMPORTANT]
+> Version 2 works with the SurrealDB versions that version 1 supports, and adds SurrealDB 4.0. It selects the wire format that the server supports, so you do not need to change any settings. Upgrade the SDK first, while the server runs its current version, and upgrade the server to SurrealDB 4.0 after that.
+
+## What changed
+
+- Sessions and manual transactions need a WebSocket connection or an embedded engine. Over HTTP, they throw a `NotSupportedException`.
+- The SDK needs Dahomey.Cbor 1.28.0 or later, which changes how some values in your own models are read and written.
+- The SDK sends a `ulong` above `long.MaxValue` as a `decimal`, and a `Half` as a `float`.
+- The public interfaces have new members, which a class that implements them must add.
+- An embedded client that you open with a full endpoint, such as `rocksdb://mystore`, opens the path that you gave it.
+
+## 1. Update the packages
+
+Update the SDK, and each embedded engine package that your project uses, to version 2:
+
+```bash
+dotnet add package SurrealDb.Net
+dotnet add package SurrealDb.Embedded.RocksDb
+```
+
+In a project file, set the version of each package:
+
+```xml title="1.x"
+<PackageReference Include="SurrealDb.Net" Version="1.0.1" />
+```
+
+```xml title="2.x"
+<PackageReference Include="SurrealDb.Net" Version="2.0.0" />
+```
+
+The SDK depends on Dahomey.Cbor 1.28.0 or later. If your project references an older version of Dahomey.Cbor directly, NuGet reports a downgrade error (NU1605). Raise that reference to 1.28.0 or later, or remove it.
+
+## 2. Connect over WebSocket for sessions and manual transactions
+
+Each HTTP request runs in a new server session, so the server cannot keep a session or a manual transaction open between requests. Version 1 accepted these calls over HTTP, but the server did not use them. Version 2 throws a `NotSupportedException` from these methods on an HTTP connection:
+
+- `.CreateSession()`, `.ForkSession()` and `.Sessions()`
+- `.BeginTransaction()`
+
+To keep using [sessions](/docs/reference/dotnet/concepts/multiple-sessions) or [manual transactions](/docs/reference/dotnet/concepts/transactions), connect with a `ws://` or `wss://` endpoint, or use an embedded engine:
+
+```csharp title="1.x"
+using var db = new SurrealDbClient("http://127.0.0.1:8000");
+
+var session = await db.CreateSession();
+```
+
+```csharp title="2.x"
+using var db = new SurrealDbClient("ws://127.0.0.1:8000/rpc");
+
+var session = await db.CreateSession();
+```
+
+The same change applies to the endpoint in a connection string. Scoped and transient clients that [dependency injection](/docs/reference/dotnet/concepts/dependency-injection) creates still work over HTTP, because each scope sends its own namespace, database and authentication with every request.
+
+## 3. Check how your models are read and written
+
+The SDK uses Dahomey.Cbor to encode the CBOR messages that it exchanges with SurrealDB. Version 1.28.0 of Dahomey.Cbor changes how the classes and structs of your own models are read and written:
+
+- An empty map or array read into a member of a class type gives an empty instance. Version 1 gave `null`.
+- `null` read into a struct member throws an exception. A `Nullable<T>` member still accepts `null`.
+- A duplicate key in a map throws a `CborException`. Version 1 used the last value.
+- A CBOR float read into a `decimal` keeps every digit of the double. Version 1 rounded it to 15 significant digits.
+- `[CborIgnoreIfDefault]` skips a member only when it is identical to the default value, so a value such as `0.00m` is now written.
+- The message of a `CborException` ends with the path that failed, for example `Failed to deserialize from "$.value".`
+
+Check the code that compares a member with `null` after a read, and run the tests that read your models from the database. If you wrote your own CBOR converters, also read the release notes of Dahomey.Cbor [1.27.0](https://github.com/dahomey-technologies/Dahomey.Cbor/releases/tag/1.27.0) and [1.28.0](https://github.com/dahomey-technologies/Dahomey.Cbor/releases/tag/1.28.0).
+
+The `configureCborOptions` callback of the [`SurrealDbClient` constructor](/docs/reference/dotnet/api/core/surrealdb-client#constructor) runs once for each client. Version 1 ran it for every request, so a change to the options that the callback makes now applies to every request of the client.
+
+## 4. Check the numbers your code sends
+
+Version 2 sends two .NET number types in a different way:
+
+- A `ulong` above `long.MaxValue` is sent as a `decimal`. Version 1 sent it in a form that SurrealDB 3.x stored as a negative number and that SurrealDB 4.0 rejects. A field that version 1 wrote from such a value holds a negative number, so correct that data.
+- A `Half` is sent as a `float`. Version 1 sent it as a map, so a field that version 1 wrote from a `Half` holds an object, not a number.
+
+The other .NET number types are still sent as a SurrealDB `int`, `float` or `decimal`, so your stored data and your schema do not change when the server moves to SurrealDB 4.0. To write one of the fixed-width numbers of SurrealDB 4.0, such as a `u64`, send a [`SizedNumber`](/docs/reference/dotnet/concepts/value-types#sizednumber).
+
+## 5. Add the new members to classes that implement the SDK interfaces
+
+These public interfaces have new members:
+
+| Interface | New members |
+| --- | --- |
+| `ISurrealDbSharedMethods`, which `ISurrealDbClient` and `ISurrealDbSession` extend | `Refresh`, `Revoke`, `Reset`, `Api`, `Gql`, `RawQueryStream`, `UseNs`, `UseDb` |
+| `ISurrealDbClient` | `Status`, `StatusChanged` |
+| `ISurrealDbEngine` | The engine members for the features of version 2 |
+
+If your code only calls these interfaces, nothing changes. If you wrote a class that implements one of them, such as a test fake, a decorator or a custom engine, add the new members. Mocks made with Moq or NSubstitute keep working.
+
+`.Use()` takes nullable arguments, so a class that implements it changes its signature:
+
+```csharp title="1.x"
+public Task Use(string ns, string db, CancellationToken cancellationToken = default)
+```
+
+```csharp title="2.x"
+public Task Use(string? ns, string? db, CancellationToken cancellationToken = default)
+```
+
+Existing calls to `.Use()` compile without changes. Pass `null` to clear the namespace or the database.
+
+## 6. Move embedded data opened with a full endpoint
+
+This section applies only to an [embedded database](/docs/reference/dotnet/embedding) that you open with a full endpoint on Linux or macOS:
+
+```csharp
+using var db = new SurrealDbRocksDbClient("rocksdb://mystore");
+```
+
+Version 1 added the scheme a second time, so it opened `rocksdb://rocksdb://mystore`. On Linux and macOS, the data went into `./rocksdb:/mystore` in place of `./mystore`, and version 1 also created an empty `./mystore` folder. On Windows, the client failed with `os error 123`, so no data was written.
+
+Version 2 adds the scheme only when it is missing, so the same code opens `./mystore`. Before you start the updated application, move the data to that path:
+
+```bash
+rmdir ./mystore
+mv ./rocksdb:/mystore ./mystore
+rmdir ./rocksdb:
+```
+
+For SurrealKV, opened with `SurrealDbKvClient`, the data that version 1 wrote is in `./surrealkv:/<path>`. The update does not delete any data. If you pass only a path, such as `new SurrealDbRocksDbClient("mystore")`, nothing changes.
+
+## New in version 2
+
+- Support for SurrealDB 4.0. The client uses the `cbor.2` wire format with a server that supports it, and `SizedNumber` holds the fixed-width numbers of SurrealDB 4.0.
+- [Connection status](/docs/reference/dotnet/concepts/connecting-to-surrealdb#status), with the `Status` property and the `StatusChanged` event.
+- [Reconnection](/docs/reference/dotnet/concepts/connecting-to-surrealdb#reconnect) that waits longer after each failed attempt, and restores sessions, variables and live queries after it connects again.
+- [Refresh tokens](/docs/reference/dotnet/concepts/authentication#refresh) with `.Refresh()` and `.Revoke()`, and [automatic token renewal](/docs/reference/dotnet/concepts/authentication#renewal).
+- [`.Gql()`](/docs/reference/dotnet/concepts/executing-queries#gql) for GQL queries, and [`.Api()`](/docs/reference/dotnet/concepts/executing-queries#api) for endpoints defined with `DEFINE API`.
+- [`.RawQueryStream()`](/docs/reference/dotnet/concepts/streaming), to read the results of a query as the server sends them.
+- [`.Reset()`](/docs/reference/dotnet/concepts/authentication#reset), and [`.UseNs()` and `.UseDb()`](/docs/reference/dotnet/concepts/connecting-to-surrealdb#use-ns-db) to change only the namespace or only the database.
+- The [`Table`](/docs/reference/dotnet/concepts/value-types#table) type, to pass a table name as a query parameter.
+- Native AOT for the core client, over HTTP and WebSocket. Register your model types through `configureCborOptions`.
+- Embedded engines that run SurrealDB 3.3.4, and native libraries for Windows on Arm (`win-arm64`).
+- The `SurrealDb.AgentMemory` package, a client for the [Agent Memory REST API](/docs/agent-memory/reference/rest-api).
+
+## Migration checklist
+
+1. Update `SurrealDb.Net` and the embedded engine packages to version 2. Raise or remove a direct reference to Dahomey.Cbor older than 1.28.0.
+2. Find the calls to `.CreateSession()`, `.ForkSession()`, `.Sessions()` and `.BeginTransaction()` on an HTTP connection. Change the endpoint to `ws://` or `wss://`.
+3. Run the tests that read your models. Check the members that you compare with `null`.
+4. Find the `ulong` values above `long.MaxValue` and the `Half` values that version 1 wrote. Correct them in the database.
+5. Add the new members to each class that implements an SDK interface.
+6. On Linux or macOS, move embedded data that you opened with a full endpoint.
+7. Run your tests against your current server. Then upgrade the server to SurrealDB 4.0.
+
+## See also
+
+- [.NET SDK 2.0.0 release notes](https://github.com/surrealdb/surrealdb.net/releases/tag/v2.0.0) for the full list of changes
+- [3.x to 4.x upgrade guide](/docs/operate/upgrading/3x-to-4x) for upgrading the server

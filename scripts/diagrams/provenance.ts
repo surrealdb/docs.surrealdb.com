@@ -22,8 +22,15 @@ export type Verified = { against: string; on: string };
 
 export type Placement = { page: string; heading: string; hash: string };
 
+// A figure that is designed by hand rather than drawn by code. The images are
+// exported from the design file and added with import.ts, and render.ts leaves
+// them alone because no figure source draws them.
+export type Design = { tool: "figma"; file: string; light: string; dark: string };
+
 export type ManifestEntry = {
-    figure: string;
+    // The file that draws the figure; absent for a figure with a design
+    figure?: string;
+    design?: Design;
     verified?: Verified;
     // When the images were last rendered, and when a person or agent last
     // confirmed that the figure still matches pages that had changed
@@ -91,5 +98,10 @@ export function writeManifest(manifest: Manifest) {
     );
     writeFileSync(MANIFEST, `${JSON.stringify(sorted, null, 4)}\n`);
 }
+
+// What to show for the source of an entry: its figure file or its design
+export const sourceOf = (entry: ManifestEntry | undefined, fallback = "no source") =>
+    entry?.figure ??
+    (entry?.design ? `figma ${entry.design.file} ${entry.design.light}` : fallback);
 
 export const today = () => new Date().toISOString().slice(0, 10);

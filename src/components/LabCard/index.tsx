@@ -77,7 +77,6 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
         <Paper
             className={classes.root}
             style={{ "--lab-age-opacity": labAgeOpacity(item.date) }}
-            radius={0}
             p="lg"
             data-selected={selected || undefined}
         >
@@ -96,14 +95,7 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                     miw={0}
                     mih={22}
                 >
-                    {onSelect && (
-                        <CheckboxIndicator
-                            variant="surreal"
-                            className={classes.tick}
-                            checked={selected}
-                            color="var(--docs-accent)"
-                        />
-                    )}
+                    {onSelect && <CheckboxIndicator checked={selected} />}
                     {/* Same kicker treatment as the nav dropdowns' section
                         labels, so the format reads as an eyebrow rather
                         than competing with the title. */}
@@ -129,10 +121,9 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                                 // A solid tag in the product accent, not Mantine
                                 // violet: Lilac on the Database docs, with white
                                 // text as on every accent fill.
-                                color="var(--docs-accent)"
-                                c="var(--docs-accent-contrast)"
+                                color="var(--surreal-accent)"
+                                c="var(--surreal-accent-contrast)"
                                 size="md"
-                                radius={0}
                             >
                                 {topic}
                             </Badge>
@@ -205,7 +196,7 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                             fz="xs"
                             lh={1.3}
                             lineClamp={1}
-                            c="slate"
+                            c="dimmed"
                         >
                             {authorRole}
                         </Text>

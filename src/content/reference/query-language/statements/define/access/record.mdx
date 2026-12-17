@@ -121,150 +121,25 @@ An error occurred: This invite code is not valid
 
 The same pattern works in `SIGNIN`, for example to refuse a user whose account is disabled. The [`AUTHENTICATE` clause](#with-authenticate-clause) runs after both of them and can also refuse a session.
 
-### Password reset
+### Extra sign-in parameters
 
-A record access method has no built-in password reset, but the `SIGNIN` clause can accept a one-time reset token as well as a password. The reset works in two steps:
-
-1. **Your backend creates the token.** When a user asks for a reset, a backend service signed in as a [system user](/docs/learn/security/authentication/users#system-users) stores a random token with an expiry time, and sends the user a link that contains it. SurrealDB does not send email, so this step belongs to the application.
-2. **The user signs in with the token.** The client signs in with `reset_token` and the new password. `SIGNIN` checks the token, deletes it so that it works only once, and saves the new password. The client receives a token for the session, as with a normal sign-in.
+`SIGNIN` receives every parameter that the client sends, not only the ones the example above reads, so a block can branch on one of them and use `THROW` to refuse the attempt. The following access method refuses a sign-in that has no password, before it looks for a user.
 
 ```surql
 /**[test]
 
 [[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
+value = "NONE"
 
 */
-DEFINE TABLE user SCHEMAFULL PERMISSIONS FOR select, update WHERE id = $auth;
-DEFINE FIELD email ON user TYPE string;
-DEFINE FIELD pass ON user TYPE string;
-DEFINE INDEX unique_email ON user FIELDS email UNIQUE;
-
--- Record users have no access to this table
-DEFINE TABLE password_reset SCHEMAFULL PERMISSIONS NONE;
-DEFINE FIELD user ON password_reset TYPE record<user>;
-DEFINE FIELD token ON password_reset TYPE string;
-DEFINE FIELD expires_at ON password_reset TYPE datetime;
-DEFINE INDEX unique_token ON password_reset FIELDS token UNIQUE;
-
 DEFINE ACCESS account ON DATABASE TYPE RECORD
-	SIGNUP ( CREATE user SET email = $email, pass = crypto::argon2::generate($pass) )
 	SIGNIN {
-		IF $reset_token {
-			LET $reset = (
-				SELECT * FROM ONLY password_reset
-				WHERE token = $reset_token AND expires_at > time::now()
-				LIMIT 1
-			);
-			IF $reset IS NONE {
-				THROW "This reset link is not valid or has expired";
-			};
-			DELETE $reset.id;
-			RETURN UPDATE ONLY $reset.user SET pass = crypto::argon2::generate($pass);
-		};
+		IF $pass = NONE { THROW "A password is required" };
 		RETURN SELECT * FROM user WHERE email = $email AND crypto::argon2::compare(pass, $pass);
-	}
-	DURATION FOR TOKEN 15m, FOR SESSION 12h;
+	};
 ```
 
-The backend creates the token with a statement like the one below, then puts the returned `token` in the link it sends. If no user has the email address, the statement fails because `user` must be a record, and the backend can reply to the request in the same way in both cases, so that the reply does not show which addresses have an account.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-*/
--- Setup from the example above
-DEFINE TABLE user SCHEMAFULL PERMISSIONS FOR select, update WHERE id = $auth;
-DEFINE FIELD email ON user TYPE string;
-DEFINE FIELD pass ON user TYPE string;
-DEFINE INDEX unique_email ON user FIELDS email UNIQUE;
-DEFINE TABLE password_reset SCHEMAFULL PERMISSIONS NONE;
-DEFINE FIELD user ON password_reset TYPE record<user>;
-DEFINE FIELD token ON password_reset TYPE string;
-DEFINE FIELD expires_at ON password_reset TYPE datetime;
-DEFINE INDEX unique_token ON password_reset FIELDS token UNIQUE;
-
--- Setup
-CREATE user SET email = 'ann@example.com', pass = crypto::argon2::generate('secret');
-LET $email = 'ann@example.com';
-
-CREATE password_reset SET
-	user = (SELECT VALUE id FROM ONLY user WHERE email = $email LIMIT 1),
-	token = rand::string(40),
-	expires_at = time::now() + 30m
-RETURN token;
-```
-
-The client then signs in with the parameters `reset_token` and `pass`. A token that is wrong, already used or expired fails with this error:
-
-```text title="Error output"
-An error occurred: This reset link is not valid or has expired
-```
-
-After the reset, the old password no longer signs in, and the new password signs in with `email` and `pass` as usual.
+A branch on an extra parameter is also how a record access method can support a password reset with a one-time token. [Record users](/docs/learn/security/authentication/users#reset-a-forgotten-password) walks through that flow, including the table that holds the tokens.
 
 ### Signing in with another provider's token
 

@@ -7,14 +7,14 @@
  *
  * The source is a local clone of surrealdb/surrealdb (`~/surrealdb`, or
  * `SURREALDB_REPO`) read with git, and raw.githubusercontent.com when there is
- * no clone. The result is `public/errors/data.json` and the page
+ * no clone. A release whose tag is not public yet, and which the committed data
+ * already holds, keeps that data and is reported as skipped. The result is `public/errors/data.json` and the page
  * `src/content/reference/server/error-reference.mdx`.
  */
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { readReleaseSource } from "../release-source";
 import { ROOT, releaseTags } from "../system-info/data";
 import { type Code, type ErrorModel, extract, type Field } from "./extract";
 
@@ -41,20 +41,6 @@ interface Data {
         nested?: string;
     })[];
     codes: (Entry & Code)[];
-}
-
-const repo = process.env.SURREALDB_REPO ?? join(homedir(), "surrealdb");
-
-async function source(version: string): Promise<string> {
-    if (existsSync(join(repo, ".git"))) {
-        const p = Bun.spawnSync(["git", "-C", repo, "show", `v${version}:${SOURCE}`]);
-        if (p.exitCode === 0) return p.stdout.toString();
-    }
-    const res = await fetch(
-        `https://raw.githubusercontent.com/surrealdb/surrealdb/v${version}/${SOURCE}`,
-    );
-    if (!res.ok) throw new Error(`Cannot read ${SOURCE} at v${version}: ${res.status}`);
-    return res.text();
 }
 
 const cmp = (a: string, b: string) => {
@@ -254,7 +240,17 @@ const previous = (await Bun.file(DATA_FILE).exists())
     : undefined;
 
 const models: [string, ErrorModel][] = [];
-for (const t of selected) models.push([t.name, extract(await source(t.name))]);
+for (const t of selected) {
+    const code = await readReleaseSource(t.name, SOURCE);
+
+    if (code !== undefined) {
+        models.push([t.name, extract(code)]);
+    } else if (previous?.versions.includes(t.name)) {
+        console.warn(`[errors] ${SOURCE} at v${t.name} is not public: keeping the committed data`);
+    } else {
+        throw new Error(`Cannot read ${SOURCE} at v${t.name}, and no committed data has it`);
+    }
+}
 
 const data = fold(models, previous);
 await mkdir(join(ROOT, "public/errors"), { recursive: true });
