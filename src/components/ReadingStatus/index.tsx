@@ -15,6 +15,9 @@ const READ_AFTER_SECONDS = 10;
 /** Keys that scroll the page, which count as the reader scrolling. */
 const SCROLL_KEYS = new Set(["ArrowDown", "PageDown", "End", " "]);
 
+/** Where input does not scroll the page: form fields and the sidebar's own scroller. */
+const NOT_PAGE = "input, textarea, select, [contenteditable], [data-sidebar-scroll]";
+
 const LABELS: Record<Status, { label: string; color: string }> = {
     unread: { label: "Not read yet", color: "gray" },
     read: { label: "Read", color: "green" },
@@ -44,6 +47,8 @@ export function ReadingStatus({ path, hash }: ReadingStatusProps) {
         let seconds = 0;
 
         const onInput = (event: Event) => {
+            // Typing in a field and scrolling the sidebar do not scroll the page.
+            if (event.target instanceof Element && event.target.closest(NOT_PAGE)) return;
             if (!(event instanceof KeyboardEvent) || SCROLL_KEYS.has(event.key)) scrolled = true;
         };
 

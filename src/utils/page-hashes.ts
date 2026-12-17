@@ -8,7 +8,8 @@ import type { NavGroup, NavLink, NavSection } from "./navigation";
  * the sidebar can show which linked pages changed since the reader read them.
  *
  * Hashing every page takes about 100 ms, so production builds the map once per
- * server process. Development builds it on each request, so edits show at once.
+ * server process. Development builds it once for each request, which reads it
+ * several times in one synchronous pass, so edits show at once.
  */
 let cache: Map<string, string> | undefined;
 
@@ -28,7 +29,13 @@ function pageHashes(): Map<string, string> {
         }
     }
 
-    if (process.env.NODE_ENV === "production") cache = hashes;
+    cache = hashes;
+
+    if (process.env.NODE_ENV !== "production") {
+        queueMicrotask(() => {
+            cache = undefined;
+        });
+    }
 
     return hashes;
 }

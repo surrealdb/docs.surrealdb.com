@@ -13,8 +13,8 @@
 export function contentHash(source: string): string {
     const text = source
         .replace(/\/\*\*\s*\[test\][\s\S]*?\*\//g, "")
-        .replace(/^(\s*```\w*).*$/gm, "$1")
-        .replace(/\]\([^)]*\)/g, "]")
+        .replace(/^(\s*```+[\w+#.-]*).*$/gm, "$1")
+        .replace(/\]\((?:[a-z]+:|[/#.~])[^)]*\)/gi, "]")
         .replace(/\s+/g, " ")
         .trim();
 

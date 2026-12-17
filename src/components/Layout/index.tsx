@@ -108,6 +108,7 @@ export function DefaultLayout({
                                     </Title>
                                     {data.contentHash && (
                                         <ReadingStatus
+                                            key={urlPathname}
                                             path={urlPathname}
                                             hash={data.contentHash}
                                         />
