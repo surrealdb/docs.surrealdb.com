@@ -3,9 +3,28 @@ import { useDisclosure } from "@mantine/hooks";
 import { useEffect, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import { MobileHeader, MobileNav } from "./header";
-import { type MobilePageNavigation, PageNavigationProvider } from "./mobile-menu";
+import {
+    consumeKeepMenuOpen,
+    type MobilePageNavigation,
+    PageNavigationProvider,
+} from "./mobile-menu";
 import { getProductFromPath } from "./products";
 import classes from "./style.module.scss";
+
+function trimSlash(path: string): string {
+    return path.length > 1 ? path.replace(/\/$/, "") : path;
+}
+
+/** Whether an element is fully inside the area its scrolling container shows. */
+function isInView(element: HTMLElement): boolean {
+    let container = element.parentElement;
+    while (container && container.scrollHeight <= container.clientHeight) {
+        container = container.parentElement;
+    }
+    const box = element.getBoundingClientRect();
+    const area = container?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+    return box.top >= area.top && box.bottom <= area.bottom;
+}
 
 /**
  * The page frame: the canvas, the top bar and menu drawer that stand in for
@@ -36,17 +55,25 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
     // so following one of its own links has to close it.
     // biome-ignore lint/correctness/useExhaustiveDependencies: re-run on route change
     useEffect(() => {
+        if (consumeKeepMenuOpen()) return;
         closeMenu();
     }, [urlPathname]);
 
     // The menu opens on the page the reader is on, which can sit far down a
-    // long sidebar, so it is scrolled into the middle of the menu.
+    // long sidebar. The first link to that page is scrolled into the middle of
+    // the menu, but only when it is out of view, so a page listed near the top,
+    // such as the docs home, leaves the account and product controls in view.
     useEffect(() => {
         if (!menuOpened) return;
         const timer = window.setTimeout(() => {
-            menuRef.current
-                ?.querySelector('[data-mobile-page-nav] [aria-current="page"]')
-                ?.scrollIntoView({ block: "center" });
+            const menu = menuRef.current;
+            if (!menu) return;
+            const here = trimSlash(window.location.pathname);
+            const link = [...menu.querySelectorAll<HTMLAnchorElement>("a[href]")].find(
+                (a) => trimSlash(new URL(a.href).pathname) === here,
+            );
+            if (!link || isInView(link)) return;
+            link.scrollIntoView({ block: "center" });
         }, 50);
         return () => window.clearTimeout(timer);
     }, [menuOpened]);

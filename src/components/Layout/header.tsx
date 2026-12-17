@@ -1,12 +1,14 @@
 import { ActionIcon, Anchor, Box, Burger, Collapse, Group, Stack } from "@mantine/core";
 import { Icon, iconChevronDown, iconSearch } from "@surrealdb/ui";
 import { useEffect, useId, useState } from "react";
+import { navigate } from "vike/client/router";
 import { usePageContext } from "vike-react/usePageContext";
 import { openDocsSearch } from "~/components/SearchDocs";
 import { VersionMenu } from "~/components/VersionMenu";
 import { docsHref, type NavSection } from "~/utils/navigation";
+import { counterpartPath } from "~/utils/product-counterparts";
 import { HEADER_CONTROL_SIZE } from "../ColorSchemeToggle";
-import type { MobilePageNavigation } from "./mobile-menu";
+import { keepMenuOpenForNextNavigation, type MobilePageNavigation } from "./mobile-menu";
 import { flattenMenuItems, isMenuGroup, type NavEntry, navLinksForProduct } from "./nav";
 import { getProductFromPath, type ProductId } from "./products";
 import {
@@ -190,6 +192,20 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
     // The switch changes what the menu shows without leaving the page, so the
     // other product's sections and pages can be browsed in place.
     const [viewed, setViewed] = useState<ProductId>(current);
+    // Choosing a product moves to the same page there when one exists, so
+    // closing the menu leaves the reader in the product they chose. Otherwise
+    // the menu only shows that product's pages, and the reader stays put.
+    function selectProduct(id: ProductId) {
+        setViewed(id);
+        if (id === current) return;
+
+        const path = counterpartPath(urlPathname, id);
+        if (!path) return;
+
+        keepMenuOpenForNextNavigation();
+        navigate(`/docs${path === "/" ? "" : path}`);
+    }
+
     const navLinks = navLinksForProduct(viewed);
     const activeHref = useActiveOverviewHref(viewed === current ? navLinks : []);
     const pageSections =
@@ -211,7 +227,7 @@ export function MobileNav({ pageNavigation }: MobileNavProps) {
                 placement="nav_drawer"
             />
             <RailModel
-                onSelect={setViewed}
+                onSelect={selectProduct}
                 selected={viewed}
             />
             <Box
