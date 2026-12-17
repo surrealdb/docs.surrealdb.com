@@ -241,22 +241,33 @@ function isTokenPrefix(shorter: string[], longer: string[]): boolean {
 // ──────────────────────────────────────────────────────────
 
 /**
- * SDK / client-library reference lives under `/docs/languages/` (the
- * per-language API docs in the `index` collection). Generic queries
- * like "authentication" should prefer a core concept page over an SDK
- * API reference page that merely mentions the term as one of many
- * methods, so every non-SDK page gets a small boost.
- *
- * The documentation restructure (#1699) folded the former standalone
- * SDK collections (`doc-sdk-*`) into `index/languages/*`, so this is
- * now matched by URL prefix rather than by collection id.
+ * The SDK reference of each language lives under `/docs/reference/<id>/`,
+ * where `<id>` is the SDK's id in `src/utils/sdks.ts`. A generic query such as
+ * "select" or "authentication" should prefer the core page over an SDK page
+ * that shares its title, so every non-SDK page gets a small boost.
  */
-const SDK_REFERENCE_URL_PREFIX = "/docs/languages/";
+const SDK_IDS = [
+    "rust",
+    "javascript",
+    "python",
+    "golang",
+    "dotnet",
+    "java",
+    "kotlin",
+    "php",
+    "swift",
+    "mojo",
+];
 
-/** True for any hit that is not an SDK/client-library reference page. */
+const SDK_REFERENCE_URL_PREFIXES = SDK_IDS.map((id) => `/docs/reference/${id}/`);
+
+/** Words in a query that name an SDK, which means the reader wants SDK pages. */
+const SDK_QUERY_WORDS = new Set([...SDK_IDS, "go", "js", "typescript", ".net", "sdk"]);
+
+/** True for any hit that is not an SDK reference page. */
 function isCoreDoc(hit: RawSearchHit): boolean {
     const path = hit.page_path || hit.url || "";
-    return !path.startsWith(SDK_REFERENCE_URL_PREFIX);
+    return !SDK_REFERENCE_URL_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
 /**
@@ -317,6 +328,10 @@ function boostResults(hits: RawSearchHit[], query: string): RawSearchHit[] {
     const qTokens = tokenise(query);
     const comparison = extractComparisonTerms(query);
 
+    // A query that names an SDK ("rust select") asks for its pages, so the
+    // core preference does not apply.
+    const wantsSdk = qTokens.some((token) => SDK_QUERY_WORDS.has(token));
+
     const boosted = hits.map((hit) => {
         const t = normalise(hit.title || "");
         const tTokens = tokenise(hit.title || "");
@@ -340,10 +355,9 @@ function boostResults(hits: RawSearchHit[], query: string): RawSearchHit[] {
             boost *= 1.1;
         }
 
-        // Prefer core docs over SDK/client-library reference pages for
-        // general queries. SDK-specific queries still rank well because
-        // they'll have stronger BM25/vector base scores.
-        if (isCoreDoc(hit)) {
+        // Prefer core docs over SDK reference pages for queries that do not
+        // name an SDK.
+        if (!wantsSdk && isCoreDoc(hit)) {
             boost *= 1.15;
         }
 

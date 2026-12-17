@@ -1,4 +1,5 @@
-import { Box, Text, useComputedColorScheme } from "@mantine/core";
+import { Box, Button, useComputedColorScheme } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { SurrealistMini as KitSurrealistMini, type MiniConfig } from "@surrealdb/ui";
 import { useEffect, useRef, useState } from "react";
 import classes from "./style.module.scss";
@@ -21,9 +22,15 @@ type SurrealistMiniProps = Omit<MiniConfig, "transparent">;
  * instead, and cannot leave it. Until the embed is tapped, a cover over it
  * (shown only on touch screens) leaves those gestures to the page. Touching
  * anything outside the embed covers it again.
+ *
+ * On a narrow screen the query and result panels are stacked, because side by
+ * side each is too narrow to read. The embed reads its layout only when it
+ * loads, so a change of layout loads it again.
  */
-export function SurrealistMini({ theme, ...props }: SurrealistMiniProps) {
+export function SurrealistMini({ theme, orientation, ...props }: SurrealistMiniProps) {
     const siteScheme = useComputedColorScheme("dark");
+    const narrow = useMediaQuery("(max-width: 48em)", false);
+    const layout = narrow ? "vertical" : (orientation ?? "vertical");
     const scheme = theme && theme !== "auto" ? theme : siteScheme;
     const root = useRef<HTMLDivElement>(null);
     const [active, setActive] = useState(false);
@@ -43,7 +50,7 @@ export function SurrealistMini({ theme, ...props }: SurrealistMiniProps) {
         <Box
             ref={root}
             className={classes.root}
-            data-orientation={props.orientation ?? "vertical"}
+            data-orientation={layout}
         >
             {/* Square blocks behind the two panels, in the panels' own colour,
                 so their rounded corners read as square. The panels are drawn
@@ -59,8 +66,11 @@ export function SurrealistMini({ theme, ...props }: SurrealistMiniProps) {
                 aria-hidden
             />
             <KitSurrealistMini
+                key={layout}
+                className={classes.frame}
                 config={{
                     ...props,
+                    orientation: layout,
                     theme: scheme,
                     transparent: true,
                 }}
@@ -70,12 +80,13 @@ export function SurrealistMini({ theme, ...props }: SurrealistMiniProps) {
                     className={classes.touchCover}
                     onClick={() => setActive(true)}
                 >
-                    <Text
+                    <Button
                         className={classes.touchCoverHint}
-                        fz="xs"
+                        variant="filled"
+                        size="sm"
                     >
-                        Tap to use the editor
-                    </Text>
+                        Tap here to use the editor
+                    </Button>
                 </Box>
             )}
         </Box>
