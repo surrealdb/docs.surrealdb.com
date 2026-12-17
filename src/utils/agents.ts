@@ -20,7 +20,7 @@ export type ContextModel = "Project memory" | "Indexed codebase";
 /** The configuration step for one agent, as the home page's setup panel shows it. */
 export interface AgentSetup {
     /** The snippet's format, which decides how the panel lays it out. */
-    language: "bash" | "json";
+    language: "bash" | "json" | "toml";
     /** The text the copy button puts on the clipboard. */
     code: string;
     /** Where the snippet goes and what to do next, with backticks around inline code. */
@@ -66,6 +66,61 @@ export const SKILLS_COMMAND = "npx skills add surrealdb/agent-skills";
 function mcpConfig(key: string, server: Record<string, string>): string {
     return JSON.stringify({ [key]: { surrealdb: server } }, null, 2);
 }
+
+/** Where the Agent Memory guides for each coding agent live. */
+const AGENT_MEMORY_ASSISTANTS = "/docs/agent-memory/integrations/mcp-server/coding-assistants";
+
+/** An `install-mcp` command that points `client` at an Agent Memory context. */
+function installMcp(client: string): string {
+    return `npx install-mcp https://<your-context-host>/mcp \\\n  --client ${client} \\\n  --header "Authorization: Bearer <your-api-key>" \\\n  --oauth no`;
+}
+
+/** Where the `install-mcp` placeholders come from, and the skills step after it. */
+const INSTALL_MCP_WHERE = `Take the host and key from your context's API keys view in SurrealDB Studio. Then run \`${SKILLS_COMMAND}\` in your project root.`;
+
+/**
+ * The Agent Memory setup for each agent that has a guide under
+ * `AGENT_MEMORY_ASSISTANTS`, keyed by the agent's id in `AGENTS`, with the
+ * guide's slug. An agent missing here has no Agent Memory guide.
+ */
+export const AGENT_MEMORY_SETUPS: Record<string, AgentSetup & { href: string }> = {
+    "claude-code": {
+        language: "bash",
+        code: "/plugin marketplace add surrealdb/ai-claude-plugin\n/plugin install agent-memory@surrealdb",
+        where: `Run both slash commands in Claude Code, then sign in with your Surreal ID on the first tool call. Then run \`${SKILLS_COMMAND}\` in your project root.`,
+        href: `${AGENT_MEMORY_ASSISTANTS}/claude-desktop-and-code`,
+    },
+    codex: {
+        language: "toml",
+        code: '[mcp_servers.agent-memory]\nurl = "https://<your-context-host>/mcp"\nbearer_token_env_var = "AGENT_MEMORY_API_KEY"',
+        where: `Add to \`~/.codex/config.toml\` and set \`AGENT_MEMORY_API_KEY\` to your key in your shell. Then run \`${SKILLS_COMMAND}\` in your project root.`,
+        href: `${AGENT_MEMORY_ASSISTANTS}/codex`,
+    },
+    cursor: {
+        language: "bash",
+        code: installMcp("cursor"),
+        where: INSTALL_MCP_WHERE,
+        href: `${AGENT_MEMORY_ASSISTANTS}/cursor`,
+    },
+    vscode: {
+        language: "bash",
+        code: installMcp("vscode"),
+        where: INSTALL_MCP_WHERE,
+        href: `${AGENT_MEMORY_ASSISTANTS}/vscode`,
+    },
+    windsurf: {
+        language: "bash",
+        code: installMcp("windsurf"),
+        where: INSTALL_MCP_WHERE,
+        href: `${AGENT_MEMORY_ASSISTANTS}/windsurf`,
+    },
+    zed: {
+        language: "bash",
+        code: installMcp("zed"),
+        where: INSTALL_MCP_WHERE,
+        href: `${AGENT_MEMORY_ASSISTANTS}/zed`,
+    },
+};
 
 /** The document the prompt points at, served as raw markdown. */
 export const INSTRUCTIONS_PATH = "/docs/agents/instructions.md";

@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import matter from "gray-matter";
 import { RecordId } from "surrealdb";
-import { AGENTS } from "../../src/utils/agents";
+import { AGENT_MEMORY_SETUPS, AGENTS } from "../../src/utils/agents";
 import { QUERY_METHODS } from "../../src/utils/query-methods";
 import { SDKS } from "../../src/utils/sdks";
 import { PICKER_STATEMENTS } from "../../src/utils/statement-picker";
@@ -37,6 +37,13 @@ const COMPONENT_LINKS: { tag: string; targets: () => string[] }[] = [
     {
         tag: "<StatementPicker",
         targets: () => Object.values(PICKER_STATEMENTS).map((statement) => statement.href),
+    },
+    {
+        tag: '<AgentCard product="agent-memory"',
+        targets: () => [
+            "/docs/agent-memory/integrations/mcp-server/install",
+            ...Object.values(AGENT_MEMORY_SETUPS).map((setup) => setup.href),
+        ],
     },
     {
         tag: "<AgentBanner",

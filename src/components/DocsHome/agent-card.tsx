@@ -3,8 +3,15 @@ import { useClipboard } from "@mantine/hooks";
 import { Icon, iconArrowRight, iconCheck, iconCopy } from "@surrealdb/ui";
 import { Fragment, type ReactNode, useState } from "react";
 import { AgentBrand } from "~/components/AgentBrand";
-import { AGENTS, SETUP_PROMPT, SKILLS_COMMAND } from "~/utils/agents";
+import {
+    AGENT_MEMORY_SETUP_PROMPT,
+    AGENT_MEMORY_SETUPS,
+    AGENTS,
+    SETUP_PROMPT,
+    SKILLS_COMMAND,
+} from "~/utils/agents";
 import { trackEvent, trackSetupPromptCopy } from "~/utils/analytics";
+import type { ProductId } from "~/utils/product";
 import classes from "./style.module.scss";
 
 /** Long enough to read the confirmation, short enough to be gone on the next glance. */
@@ -26,39 +33,92 @@ interface CardEntry {
     link: { href: string; label: string };
 }
 
-const GENERAL_LINK = { href: "/docs/agents", label: "Setup for each agent" };
+/** The entries of one product's card, as the card lays them out. */
+interface CardEntries {
+    /** The two entries named by the tabs at the top of the card. */
+    tabs: (CardEntry & { label: string })[];
+    /** One entry per agent, chosen by its mark at the foot of the card. */
+    agents: (CardEntry & { name: string })[];
+}
 
-/** The two entries named by the tabs at the top of the card. */
-const TAB_ENTRIES: (CardEntry & { label: string })[] = [
-    {
-        value: "prompt",
-        label: "Agent prompt",
-        text: SETUP_PROMPT,
-        prose: true,
-        cta: "docs_home_agent_prompt_copy",
-        link: GENERAL_LINK,
-    },
-    {
-        value: "skills",
-        label: "Agent skills",
-        text: SKILLS_COMMAND,
-        caption: "Installs SurrealDB's Agent Skills into any agent that reads skills.",
-        cta: "docs_home_agent_skills_copy",
-        link: GENERAL_LINK,
-    },
-];
+const SKILLS_CAPTION = "Installs SurrealDB's Agent Skills into any agent that reads skills.";
 
-/** One entry per agent, chosen by its mark at the foot of the card. */
-const AGENT_ENTRIES: (CardEntry & { name: string })[] = AGENTS.map((agent) => ({
-    value: agent.id,
-    name: agent.name,
-    text: agent.setup.code,
-    caption: agent.setup.where,
-    cta: "docs_home_agent_config_copy",
-    link: { href: `/docs/agents/${agent.id}`, label: `Full ${agent.name} setup` },
-}));
+const SURREALDB_LINK = { href: "/docs/agents", label: "Setup for each agent" };
 
-const ENTRIES: CardEntry[] = [...TAB_ENTRIES, ...AGENT_ENTRIES];
+const SURREALDB_ENTRIES: CardEntries = {
+    tabs: [
+        {
+            value: "prompt",
+            label: "Agent prompt",
+            text: SETUP_PROMPT,
+            prose: true,
+            cta: "docs_home_agent_prompt_copy",
+            link: SURREALDB_LINK,
+        },
+        {
+            value: "skills",
+            label: "Agent skills",
+            text: SKILLS_COMMAND,
+            caption: SKILLS_CAPTION,
+            cta: "docs_home_agent_skills_copy",
+            link: SURREALDB_LINK,
+        },
+    ],
+    agents: AGENTS.map((agent) => ({
+        value: agent.id,
+        name: agent.name,
+        text: agent.setup.code,
+        caption: agent.setup.where,
+        cta: "docs_home_agent_config_copy",
+        link: { href: `/docs/agents/${agent.id}`, label: `Full ${agent.name} setup` },
+    })),
+};
+
+const AGENT_MEMORY_LINK = {
+    href: "/docs/agent-memory/integrations/mcp-server/install",
+    label: "Setup for each agent",
+};
+
+const AGENT_MEMORY_ENTRIES: CardEntries = {
+    tabs: [
+        {
+            value: "prompt",
+            label: "Agent prompt",
+            text: AGENT_MEMORY_SETUP_PROMPT,
+            prose: true,
+            cta: "docs_agent_prompt_agent_memory_copy",
+            link: AGENT_MEMORY_LINK,
+        },
+        {
+            value: "skills",
+            label: "Agent skills",
+            text: SKILLS_COMMAND,
+            caption: SKILLS_CAPTION,
+            cta: "docs_agent_memory_agent_skills_copy",
+            link: AGENT_MEMORY_LINK,
+        },
+    ],
+    agents: AGENTS.flatMap((agent) => {
+        const setup = AGENT_MEMORY_SETUPS[agent.id];
+        return setup
+            ? [
+                  {
+                      value: agent.id,
+                      name: agent.name,
+                      text: setup.code,
+                      caption: setup.where,
+                      cta: "docs_agent_memory_agent_config_copy",
+                      link: { href: setup.href, label: `Full ${agent.name} setup` },
+                  },
+              ]
+            : [];
+    }),
+};
+
+const PRODUCT_ENTRIES: Record<ProductId, CardEntries> = {
+    surrealdb: SURREALDB_ENTRIES,
+    "agent-memory": AGENT_MEMORY_ENTRIES,
+};
 
 /** Draws `text` with each URL in the accent colour. */
 function withUrls(text: string): ReactNode {
@@ -90,10 +150,13 @@ function withCode(text: string): ReactNode {
 }
 
 function reportCopy(entry: CardEntry) {
-    if (entry.value === "prompt") {
+    if (entry.text === SETUP_PROMPT) {
         trackSetupPromptCopy();
         return;
     }
+
+    // The Agent Memory prompt reports through its `data-cta` alone.
+    if (entry.value === "prompt") return;
 
     trackEvent("install_copy", {
         method: entry.value === "skills" ? "agent_skills" : `mcp_config_${entry.value}`,
@@ -106,12 +169,15 @@ function reportCopy(entry: CardEntry) {
  * SurrealDB, which works in any coding agent. A second tab holds the Agent
  * Skills install command, and each agent's mark at the foot switches the card
  * to that agent's own configuration, for a reader who would rather set it up
- * without a prompt.
+ * without a prompt. `product` picks whose setup the card shows; Agent Memory's
+ * Get started page shows its own as `<AgentCard product="agent-memory" />`.
  */
-export function HomeAgentCard() {
+export function HomeAgentCard({ product = "surrealdb" }: { product?: ProductId }) {
     const [value, setValue] = useState("prompt");
     const clipboard = useClipboard({ timeout: COPIED_TIMEOUT });
-    const active = ENTRIES.find((entry) => entry.value === value) ?? ENTRIES[0];
+    const { tabs, agents } = PRODUCT_ENTRIES[product] ?? SURREALDB_ENTRIES;
+    const entries: CardEntry[] = [...tabs, ...agents];
+    const active = entries.find((entry) => entry.value === value) ?? entries[0];
 
     function select(next: string) {
         setValue(next);
@@ -131,7 +197,7 @@ export function HomeAgentCard() {
                     wrap="nowrap"
                 >
                     <Tabs.List>
-                        {TAB_ENTRIES.map((entry) => (
+                        {tabs.map((entry) => (
                             <Tabs.Tab
                                 key={entry.value}
                                 value={entry.value}
@@ -162,7 +228,7 @@ export function HomeAgentCard() {
                         </UnstyledButton>
                     </Tooltip>
                 </Group>
-                {ENTRIES.map((entry) => (
+                {entries.map((entry) => (
                     <Tabs.Panel
                         key={entry.value}
                         value={entry.value}
@@ -192,7 +258,7 @@ export function HomeAgentCard() {
                     role="group"
                     aria-label="Set up a specific agent"
                 >
-                    {AGENT_ENTRIES.map((entry) => (
+                    {agents.map((entry) => (
                         <UnstyledButton
                             key={entry.value}
                             className={classes.agentMark}
