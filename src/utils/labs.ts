@@ -43,6 +43,21 @@ export const labLanguages = [
     "SurrealQL",
 ] as const;
 
+/** The syntax-highlighting id of each language, for a lab's snippet. */
+const LANGUAGE_IDS: Record<(typeof labLanguages)[number], string> = {
+    Python: "python",
+    Rust: "rust",
+    TypeScript: "ts",
+    Go: "go",
+    Java: "java",
+    PHP: "php",
+    SurrealQL: "surql",
+};
+
+/** The highlighting id for a lab's snippet: its first language, or plain text. */
+export const snippetLanguage = (languages?: readonly string[]): string =>
+    LANGUAGE_IDS[languages?.[0] as (typeof labLanguages)[number]] ?? "text";
+
 /** A lab keeps full opacity for its first year. */
 const FADE_START_DAYS = 365;
 /** By three years old a lab has faded to `FADE_MIN_OPACITY`, and stays there. */

@@ -88,7 +88,7 @@ export const labSchema = strictObject({
     date: iso.date(),
     description: string().optional(),
     url: string().optional(),
-    /** Cover image URL. Only the RSS feed uses it; the listing shows no images. */
+    /** Cover image URL. The listing card and the RSS feed show it. */
     image: string().optional(),
     stage: _enum(labStages),
     format: _enum(labFormats),
@@ -103,6 +103,8 @@ export const labSchema = strictObject({
     ),
     topics: _enum(labTopics).array().default([]),
     languages: _enum(labLanguages).array().optional(),
+    /** A code snippet shown on the card and in the RSS feed, highlighted as the first of `languages`. */
+    snippet: string().optional(),
 });
 
 export type LabSchema = output<typeof labSchema>;
