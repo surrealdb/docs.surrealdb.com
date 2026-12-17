@@ -9,6 +9,7 @@ import { RelatedContent } from "~/components/RelatedContent";
 import type { PageData } from "~/utils/data";
 import { CopyPageMenu } from "../CopyPageMenu";
 import { Footer } from "../Footer";
+import { InstallSkillsButton } from "../InstallSkillsButton";
 import { useMobilePageNavigation } from "./mobile-menu";
 import { PageNavigation } from "./page-navigation";
 import { Shell, ShellPanel } from "./shell";
@@ -114,7 +115,14 @@ export function DefaultLayout({
                                         />
                                     )}
                                 </Box>
-                                <CopyPageMenu />
+                                <Group
+                                    gap="xs"
+                                    wrap="nowrap"
+                                    flex="none"
+                                >
+                                    <InstallSkillsButton />
+                                    <CopyPageMenu />
+                                </Group>
                             </Group>
                             {/*
                              * The frontmatter description is deliberately not

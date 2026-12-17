@@ -62,9 +62,14 @@ export const AGENT_MEMORY_SETUP_PROMPT =
 /** Installs the official Agent Skills into the project it runs in. */
 export const SKILLS_COMMAND = "npx skills add surrealdb/agent-skills";
 
+/** The official Agent Skills repository. */
+const AGENT_SKILLS_REPO = "https://github.com/surrealdb/agent-skills";
+
+/** Installs the official Agent Skills, as the button beside "Copy page" shows it. */
+export const SKILLS_INSTALL_COMMAND = `npx skills add ${AGENT_SKILLS_REPO}`;
+
 /** Installs only the Agent Memory docs skill from the official Agent Skills. */
-export const AGENT_MEMORY_SKILLS_COMMAND =
-    "npx skills add https://github.com/surrealdb/agent-skills --skill surrealdb-agent-memory-docs";
+export const AGENT_MEMORY_SKILLS_COMMAND = `${SKILLS_INSTALL_COMMAND} --skill surrealdb-agent-memory-docs`;
 
 /** The JSON body of an MCP configuration that holds only the SurrealDB server. */
 function mcpConfig(key: string, server: Record<string, string>): string {
