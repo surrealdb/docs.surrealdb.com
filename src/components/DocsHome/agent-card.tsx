@@ -6,6 +6,7 @@ import { AgentBrand } from "~/components/AgentBrand";
 import {
     AGENT_MEMORY_SETUP_PROMPT,
     AGENT_MEMORY_SETUPS,
+    AGENT_MEMORY_SKILLS_COMMAND,
     AGENTS,
     SETUP_PROMPT,
     SKILLS_COMMAND,
@@ -92,8 +93,9 @@ const AGENT_MEMORY_ENTRIES: CardEntries = {
         {
             value: "skills",
             label: "Agent skills",
-            text: SKILLS_COMMAND,
-            caption: SKILLS_CAPTION,
+            text: AGENT_MEMORY_SKILLS_COMMAND,
+            caption:
+                "Installs the Agent Memory skill from SurrealDB's Agent Skills into any agent that reads skills.",
             cta: "docs_agent_memory_agent_skills_copy",
             link: AGENT_MEMORY_LINK,
         },

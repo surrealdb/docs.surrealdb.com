@@ -62,6 +62,10 @@ export const AGENT_MEMORY_SETUP_PROMPT =
 /** Installs the official Agent Skills into the project it runs in. */
 export const SKILLS_COMMAND = "npx skills add surrealdb/agent-skills";
 
+/** Installs only the Agent Memory docs skill from the official Agent Skills. */
+export const AGENT_MEMORY_SKILLS_COMMAND =
+    "npx skills add https://github.com/surrealdb/agent-skills --skill surrealdb-agent-memory-docs";
+
 /** The JSON body of an MCP configuration that holds only the SurrealDB server. */
 function mcpConfig(key: string, server: Record<string, string>): string {
     return JSON.stringify({ [key]: { surrealdb: server } }, null, 2);
@@ -76,7 +80,7 @@ function installMcp(client: string): string {
 }
 
 /** Where the `install-mcp` placeholders come from, and the skills step after it. */
-const INSTALL_MCP_WHERE = `Take the host and key from your context's API keys view in SurrealDB Studio. Then run \`${SKILLS_COMMAND}\` in your project root.`;
+const INSTALL_MCP_WHERE = `Take the host and key from your context's API keys view in SurrealDB Studio. Then run \`${AGENT_MEMORY_SKILLS_COMMAND}\` in your project root.`;
 
 /**
  * The Agent Memory setup for each agent that has a guide under
@@ -87,13 +91,13 @@ export const AGENT_MEMORY_SETUPS: Record<string, AgentSetup & { href: string }> 
     "claude-code": {
         language: "bash",
         code: "/plugin marketplace add surrealdb/ai-claude-plugin\n/plugin install agent-memory@surrealdb",
-        where: `Run both slash commands in Claude Code, then sign in with your Surreal ID on the first tool call. Then run \`${SKILLS_COMMAND}\` in your project root.`,
+        where: `Run both slash commands in Claude Code, then sign in with your Surreal ID on the first tool call. Then run \`${AGENT_MEMORY_SKILLS_COMMAND}\` in your project root.`,
         href: `${AGENT_MEMORY_ASSISTANTS}/claude-desktop-and-code`,
     },
     codex: {
         language: "toml",
         code: '[mcp_servers.agent-memory]\nurl = "https://<your-context-host>/mcp"\nbearer_token_env_var = "AGENT_MEMORY_API_KEY"',
-        where: `Add to \`~/.codex/config.toml\` and set \`AGENT_MEMORY_API_KEY\` to your key in your shell. Then run \`${SKILLS_COMMAND}\` in your project root.`,
+        where: `Add to \`~/.codex/config.toml\` and set \`AGENT_MEMORY_API_KEY\` to your key in your shell. Then run \`${AGENT_MEMORY_SKILLS_COMMAND}\` in your project root.`,
         href: `${AGENT_MEMORY_ASSISTANTS}/codex`,
     },
     cursor: {
