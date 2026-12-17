@@ -10,10 +10,10 @@ import {
     Title,
     UnstyledButton,
 } from "@mantine/core";
-import { Icon, iconArrowUpRight, iconSurreal, Spacer } from "@surrealdb/ui";
+import { CodeBlock, Icon, iconArrowUpRight, iconSurreal, Spacer } from "@surrealdb/ui";
 import { memo } from "react";
 import placeholderAvatar from "~/assets/img/labs-authors/placeholder.png";
-import { labAgeOpacity } from "~/utils/labs";
+import { labAgeOpacity, snippetLanguage } from "~/utils/labs";
 import classes from "./style.module.scss";
 
 const AUTHOR_AVATARS = import.meta.glob<string>("../../assets/img/labs-authors/*.{jpg,png}", {
@@ -39,6 +39,7 @@ export interface LabCardItem {
           };
     topics: string[];
     languages?: string[];
+    snippet?: string;
 }
 
 export interface LabCardProps {
@@ -154,6 +155,16 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                 >
                     {description}
                 </Text>
+            )}
+
+            {item.snippet && (
+                // The whole card is a link or a button, so the copy button is hidden.
+                <CodeBlock
+                    mt="xs"
+                    value={item.snippet}
+                    lang={snippetLanguage(item.languages)}
+                    copyCodeProps={{ display: "none" }}
+                />
             )}
 
             <Spacer />

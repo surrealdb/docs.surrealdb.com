@@ -103,6 +103,8 @@ export const labSchema = strictObject({
     ),
     topics: _enum(labTopics).array().default([]),
     languages: _enum(labLanguages).array().optional(),
+    /** A code snippet shown on the card and in the RSS feed, highlighted as the first of `languages`. */
+    snippet: string().optional(),
 });
 
 export type LabSchema = output<typeof labSchema>;
