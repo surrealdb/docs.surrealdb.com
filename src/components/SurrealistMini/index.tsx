@@ -1,10 +1,13 @@
-import { Box, Button, useComputedColorScheme } from "@mantine/core";
+import { Box, Button, Loader, Text, useComputedColorScheme } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { SurrealistMini as KitSurrealistMini, type MiniConfig } from "@surrealdb/ui";
 import { useEffect, useRef, useState } from "react";
 import classes from "./style.module.scss";
 
 type SurrealistMiniProps = Omit<MiniConfig, "transparent">;
+
+/** How long to wait for the embed to report it is ready before showing it anyway. */
+const READY_FALLBACK_MS = 20_000;
 
 /**
  * The kit's Surrealist embed, drawn on the card surface.
@@ -26,6 +29,12 @@ type SurrealistMiniProps = Omit<MiniConfig, "transparent">;
  * On a narrow screen the query and result panels are stacked, because side by
  * side each is too narrow to read. The embed reads its layout only when it
  * loads, so a change of layout loads it again.
+ *
+ * The embed takes a few seconds to start, longer on a slow connection, and
+ * draws nothing until then. Being transparent, it would show two empty panels
+ * in that time, which reads as broken. It posts a `ready` message to this page
+ * once it has drawn, so until then a loader stands in for it. Should the
+ * message never come, the embed is shown anyway after a while.
  */
 export function SurrealistMini({ theme, orientation, ...props }: SurrealistMiniProps) {
     const siteScheme = useComputedColorScheme("dark");
@@ -33,7 +42,27 @@ export function SurrealistMini({ theme, orientation, ...props }: SurrealistMiniP
     const layout = narrow ? "vertical" : (orientation ?? "vertical");
     const scheme = theme && theme !== "auto" ? theme : siteScheme;
     const root = useRef<HTMLDivElement>(null);
+    const frame = useRef<HTMLIFrameElement>(null);
     const [active, setActive] = useState(false);
+    const [ready, setReady] = useState(false);
+
+    // A new layout loads the embed again, so it is not ready until it says so.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: reset on each new layout
+    useEffect(() => {
+        setReady(false);
+        const fallback = setTimeout(() => setReady(true), READY_FALLBACK_MS);
+        return () => clearTimeout(fallback);
+    }, [layout]);
+
+    useEffect(() => {
+        const onMessage = (event: MessageEvent) => {
+            if (event.source !== frame.current?.contentWindow) return;
+            if (event.data?.action === "ready") setReady(true);
+        };
+
+        window.addEventListener("message", onMessage);
+        return () => window.removeEventListener("message", onMessage);
+    }, []);
 
     useEffect(() => {
         if (!active) return;
@@ -51,6 +80,7 @@ export function SurrealistMini({ theme, orientation, ...props }: SurrealistMiniP
             ref={root}
             className={classes.root}
             data-orientation={layout}
+            data-ready={ready || undefined}
         >
             {/* Square blocks behind the two panels, in the panels' own colour,
                 so their rounded corners read as square. The panels are drawn
@@ -67,6 +97,7 @@ export function SurrealistMini({ theme, orientation, ...props }: SurrealistMiniP
             />
             <KitSurrealistMini
                 key={layout}
+                frameRef={frame}
                 className={classes.frame}
                 config={{
                     ...props,
@@ -75,7 +106,21 @@ export function SurrealistMini({ theme, orientation, ...props }: SurrealistMiniP
                     transparent: true,
                 }}
             />
-            {!active && (
+            {!ready && (
+                <Box
+                    className={classes.loading}
+                    role="status"
+                >
+                    <Loader size="sm" />
+                    <Text
+                        fz="sm"
+                        c="var(--surreal-text-secondary)"
+                    >
+                        Loading the editor…
+                    </Text>
+                </Box>
+            )}
+            {ready && !active && (
                 <Box
                     className={classes.touchCover}
                     onClick={() => setActive(true)}
