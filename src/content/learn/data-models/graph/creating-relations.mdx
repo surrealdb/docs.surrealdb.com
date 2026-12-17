@@ -197,9 +197,66 @@ SELECT <-wrote<-user->wrote->comment FROM comment;
 
 ## One edge table with fields, or one table per relationship
 
-Fields on an edge table give a choice between one table for each kind of relationship and a single table whose fields describe the relationship.
+The meaning of a relationship can be stored in the fields of an edge, in the name of its table, or partly in each. None of these is the right one in every case: each answers the same questions with a different query, and each makes a different kind of change easy.
 
-Imagine a database that holds detailed information on the relations between NPCs in a game that are made to be as realistic as possible. Two of the characters have a rocky past but finally end up married. During this period, we might have tracked their relationship by adding and removing graph edges between the two of them as they move from a stage of being friends, to dating, to hating each other, to finally ending up married.
+The three forms below store the same people. Ana is a close friend of Ben, a friend of Cai, a distant friend of Dev and a colleague of Eve. Each form then answers the same three questions: who are Ana's close friends, who are all her friends, and who does she know at all. A traversal returns edges in the order of their record IDs, which are random here, so the queries that return several people sort them.
+
+### All the meaning in fields
+
+A single `likes` table holds every relationship, and two fields say what kind it is and how strong it is, from `1` for a distant friend to `3` for a close one:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev, person:eve]"
+
+*/
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->likes->person:ben SET kind = 'friend', strength = 3;
+RELATE person:ana->likes->person:cai SET kind = 'friend', strength = 2;
+RELATE person:ana->likes->person:dev SET kind = 'friend', strength = 1;
+RELATE person:ana->likes->person:eve SET kind = 'colleague', strength = 2;
+
+-- Close friends
+person:ana->(likes WHERE kind = 'friend' AND strength = 3)->person;
+//- [person:ben]
+
+-- All friends
+(person:ana->(likes WHERE kind = 'friend')->person).sort();
+//- [person:ben, person:cai, person:dev]
+
+-- Everyone Ana knows
+(person:ana->likes->person).sort();
+//- [person:ben, person:cai, person:dev, person:eve]
+```
+
+The condition in parentheses is part of the path, so the query checks each edge as it walks it and never follows the edges that fail. The same condition can also be written in square brackets, as in `->likes[WHERE kind = 'friend']->person`. Both forms return the same records, but the square brackets are the general [array filter](/docs/reference/query-language/language-primitives/data-types/arrays#filtering-and-mapping-with-array-functions), which runs after every edge has been walked. On a record with many edges, only the parenthesised form stays fast.
+
+### Some of the meaning in the table name
+
+The kind of relationship moves into the table name, as `friends_with` and `works_with`, and the strength stays a field:
 
 ```surql
 /**[test]
@@ -219,138 +276,40 @@ error = false
 [[test.results]]
 error = false
 
-*/
-CREATE person:one, person:two;
--- These three relations would end up deleted
-RELATE person:one->friends_with->person:two;
-RELATE person:one->dating->person:two;
-RELATE person:one->hates->person:two;
--- Finally this would be the graph edge connecting the two
-RELATE person:one->married->person:two;
-```
-
-This works well to track the current state of the relationship, but creating a more general table such as `knows` along with a number of fields can be a better method to track the changing relationship over time. The following shows the relationship between the two `person` records, along with a third record called `person:three` who went to the same school and once dated `person:one`.
-
-```surql
-/**[test]
+[[test.results]]
+value = "[person:ben]"
 
 [[test.results]]
-value = "[{ id: person:one }, { id: person:two }, { id: person:three }]"
-[[test.results]]
-value = "[{ has_been_friends: true, has_dated: true, has_hated: true, id: knows:i7yz3l6dcje9it8qbuwo, in: person:one, married_to: true, out: person:two }]"
-skip-record-id-key = true
-[[test.results]]
-value = "[{ has_dated: true, id: knows:0xfnkabcg0um428rtj2o, in: person:one, out: person:three, same_high_school: true }]"
-skip-record-id-key = true
-*/
-
-CREATE person:one, person:two, person:three;
-RELATE person:one->knows->person:two SET
-    has_been_friends = true,
-    has_dated = true,
-    has_hated = true,
-    married_to = true;
-
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = true;
-```
-
-With these fields in place, a `WHERE` clause inside the arrows does refined searches on relationships of a certain type. The condition sits in parentheses, as part of the path, so it becomes the edge scan's own predicate and the edges that fail it are never followed.
-
-```surql
-/**[test]
+value = "[person:ben, person:cai, person:dev]"
 
 [[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
-
-[[test.results]]
-error = false
+value = "[person:ben, person:cai, person:dev, person:eve]"
 
 */
--- Setup from the example above
-CREATE person:one, person:two, person:three;
-RELATE person:one->knows->person:two SET
-    has_been_friends = true,
-    has_dated = true,
-    has_hated = true,
-    married_to = true;
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->friends_with->person:ben SET strength = 3;
+RELATE person:ana->friends_with->person:cai SET strength = 2;
+RELATE person:ana->friends_with->person:dev SET strength = 1;
+RELATE person:ana->works_with->person:eve;
 
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = true;
+-- Close friends
+person:ana->(friends_with WHERE strength = 3)->person;
+//- [person:ben]
 
-SELECT 
-	->knows->person AS knows,
-	->(knows WHERE has_dated)->person AS has_dated,
-	->(knows WHERE same_high_school
-	  AND has_dated)->person AS dated_and_same_school
- FROM person:one;
+-- All friends
+(person:ana->friends_with->person).sort();
+//- [person:ben, person:cai, person:dev]
+
+-- Everyone Ana knows
+(person:ana->(friends_with, works_with)->person).sort();
+//- [person:ben, person:cai, person:dev, person:eve]
 ```
 
-The same condition can also be written in square brackets, as in `->knows[WHERE has_dated]->person`. Both forms return the same records, but they do different work. The parenthesised form filters the edges as the query walks them, while the square brackets are the general [array filter](/docs/reference/query-language/language-primitives/data-types/arrays#filtering-and-mapping-with-array-functions), which runs after every edge has been walked. On a record with many edges, only the parenthesised form stays fast.
+A path can name several edge tables at once, separated by commas inside the parentheses.
 
-```surql title="Output"
-[
-	{
-		dated_and_same_school: [
-			person:three
-		],
-		has_dated: [
-			person:two,
-			person:three
-		],
-		knows: [
-			person:two,
-			person:three
-		]
-	}
-]
-```
+### All the meaning in table names
 
-Because the `WHERE` clause simply checks for [truthiness](/docs/reference/query-language/language-primitives/data-types/values#values-and-truthiness) (whether a value is present and not empty), these fields do not necessarily need to be booleans and can even be complex objects.
-
-```surql
-/**[test]
-
-[[test.results]]
-value = "[{ has_been_friends: true, has_dated: { from: pd'2020-12-25', to: pd'2023-12-25' }, has_hated: { from: pd'2023-12-25', to: pd'2024-03-01' }, id: knows:dzj9fmhh22kodz8h2nhl, in: person:one, married_to: { since: pd'2024-03-01' }, out: person:two, same_high_school: false }]"
-skip-record-id-key = true
-[[test.results]]
-value = "[{ has_dated: { from: pd'2019-09-10', to: pd'2020-12-31' }, id: knows:gc5993blynpzf5l52qs4, in: person:one, out: person:three, same_high_school: true }]"
-skip-record-id-key = true
-*/
-
-RELATE person:one->knows->person:two SET
-	same_high_school = false,
-    has_been_friends = true,
-    has_dated = {
-		from: pd'2020-12-25',
-		to: pd'2023-12-25'
-	},
-    has_hated = {
-		from: pd'2023-12-25',
-		to: pd'2024-03-01'
-	},
-    married_to = {
-		since: pd'2024-03-01'
-	};
-
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = {
-		from: pd'2019-09-10',
-		to: pd'2020-12-31'
-	};
-```
-
-With these objects, a jealous `person:two` could do a check on `person:one` to see how many relationships with `has_dated` have an end time that overlaps with the `has_dated` period of `person:one` and `person:two`.
+Each kind and strength of relationship has a table of its own, and the edges hold no fields:
 
 ```surql
 /**[test]
@@ -367,34 +326,107 @@ error = false
 [[test.results]]
 error = false
 
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev, person:eve]"
+
 */
--- Setup from the examples above
-CREATE person:one, person:two, person:three;
-RELATE person:one->knows->person:two SET
-	same_high_school = false,
-    has_been_friends = true,
-    has_dated = {
-		from: pd'2020-12-25',
-		to: pd'2023-12-25'
-	},
-    has_hated = {
-		from: pd'2023-12-25',
-		to: pd'2024-03-01'
-	},
-    married_to = {
-		since: pd'2024-03-01'
-	};
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->close_friends_with->person:ben;
+RELATE person:ana->friends_with->person:cai;
+RELATE person:ana->weak_friends_with->person:dev;
+RELATE person:ana->works_with->person:eve;
 
-RELATE person:one->knows->person:three SET
-    same_high_school = true,
-    has_dated = {
-		from: pd'2019-09-10',
-		to: pd'2020-12-31'
-	};
+-- Close friends
+person:ana->close_friends_with->person;
+//- [person:ben]
 
-SELECT id, ->(knows WHERE same_high_school
-  AND has_dated.to > pd'2020-12-25')->person FROM person:one;
+-- All friends
+(person:ana->(close_friends_with, friends_with, weak_friends_with)->person).sort();
+//- [person:ben, person:cai, person:dev]
+
+-- Everyone Ana knows
+(person:ana->?->person).sort();
+//- [person:ben, person:cai, person:dev, person:eve]
 ```
+
+The `?` in the last query matches an edge in any table.
+
+### Choosing a form
+
+The paths below are the ones each form uses, grouped by question, in the order fields, some of each, and table names:
+
+```surql notest
+-- Close friends
+person:ana->(likes WHERE kind = 'friend' AND strength = 3)->person
+person:ana->(friends_with WHERE strength = 3)->person
+person:ana->close_friends_with->person
+
+-- All friends
+person:ana->(likes WHERE kind = 'friend')->person
+person:ana->friends_with->person
+person:ana->(close_friends_with, friends_with, weak_friends_with)->person
+
+-- Everyone Ana knows
+person:ana->likes->person
+person:ana->(friends_with, works_with)->person
+person:ana->?->person
+```
+
+The more of the meaning a table name holds, the fewer edges a narrow question reads. The query for close friends in the last form reads only the close friendships, while the `likes` query reads all of Ana's `likes` edges and checks the fields of each. A table of its own can also have its own [`TYPE RELATION`](#define-a-table-as-a-relation-for-type-safety-and-surrealdb-studio) definition and its own fields.
+
+The more of the meaning the fields hold, the easier a relationship is to change. When Cai becomes a close friend, the `likes` form changes one field with `UPDATE`, while the last form deletes the `friends_with` edge and creates a `close_friends_with` one. A new kind of relationship in the `likes` form is a new value in a field, with no new table and no change to the queries that ask for everyone.
+
+The middle form is a common choice: the table name holds the kind of relationship, which rarely changes, and a field holds the degree, which does.
+
+### Fields that record a history
+
+A `WHERE` condition inside the arrows checks the [truthiness](/docs/reference/query-language/language-primitives/data-types/values#values-and-truthiness) of a value, so a field that is present and not empty passes. A field can then be an object that records when a relationship held, and one edge can keep the history of a relationship that changed over time:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[]"
+
+*/
+CREATE person:ana, person:ben;
+RELATE person:ana->knows->person:ben SET
+    friends = { since: d'2015-06-01' },
+    dated = { from: d'2020-12-25', to: d'2023-12-25' },
+    married = { since: d'2024-03-01' };
+
+person:ana->(knows WHERE dated)->person;
+//- [person:ben]
+
+person:ana->(knows WHERE dated.to < d'2024-01-01')->person;
+//- [person:ben]
+
+person:ana->(knows WHERE engaged)->person;
+//- []
+```
+
+With a table for each stage instead, such as `friends_with`, `dating` and `married`, the history is kept as one edge for each stage, and a stage that ends is an edge that is deleted.
 
 ## Define a table as a relation for type safety and SurrealDB Studio
 
