@@ -539,8 +539,6 @@ export function composeBundleMarkdown(bundle: LlmsBundle, pages: CorpusPage[]): 
     );
 }
 
-const htmlEscape = (text: string) => text.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
-
 const xmlEscape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /**
@@ -565,7 +563,7 @@ export function composeLabsFeed(filters: string | null): string {
     const entries = items.map((i) => {
         const by = i.author === "surrealdb" ? "SurrealDB" : i.author.name;
         const link = i.url ?? "https://surrealdb.com/docs/labs";
-        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description>${i.snippet ? `<content:encoded>${xmlEscape(`<pre><code class="language-${snippetLanguage(i.languages)}">${htmlEscape(i.snippet)}</code></pre>`)}</content:encoded>` : ""}${i.image ? `<media:content url="${xmlEscape(i.image)}" medium="image"/>` : ""}</item>`;
+        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description>${i.snippet ? `<content:encoded>${xmlEscape(`<pre><code class="language-${snippetLanguage(i.languages)}">${xmlEscape(i.snippet)}</code></pre>`)}</content:encoded>` : ""}${i.image ? `<media:content url="${xmlEscape(i.image)}" medium="image"/>` : ""}</item>`;
     });
 
     return `<?xml version="1.0" encoding="UTF-8"?>

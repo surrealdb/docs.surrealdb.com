@@ -1121,7 +1121,7 @@ export const Content = defineCollection({
 - **`labSchema`** - one Labs entry, checked by `bun run generate:labs` and
   `bun run generate:labs-blog` rather than by a collection. `title`, `date`,
   `stage` (journey: Explore to Operate), `format` (what kind of thing it is) and
-  `author` required; `description`, `url`, `topics` and `languages` optional.
+  `author` required; `description`, `url`, `topics`, `languages` and `snippet` optional.
   The values live in `src/utils/labs.ts`.
 
 `type: "both"` means `__category.json` files are collection entries as well, and
@@ -1803,7 +1803,7 @@ only after doing the same.
 
 `/docs/labs` lists projects, tutorials, videos and talks, with a search and filters by stage, format, topic and language. Its entries are maintained in the [awesome-surreal](https://github.com/surrealdb/awesome-surreal) repository, one YAML file per entry in `entries/`, and the same files generate that repository's README, so the README and Labs list the same things. A new entry is a pull request there, not here.
 
-This repository holds a copy in `src/data/labs.json`, which `bun run generate:labs` writes from awesome-surreal's `main` branch and which is committed, so the docs never fetch it at build or request time. Run it after an entry merges there. `AWESOME_SURREAL_REF` reads another branch or a commit, and `AWESOME_SURREAL_DIR` reads a local checkout. The script checks every entry against `labSchema`, so a stage, format, topic or language that `src/utils/labs.ts` does not list fails the import: add the value to `src/utils/labs.ts` first, because the filters are built from that file. An entry marked `labs: false` is in the README only.
+This repository holds a copy in `src/data/labs.json`, which `bun run generate:labs` writes from awesome-surreal's `main` branch and which is committed, so the docs never fetch it at build or request time. Run it after an entry merges there. `AWESOME_SURREAL_REF` reads another branch or a commit, and `AWESOME_SURREAL_DIR` reads a local checkout. The script checks every entry against `labSchema`, so a stage, format, topic or language that `src/utils/labs.ts` does not list fails the import: add the value to `src/utils/labs.ts` first, because the filters are built from that file. An entry marked `labs: false` is in the README only. An entry's `snippet` is a code block that the card and the RSS feed show, highlighted as the first of its `languages` and as plain text when it has none, so keep it short.
 
 A card shows an author photo from `src/assets/img/labs-authors/<avatar>.jpg` (or `.png`) when the entry names an `avatar` and the file exists, and a placeholder otherwise. An entry that gives the author's `github` username and no `avatar` gets the photo from that GitHub profile: `generate:labs` downloads it once, saves it under the username in lowercase, and the photo is committed with `labs.json`, so the site never loads images from GitHub and the CSP needs no change. A photo is not downloaded again, so to replace one, delete the file and run the import again. Check new photos in the diff before committing.
 
