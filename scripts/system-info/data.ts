@@ -89,8 +89,25 @@ export function merge(
 ): History {
     const items = new Map<string, { item: Item; set: Set<number> }>();
 
+    // A release that sorts before the newest ones, such as a patch of an older
+    // line, shifts the indexes after it, so the stored ranges follow the names
+    const position = new Map(tags.map((tag, index) => [tag.name, index]));
+    const moved = (old: number) => {
+        const name = history?.tags[old]?.name;
+
+        return name === undefined ? undefined : position.get(name);
+    };
+
     for (const item of history?.items ?? []) {
-        items.set(keyOf(item.group, item.path), { item, set: expand(item.ranges) });
+        const set = new Set<number>();
+
+        for (const old of expand(item.ranges)) {
+            const index = moved(old);
+
+            if (index !== undefined) set.add(index);
+        }
+
+        items.set(keyOf(item.group, item.path), { item, set });
     }
 
     for (const [index, probe] of probes) {

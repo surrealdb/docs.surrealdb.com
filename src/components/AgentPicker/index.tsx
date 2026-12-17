@@ -36,7 +36,7 @@ function AgentCard({ agent }: AgentCardProps) {
                     <Box miw={0}>
                         <Text
                             fz="xs"
-                            c="slate"
+                            c="dimmed"
                             lineClamp={1}
                         >
                             {agent.vendor}

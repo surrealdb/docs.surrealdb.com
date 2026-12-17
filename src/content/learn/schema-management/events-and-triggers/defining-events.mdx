@@ -6,20 +6,22 @@ description: "Running logic after creates, updates, and deletes with DEFINE EVEN
 
 # Defining events
 
-Events let the database react to record changes: write an audit log, normalise related records, or enqueue follow-up work. They run after the record change but inside the same transaction (unless you opt into async), and they see [$before and $after](/docs/reference/query-language/language-primitives/parameters#before-after) snapshots of the record.
+An event is a block of SurrealQL, defined with [`DEFINE EVENT`](/docs/reference/query-language/statements/define/event), that the database runs when a record in a table is created, updated or deleted. Events can write to an audit log, update related records or queue follow-up work, and the application does not have to send those queries itself.
 
-> [!NOTE]
-> Events are a side effect of normal writes. They are not fired during a bulk [import](/docs/reference/cli/db/commands/import).
+An event runs after the record change, in the same transaction as the statement that made the change. If the event fails, the whole statement is rolled back, so the change and its effects either all happen or none do. An event that should not hold up the write can be made [async](#async-events), which runs it in a separate transaction afterwards.
 
-## Key ideas
+Events run on normal writes. A bulk [import](/docs/reference/cli/db/commands/import) does not fire them.
 
-* `$event`: `"CREATE"`, `"UPDATE"`, or `"DELETE"`.
-* `$before` / `$after`: state immediately before and after the change.
-* `$value`: the record as seen by the event (after create/update, before delete).
-* `WHEN`: optional filter so the body runs only when something meaningful changed.
-* `THEN`: the SurrealQL block to execute.
+## Parts of an event
 
-You need the usual database privileges and [`USE`](/docs/reference/query-language/statements/use) scope. Full syntax and async options are in [`DEFINE EVENT`](/docs/reference/query-language/statements/define/event); [Reactive patterns](/docs/learn/schema-management/events-and-triggers/reactive-patterns) covers ASYNC, RETRY, and MAXDEPTH.
+A `DEFINE EVENT` statement names the event and its table, then gives an optional `WHEN` condition and a `THEN` block. The block runs only when the condition is true, or on every change if there is no `WHEN`. Both can read these variables:
+
+* `$event`: `"CREATE"`, `"UPDATE"` or `"DELETE"`.
+* `$before` and `$after`: the record immediately before and after the change. [`$before` is `NONE`](/docs/reference/query-language/language-primitives/parameters#before-after) on a create, and `$after` is `NONE` on a delete.
+* `$value`: the record as the event sees it, which is the state after a create or update and the state before a delete.
+* `$input`: the data that the statement supplied, such as the fields of a `SET` clause or a `CONTENT` object, which is often less than the whole record. [Accessing `$input` in events](#accessing-input-in-events) shows it in use.
+
+[Automatic behaviour](/docs/learn/schema-management/events-and-triggers/automatic-behaviour) compares events with the other things a schema can do on its own.
 
 ## Example usage
 
@@ -197,7 +199,7 @@ SELECT * FROM post;
 
 ## Specific events
 
-You can trigger events based on specific events. You can use the variable `$event` to detect what type of event is triggered on the table. The shop sends a notification when the price of a product changes or when a product is removed, and audits every change. An event without a `WHEN` clause, such as `product_audit` below, runs on every create, update and delete.
+The `$event` variable tells an event which kind of write it is running for, so a `WHEN` clause can limit the event to creates, updates or deletes. The shop sends a notification when the price of a product changes or when a product is removed, and audits every change. An event without a `WHEN` clause, such as `product_audit` below, runs on every create, update and delete.
 
 ```surql
 /**[test]
@@ -419,6 +421,57 @@ SELECT order, input FROM review_queue ORDER BY order;
 	{ input: { flagged: true, total: 950 }, order: order:2 }
 ]
 ```
+
+## Events that trigger each other
+
+An event can write to a table that has events of its own, and those events run in the same transaction as well. Each event is nested inside the one that started it, so a chain of events works like a stack of function calls. An error in the innermost event comes back with the name of every event it passed through, like a stack trace.
+
+The two events below are a bad idea on purpose. Each one creates a record in the table that the other watches, which starts the other event, and each has a one in ten chance of throwing an error that gives the depth it has reached.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = true
+
+*/
+DEFINE EVENT one ON person THEN {
+    IF rand::enum([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) = 1 {
+        THROW "Custom error! At depth " + <string>$input.num;
+    } ELSE {
+        CREATE cat SET num = $input.num + 1;
+    }
+};
+
+DEFINE EVENT two ON cat THEN {
+    IF rand::enum([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) = 1 {
+        THROW "Custom error! At depth " + <string>$input.num;
+    } ELSE {
+        CREATE person SET num = $input.num + 1;
+    }
+};
+
+CREATE person SET name = "Billy", num = 0;
+```
+
+```surql title="Possible output"
+'Error while processing event one: Error while processing event two: Error while processing event one: Error while processing event two: Error while processing event one: An error occurred: Custom error! At depth 5'
+```
+
+The `CREATE` fails every time, and no record is written, because the error rolls back the statement that started the chain. The message lists the events from the outermost to the innermost, and the depth at the end shows how many records the chain created before the error. If no event throws, the chain ends at the limit on nested computation (`SURREAL_MAX_COMPUTATION_DEPTH`), and the error is `Reached excessive computation depth due to functions, subqueries, or computed values`.
+
+A few things follow from this:
+
+* Two events that create records for each other never end by themselves, so any statement that starts them fails. The same holds for one event that creates a record in its own table.
+* An error anywhere in the chain rolls back the whole chain, including the record that the original statement wrote.
+* An event that should only run once for each change needs a `WHEN` condition that is false for the records it creates itself, such as a field that marks a record as derived.
+* An [async event](#async-events) does not nest, because each event runs in its own transaction. A chain of async events is limited by [`MAXDEPTH`](#the-maxdepth-clause) instead.
 
 ## Async events
 

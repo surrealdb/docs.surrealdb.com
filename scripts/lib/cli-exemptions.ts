@@ -14,6 +14,8 @@ export const INTERNAL: Record<string, string> = {
     SURREAL_MORSEL_NEEDS_VIEW: "a test setting that runs the parallel merge on every backend",
     SURREAL_MORSEL_STEAL_ALWAYS: "a test setting that forces the most work stealing a run can see",
     SURREAL_ONLINE_VERSION_CHECK: "accepted so old invocations parse; it has no effect",
+    SURREAL_SCRIPTING_MAX_FETCH_RESPONSE_BYTES:
+        "read only by test builds, to shrink a response limit",
     SURREAL_SURREALISM_REFETCH_AFTER_REFUSAL: "read only by debug builds, for integration tests",
     SURREAL_TELEMETRY_RPC_LIVE_ID: "accepted but no longer applied; the server logs a warning",
     SURREAL_TRACE_COMPILES: "a tracing switch for engine development",

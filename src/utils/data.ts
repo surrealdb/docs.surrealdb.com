@@ -21,6 +21,7 @@ import {
 } from "./navigation";
 import { type AdjacentPages, adjacentPages } from "./page-sequence";
 import { categoryTrail, documentTitle } from "./page-title";
+import type { ProductId } from "./product";
 import { getRelated, type RelatedItem } from "./related";
 import { sectionHubNavigation, sectionMenuPaths, withoutSectionHubs } from "./section-hubs";
 
@@ -28,6 +29,12 @@ export interface PageData {
     content: string;
     headings: DocHeading[];
     navigation: NavSection[];
+    /**
+     * The Get started sidebar of each product, whichever product the page is in,
+     * so the mobile menu can show it after switching products without leaving
+     * the page.
+     */
+    startNavigation: Record<ProductId, NavSection[]>;
     /** The pages that Previous and Next at the foot of the page lead to. */
     adjacent: AdjacentPages;
     /**
@@ -179,6 +186,12 @@ export function resolveDataFromCollection<K extends keyof CollectionMap>(
         content,
         headings,
         navigation,
+        startNavigation: {
+            surrealdb: withoutSectionHubs(buildNavigation("index", "")),
+            "agent-memory": withoutSectionHubs(
+                buildNavigation("agent-memory/index", "agent-memory"),
+            ),
+        },
         adjacent: adjacentPages(context.urlPathname, navigation),
         sectionNavigation,
         hub: sectionHubOf(context.urlPathname),
