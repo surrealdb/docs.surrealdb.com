@@ -1,16 +1,125 @@
 ---
 position: 3
-title: Presigned URLs
-description: "Presigned URLs for SurrealDB buckets: file::presign_get and file::presign_put, the /bucket HTTP route, signing secret, expiry, size and content type limits, permissions and revocation."
+title: Storage backends and presigned URLs
+description: "Run file buckets in production: folder and cloud object storage backends (Amazon S3, S3-compatible, Google Cloud Storage, Azure Blob Storage), the global bucket, the /bucket HTTP route, and presigned URLs with file::presign_get and file::presign_put, their signing secret, limits, permissions and revocation."
 ---
 
-# Presigned URLs
+# Storage backends and presigned URLs
 
-A presigned URL lets a client download or upload one file in a [bucket](/docs/learn/schema-management/files/buckets) with a plain HTTP request and no SurrealDB session. A browser can use one as the `src` of an `<img>` or `<video>` element, and an upload form or another service can send a file to one. This page covers how to set up a server for presigned URLs, how to create them, and how to limit and revoke them.
+This page is for setting up file storage on a server: keeping a bucket's files in a folder or in cloud object storage, sharing one global bucket, and letting clients download and upload files over HTTP with presigned URLs. The queries that use the files stay the same whichever backend holds them, as shown in [Working with files](/docs/learn/schema-management/files/working-with-files).
+
+A bucket's `BACKEND` is one of:
+
+* `"memory"`, for files that are lost when the server stops.
+* `"file:"` followed by a path, for a folder on disk.
+* The URL of a cloud object storage service: Amazon S3 or an S3-compatible service, Google Cloud Storage, or Azure Blob Storage.
+* `"global://"` followed by a path, for part of the global bucket that the server's environment sets.
+
+The [`DEFINE BUCKET`](/docs/reference/query-language/statements/define/bucket) reference gives the full statement.
+
+## A folder on disk
+
+A bucket with a `"file:"` backend keeps its files in a folder on the server. The server only opens folders that the `SURREAL_BUCKET_FOLDER_ALLOWLIST` environment variable lists, so set it when starting the server:
+
+<Tabs syncKey="shell">
+
+<TabItem label="Bash">
+```bash
+SURREAL_BUCKET_FOLDER_ALLOWLIST="/var/lib/surrealdb/uploads" surreal db start --user root --pass secret
+```
+</TabItem>
+
+<TabItem label="PowerShell">
+```powershell
+$env:SURREAL_BUCKET_FOLDER_ALLOWLIST = "C:\surrealdb\uploads"
+surreal db start --user root --pass secret
+```
+</TabItem>
+</Tabs>
+
+A bucket can then use the folder, or any folder inside it:
+
+```surql notest
+DEFINE BUCKET uploads BACKEND "file:/var/lib/surrealdb/uploads";
+```
+
+On a server whose allowlist does not include the path, the statement fails:
+
+```surql title="Error output"
+'File access denied: /var/lib/surrealdb/uploads'
+```
+
+## Cloud object storage
+
+A bucket can keep its files in object storage by giving `BACKEND` the URL of the store. The scheme selects the service: `s3://`, `s3+https://` or `s3+http://` for Amazon S3 and S3-compatible services such as MinIO, Backblaze B2, Wasabi and Cloudflare R2, `gs://` or `gcs://` for Google Cloud Storage, and `az://` or `azure://` for Azure Blob Storage.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Amazon S3: with no host, requests go to the AWS endpoint for the region
+DEFINE BUCKET invoices BACKEND "s3:/acme-invoices?region=eu-west-2&prefix=surrealdb/invoices";
+
+-- An S3-compatible service: the host is the endpoint, and the bucket is the first path segment
+DEFINE BUCKET uploads
+  BACKEND "s3+http://surrealdb:strongPassword@localhost:9000/uploads";
+
+-- Google Cloud Storage: the host is the bucket
+DEFINE BUCKET reports BACKEND "gs://acme-reports?prefix=surrealdb&service_account=/etc/surrealdb/gcs-service-account.json";
+
+-- Azure Blob Storage: the host is the storage account, then the container
+DEFINE BUCKET media BACKEND "az://acmemedia/uploads?prefix=surrealdb";
+```
+
+Credentials can go in the URL, but when they are left out the server uses the standard credential sources for each provider, such as the `AWS_*`, `GOOGLE_*` and `AZURE_*` environment variables or an instance role. The URL is stored with the bucket definition and returned by `INFO FOR DB`, so credentials from the environment stay out of the schema. The [`DEFINE BUCKET` reference](/docs/reference/query-language/statements/define/bucket#cloud-object-storage-backends) lists every URL parameter and credential source.
+
+These backends exist in native builds only. A WebAssembly build of the engine has the memory backend alone.
+
+## A global bucket
+
+A server can also have one global bucket, set with the `SURREAL_GLOBAL_BUCKET` environment variable, which accepts the same URLs as `BACKEND`, including the cloud object storage schemes. A root user can give a bucket a `global://` backend, followed by the path of the part of the global bucket that the bucket serves:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE BUCKET books BACKEND "global://library/books";
+
+-- Stored as /library/books/my_book.txt in the global bucket
+f"books:/my_book.txt".put("Once there were four children whose names were Peter, Susan, Edmund, and Lucy.");
+```
+
+The [`DEFINE BUCKET` reference](/docs/reference/query-language/statements/define/bucket#global-backend) describes the global bucket in full, and also how to define a bucket at the root or in a namespace instead of in a database.
+
+## Serving files over HTTP
+
+The files in a bucket can also be read and written over HTTP, through the [`/bucket` route](/docs/reference/protocols/http-protocol#bucket). A request authenticates with a session, or with a presigned URL. The bucket's `PERMISSIONS` clause applies to both.
+
+## Presigned URLs
+
+A presigned URL lets a client download or upload one file in a bucket with a plain HTTP request and no SurrealDB session. A browser can use one as the `src` of an `<img>` or `<video>` element, and an upload form or another service can send a file to one.
 
 SurrealDB stays in the path of every request: the URL points at the server's [`/bucket` HTTP route](/docs/reference/protocols/http-protocol#bucket), which reads from or writes to the bucket's backend. This works the same for the memory, file and cloud object storage backends.
 
-## Set up the server
+### Set up the server
 
 Presigned URLs need a signing secret. Set `SURREAL_BUCKET_PRESIGN_SECRET` to a random value of at least 32 bytes when starting the server:
 
@@ -48,7 +157,7 @@ Four other environment variables control presigned URLs:
 
 The two maximums apply to every bucket, whatever its `PERMISSIONS` clause allows. A request for a longer lifetime or a larger size fails, and the error names the variable to change.
 
-## Create a URL
+### Create a URL
 
 [`file::presign_get`](/docs/reference/query-language/functions/database-functions/file#filepresign_get) creates a download URL, and [`file::presign_put`](/docs/reference/query-language/functions/database-functions/file#filepresign_put) creates an upload URL. Both take a file pointer and an optional object of options. The example below runs on a server with `SURREAL_PUBLIC_ORIGIN` set to `https://db.example.com`.
 
@@ -91,7 +200,7 @@ curl -X PUT -H "Content-Type: image/png" --data-binary @avatar.png "https://db.e
 
 The signature covers the method, the bucket, the key and every option in the query string. A change to any of them, such as a later `exp`, a larger `max`, a removed `max`, or a different key, makes the server refuse the request with `403`. A URL also works only in the namespace and database it was created in.
 
-### Options for an upload
+#### Options for an upload
 
 An upload URL holds the limits that the application chose when it created the URL:
 
@@ -99,7 +208,7 @@ An upload URL holds the limits that the application chose when it created the UR
 * `overwrite: false` makes the upload fail with `412` if the key already holds a file.
 * `content_type` sets the only `Content-Type` the upload can send. A URL created without it accepts an upload with no `Content-Type` header, or with `application/octet-stream`, and stores no type. The type is stored with the file and sent back when it is read.
 
-## Limit who can create URLs
+### Limit who can create URLs
 
 A bucket's `PERMISSIONS` clause decides who can create a URL, with the actions `presign_get` and `presign_put`. These are separate from `get` and `put`, because a URL is a different kind of access: it can be used by anyone who has it, after the session that created it has ended.
 
@@ -134,7 +243,7 @@ file::presign_get(f"reports:/q3.pdf", { expires: 30m });
 
 A `READONLY` bucket creates download URLs, but never upload URLs. See [Permissions for presigned URLs](/docs/reference/query-language/statements/define/bucket#permissions-for-presigned-urls) for every variable and a longer example.
 
-## Revoke URLs
+### Revoke URLs
 
 The clause runs once, when the URL is created. A URL that has been created works for anyone who holds it until it expires. It keeps working after the session ends, after the user who created it is removed, and after the clause is changed. Three things stop it:
 
@@ -161,13 +270,13 @@ ALTER BUCKET images REVOKE SIGNATURES;
 > [!WARNING]
 > The signature is in the query string, so a URL can appear in browser history, in a `Referer` header and in the logs of a proxy between the client and the server. Keep `expires` as short as the use allows, and give upload URLs a `max_size`. The server does not write the query string to its own trace logs.
 
-## Content types and served files
+### Content types and served files
 
 The `/bucket` route sends each file with the `Content-Type` stored with it, or `application/octet-stream` when it has none, and never guesses a type from the file name. Every response also sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`. A user who can upload a file chooses its type, and these headers stop an uploaded HTML or SVG file from running scripts with the cookies of the database's origin.
 
 A `file:` bucket cannot store a content type, so `file::presign_put` with `content_type` fails for one.
 
-## Limitations
+### Limitations
 
 * A presigned upload is a single `PUT` request. Multipart and resumable uploads are not supported, and the `/bucket` route does not accept requests from Amazon S3 clients.
 * On a cloud object storage backend, `overwrite: false` checks for the file and then writes it, so two uploads that arrive at the same moment can both succeed.
