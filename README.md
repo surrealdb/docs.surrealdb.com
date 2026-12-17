@@ -201,7 +201,7 @@ The CI workflow runs on every push, including pushes to a pull request's branch.
 | Content checks | `bun scripts/check-go-snippets.ts --remind`, and the same for Rust and PHP | Never: it warns, as an annotation on the page, when a change touches a Go, Rust or PHP example, or the SDK version that those examples are checked against. It reads only the git diff and runs no checker. | Run `bun run check:go-snippets`, `bun run check:rust-snippets` or `bun run check:php-snippets` locally, as the warning says, and fix what it reports. After a version change, run it with `--all`. |
 | Content checks | `bun run check:search-text` | A fixed markdown sample no longer extracts to the expected text, or a page yields no text for the search index. | Fix the text extraction in `search/scripts/crawler.ts`. The message shows what the sample extracted to. |
 
-A push to `main` also starts the **Re-index docs search** workflow, which updates search from the new content. It can be started by hand for staging from the Actions tab.
+A push to `main` also starts the **Re-index docs search** workflow, which updates the site's search index from the new content. It can also be started by hand from the Actions tab. The API's docs search updates on its own.
 
 The **Stale pages** workflow runs every Monday, and by hand from the Actions tab. It runs `bun run check:staleness` and shows the pages unchanged for 180 days in the job summary. It reports and never fails.
 
