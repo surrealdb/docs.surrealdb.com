@@ -5,6 +5,7 @@ import {
     Box,
     CheckboxIndicator,
     Group,
+    Image,
     Paper,
     Text,
     Title,
@@ -40,6 +41,7 @@ export interface LabCardItem {
     topics: string[];
     languages?: string[];
     snippet?: string;
+    image?: string;
 }
 
 export interface LabCardProps {
@@ -81,6 +83,17 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
             p="lg"
             data-selected={selected || undefined}
         >
+            {item.image && (
+                <Image
+                    src={item.image}
+                    alt=""
+                    loading="lazy"
+                    radius="sm"
+                    mb="xs"
+                    style={{ aspectRatio: "16 / 9" }}
+                />
+            )}
+
             <Group
                 gap="sm"
                 wrap="nowrap"
