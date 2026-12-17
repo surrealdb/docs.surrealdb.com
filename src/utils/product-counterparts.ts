@@ -22,6 +22,9 @@ export interface CounterpartPair {
  * `bun run check:links` fails when a path here is not a page.
  */
 export const COUNTERPART_PAGES: CounterpartPair[] = [
+    // The home pages.
+    { surrealdb: "/", "agent-memory": "/agent-memory", exact: true },
+
     // Section hubs. Their pages differ between the products, so only the hub
     // itself matches.
     { surrealdb: "/learn", "agent-memory": "/agent-memory/learn", exact: true },

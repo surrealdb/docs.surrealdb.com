@@ -398,7 +398,8 @@ function checkCounterpartPages(): string[] {
 
     for (const pair of COUNTERPART_PAGES) {
         for (const path of [pair.surrealdb, pair["agent-memory"]]) {
-            if (!pages.has(`/docs${path}`)) found.push(`${path} is not a page`);
+            if (!pages.has(path === "/" ? "/docs" : `/docs${path}`))
+                found.push(`${path} is not a page`);
         }
     }
 

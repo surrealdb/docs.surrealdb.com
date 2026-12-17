@@ -3,7 +3,11 @@ import { useDisclosure } from "@mantine/hooks";
 import { useEffect, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import { MobileHeader, MobileNav } from "./header";
-import { type MobilePageNavigation, PageNavigationProvider } from "./mobile-menu";
+import {
+    consumeKeepMenuOpen,
+    type MobilePageNavigation,
+    PageNavigationProvider,
+} from "./mobile-menu";
 import { getProductFromPath } from "./products";
 import classes from "./style.module.scss";
 
@@ -51,6 +55,7 @@ export function PageFrame({ children }: { children: React.ReactNode }) {
     // so following one of its own links has to close it.
     // biome-ignore lint/correctness/useExhaustiveDependencies: re-run on route change
     useEffect(() => {
+        if (consumeKeepMenuOpen()) return;
         closeMenu();
     }, [urlPathname]);
 
