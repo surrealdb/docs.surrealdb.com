@@ -14,6 +14,7 @@ import { CodeWithOutput } from "~/components/CodeWithOutput";
 import { DemoEmbed } from "~/components/DemoEmbed";
 import { Details } from "~/components/Details";
 import {
+    AgentCard,
     AgentTiles,
     HomeHero,
     HomeRow,
@@ -363,6 +364,7 @@ export function registerMarkdownComponents(): MarkdownComponents {
         StatementPicker: { component: StatementPicker, block: true },
         SdkCards: { component: SdkCards, block: true },
         AgentPrompt: { component: AgentPrompt, block: true },
+        AgentCard: { component: AgentCard, block: true },
         IconBox: { component: IconBox, block: true },
         Boxes: { component: Boxes, block: true, preserveNewlines: false },
         SectionCards: { component: SectionCards, block: true, preserveNewlines: false },
