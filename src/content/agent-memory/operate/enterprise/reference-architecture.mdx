@@ -1,0 +1,357 @@
+---
+position: 4
+title: Enterprise reference architecture
+description: "Reference architecture for self-hosted SurrealDB Agent Memory Enterprise: public images and charts, gateway vs SDK vs server controls, and SDK sample code."
+---
+
+# Enterprise reference architecture
+
+This page describes the production reference architecture for self-hosted [Agent Memory Enterprise](/docs/agent-memory/operate/enterprise) on Kubernetes: which public container images and Helm charts you deploy, how an AI or MCP gateway, the client SDKs and the Agent Memory server divide security and governance controls, and complete Python and TypeScript SDK sample code for a delegated enterprise agent.
+
+| Task | Where on this page |
+| --- | --- |
+| Pull or mirror the public images and Helm charts | [Public images, charts and topology](#public-images-charts-and-topology) |
+| Decide which controls belong in your gateway, in the SDK, or in Agent Memory | [Security and governance responsibility matrix](#security-and-governance-responsibility-matrix) |
+| Configure header forwarding and delegation on your AI or MCP gateway | [Gateway header contract for REST and /mcp](#gateway-header-contract-for-rest-and-mcp) |
+| Run end-to-end Python and TypeScript sample agents with delegation, upload, recall and forget | [SDK sample code](#sdk-sample-code) |
+
+## Public images, charts and topology
+
+Self-hosted deployments use four public container images and two Helm charts. Mirror them into your private container registry (such as JFrog Artifactory, Amazon ECR or Azure Container Registry) and pin images by `@sha256:` digest in production manifests.
+
+| Component | Public image or chart | Role in the cluster |
+| --- | --- | --- |
+| Agent Memory server | `ghcr.io/surrealdb/agent-memory:<version>` | One image (`linux/amd64` and `linux/arm64`, non-root UID `65532`) running all four `AgentMemory` roles: `api`, `management`, `worker` and `scheduler`. |
+| Agent Memory operator | `ghcr.io/surrealdb/agent-memory-operator:<version>` and chart `surrealdb/agent-memory-operator` (`https://helm.surrealdb.com` or `oci://ghcr.io/surrealdb/charts/agent-memory-operator`) | Reconciles `AgentMemory` custom resources into Deployments, Services, PodDisruptionBudgets and Gateway API `HTTPRoute` resources. |
+| SurrealDB Enterprise | `surrealdb/surrealdb-enterprise:<version>` | Runs the multi-zone [SurrealDS](/docs/operate/enterprise/product/surrealds) database nodes backing the control plane and each Context database. |
+| SurrealDB operator | `surrealdb/surrealdb-operator:<version>` and chart `surrealdb/surrealdb-operator` (`https://helm.surrealdb.com` or `oci://ghcr.io/surrealdb/charts/surrealdb-operator`) | Reconciles `SurrealDS` groups (one StatefulSet per availability zone) and `Backup` jobs against S3 or Azure Blob Storage. |
+
+For step-by-step installation of both operators and custom resources, see [Run Agent Memory with the Kubernetes operator](/docs/agent-memory/operate/enterprise/kubernetes-operator) and [Deploy SurrealDS with the Kubernetes operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator).
+
+### Request and data flow
+
+```mermaid
+flowchart LR
+    Caller["Caller or Agent"] -->|"OIDC JWT or mTLS"| EdgeGW["AI / MCP Gateway"]
+    EdgeGW -->|"Bearer key + X-Spectron-On-Behalf-Of"| Ingress["Cluster Gateway (TLS)"]
+    Ingress -->|":9095 /api/v1 & /mcp"| UserAPI["Agent Memory User API"]
+    Admin["CI/CD Provisioner"] -->|":9090 Bearer mgmt key"| MgmtAPI["Agent Memory Management API"]
+    UserAPI --> SurrealDS["SurrealDS (3 zones)"]
+    MgmtAPI --> SurrealDS
+    Worker["Agent Memory Worker"] --> SurrealDS
+    Scheduler["Agent Memory Scheduler"] --> SurrealDS
+    UserAPI -->|"Document bytes"| ObjStore["Object Storage (S3 / Blob)"]
+    Worker -->|"Document bytes"| ObjStore
+    SurrealDS -->|"Segments & manifests"| ObjStore
+    UserAPI -->|"HTTPS /v1/embeddings & /v1/chat/completions"| ModelGW["Model Gateway"]
+    Worker -->|"HTTPS /v1/embeddings & /v1/chat/completions"| ModelGW
+```
+
+Inside the cluster, the user API and worker remain stateless: document originals live in object storage, all structured memory and job queues live in `SurrealDS`, and every model call leaves through your HTTPS model gateway (`openai_compatible`) rather than directly to public model providers when you host or proxy models privately.
+
+## Security and governance responsibility matrix
+
+Enterprise deployments typically run an AI gateway or MCP gateway (such as Envoy AI Gateway, Kong, APIM or ToolHive) in front of Agent Memory, and call Agent Memory through the Python (`surrealdb[memory]`) or TypeScript (`@surrealdb/memory`) SDKs. The table below states where each control lives so you do not duplicate server-enforced invariants in application code or leave edge controls unconfigured.
+
+| Control area | AI / MCP gateway | Python and TypeScript SDKs | Agent Memory server |
+| --- | --- | --- | --- |
+| **End-user authentication** | Terminates OIDC, SAML or mTLS from callers; maps the verified user claim to a Context principal ID; **strips any client-sent `X-Spectron-On-Behalf-Of` header** before injecting its own. | Sends `Authorization: Bearer <api_key>` and, when acting for a user, sets `X-Spectron-On-Behalf-Of` via `on_behalf_of` (Python) or `client.onBehalfOf(...)` (TypeScript). | Verifies the API key hash, binds the call to the key's Context (`401` on mismatch), and verifies `delegation_allowed: true` on the target principal (`403` otherwise). |
+| **Scope authorisation (DNF)** | Optionally pins coarse route-level access per service account. Does not parse memory graphs or scope trees. | Serialises per-call `scopes` (writes) and `lens` (reads) as DNF `ScopeSet` arrays (`[["org/acme/wealth/user-alice"]]`). | Enforces the intersection `key grants ∩ caller grants ∩ delegated target grants` on every read, write, consolidation, retraction and forget. Neither the SDK nor the gateway can widen grants. |
+| **Inbound and outbound TLS** | Terminates external HTTPS with enterprise certificates; re-encrypts or routes over cluster network policies to port `9095`. | Validates gateway certificates using system roots, `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` (Python), or `NODE_EXTRA_CA_CERTS` (Node.js). | Trusts private CAs via `SSL_CERT_FILE` on outbound calls to `api.keygen.sh`, the model gateway and OTLP; blocks loopback, link-local and `100.64.0.0/10` SSRF addresses on `openai_compatible` endpoints unless private CIDRs are allowlisted. |
+| **Rate limits, WAF and token budgets** | Enforces per-user, per-IP and per-route request rate limits, payload inspection, and upstream LLM quota routing. | Respects `429` (`RateLimitError.retryAfter` in TypeScript, `MemoryAPIError` in Python) and `503` `Retry-After` headers. | Enforces per-pod concurrency (`SPECTRON_HTTP_MAX_CONCURRENT_REQUESTS`, exempting `/health` and `/ready`) and per-Context monthly `token_limit` (`soft` metering or `hard` `429` enforcement). |
+| **Idempotency and retries** | Forwards `Idempotency-Key` unchanged; avoids retrying non-idempotent `POST` routes unless an `Idempotency-Key` is present. | Attaches a deterministic `Idempotency-Key` on `remember` and `remember_many` / `rememberMany`, and retries `GET` and idempotent writes up to 3 times (`250 ms`, `500 ms`, `1000 ms`) on network and `5xx` errors only. | Stores idempotent write responses per `(context, principal, Idempotency-Key)` for 24 hours; returns `409 Conflict` if the same key is reused with a different body or while the first write is still in flight. |
+| **Pre-judge redaction and injection scanning** | Optionally runs edge DLP or tokenisation across multiple downstream tools before requests reach Agent Memory. | Passes caller text and metadata without mutating content locally. | Runs deterministic PII redaction (`pii_redaction_enabled`) and prompt-injection scanning (`injection_scan.enabled`, `injection_scan.threshold`) before text reaches the ingest judge or extraction model. |
+| **Content policy judging and holds** | Cannot inspect facts produced asynchronously during document parsing, reflection or consolidation. | Surfaces `422` refusal codes (`payment_card`, `credential`, `personal_data`, `prompt_injection`, `policy`) as typed API errors. | Runs the [ingest judge](/docs/agent-memory/learn/operations/ingest-judge) at the input gate and extracted-row gate (`pass`, `warn` with optional `on_warn: "hold"` reviewer queue, `fail`, or zero-trace `deny`). |
+| **Model routing and vector width** | Holds upstream cloud model credentials (Azure OpenAI, Bedrock, Vertex), maps model aliases and enforces provider failover. | Calls Agent Memory endpoints; when the application runs its own synthesis step, calls `/context` and sends the returned prompt block to your model gateway. | Calls the configured `openai_compatible` gateway over HTTPS for extraction, judge, synthesis, consolidation and 3072-dimension embeddings (`text-embedding-3-large`). |
+| **Distributed tracing (`traceparent`)** | Generates or propagates W3C `traceparent` headers at the edge. | Passes custom headers (including `traceparent`) through to HTTP requests and surfaces `trace_id` / `traceId` on responses and errors. | Continues incoming W3C `traceparent` spans across REST, `/mcp`, queued background worker jobs and outbound model-gateway HTTP calls (dropping incoming `tracestate`). |
+| **Audit logging** | Emits edge HTTP/MCP access logs correlated by `traceparent`. | Supplies optional `source` tags on `/query` for retrieval trace attribution. | Records structured audit events and graph traces with principal ID, `on_behalf_of` principal ID and record IDs, while omitting raw query text and fact bodies from standard operational logs. |
+
+## Gateway header contract for REST and /mcp
+
+Configure your AI gateway or MCP gateway (in front of `<name>-user-api` port `9095`) with these four rules:
+
+1. **Strip untrusted delegation headers on ingress.** Remove any incoming `X-Spectron-On-Behalf-Of` header from external clients before evaluating authentication rules, so a caller cannot assert another user's principal ID directly.
+2. **Inject service credentials and verified delegation.** Authenticate the caller's OIDC token, resolve the human user's Agent Memory principal ID (provisioned with `external_id: "<issuer>:<sub>"` and `delegation_allowed: true` via the [Management API](/docs/agent-memory/reference/management-api)), and forward:
+
+```http
+Authorization: Bearer <service-agent-api-key>
+X-Spectron-On-Behalf-Of: <verified-human-principal-id>
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+```
+
+3. **Keep `/mcp` stateless and allow `15m` timeouts on streaming routes.** `/mcp` uses Streamable HTTP (`2025-06-18`) with no sticky-session requirement. Set route timeouts to `15m` (matching `spec.gateway.requestTimeout`) so SSE `POST /chat` streams and large `POST /documents` uploads are not cut short.
+4. **Gate upstream health checks on `/api/v1/ready`.** Configure gateway upstream health checks against `GET /api/v1/ready` (`200` when licensed and ready, `503` when draining) rather than `/api/v1/health`.
+
+## SDK sample code
+
+Both examples below run against a self-hosted Enterprise deployment (or SurrealDB Cloud with the same API), check `/api/v1/ready`, upload a policy document and wait for asynchronous worker ingestion to finish, store and recall facts on behalf of a delegated user principal within a hierarchical scope, assemble a prompt context block for your model gateway, and clean up with `forget`.
+
+### Python (`surrealdb[memory]`)
+
+Install `pip install 'surrealdb[memory]'`. When your cluster uses a private certificate authority, set `SSL_CERT_FILE=/path/to/ca-bundle.crt` (or `REQUESTS_CA_BUNDLE`) in the environment.
+
+```python
+import os
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from surrealdb.memory import (
+    Memory,
+    MemoryAPIError,
+    MemoryAuthError,
+    MemoryScopeError,
+)
+
+ENDPOINT = os.environ["AGENT_MEMORY_ENDPOINT"].rstrip("/")
+CONTEXT = os.environ.get("AGENT_MEMORY_CONTEXT", "concierge")
+API_KEY = os.environ["AGENT_MEMORY_API_KEY"]
+USER_PRINCIPAL = os.environ["DELEGATED_PRINCIPAL_ID"]  # e.g. "principal:01hx..."
+USER_SCOPE = "org/acme/wealth/user-alice"
+SHARED_SCOPE = "org/acme/shared"
+
+
+def assert_service_ready(endpoint: str) -> None:
+    req = urllib.request.Request(f"{endpoint}/api/v1/ready", method="GET")
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        if resp.status != 200:
+            raise RuntimeError(f"Agent Memory not ready: HTTP {resp.status}")
+
+
+def wait_for_document(memory: Memory, doc_id: str, timeout_s: float = 60.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        doc = memory.documents.get(doc_id)
+        status = getattr(doc, "status", None) or doc.get("status")
+        if status == "ready":
+            return
+        if status == "failed":
+            raise RuntimeError(f"Document {doc_id} failed ingestion: {doc}")
+        time.sleep(1.0)
+    raise TimeoutError(f"Document {doc_id} did not reach ready within {timeout_s}s")
+
+
+def main() -> None:
+    assert_service_ready(ENDPOINT)
+
+    with Memory(
+        context=CONTEXT,
+        endpoint=ENDPOINT,
+        api_key=API_KEY,
+        timeout=30.0,
+        max_retries=3,
+    ) as memory:
+        # 1. Register scopes with the service agent's own scope:create grant.
+        for path in ("org", "org/acme", SHARED_SCOPE, "org/acme/wealth", USER_SCOPE):
+            memory.scopes.register(path)
+
+        # 2. Upload a shared policy document and wait for worker extraction.
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tmp:
+            tmp.write(
+                "# Wire transfer policy\n\n"
+                "Outbound international wires above GBP 25,000 require dual approval.\n"
+            )
+            sample_path = Path(tmp.name)
+
+        try:
+            upload = memory.documents.upload(
+                str(sample_path),
+                content_type="text/markdown",
+                title="Wire transfer policy",
+                scopes=[SHARED_SCOPE],
+                labels=["domain=payments"],
+            )
+            wait_for_document(memory, upload.id)
+        finally:
+            sample_path.unlink(missing_ok=True)
+
+        # 3. Record a user preference under X-Spectron-On-Behalf-Of delegation.
+        memory.remember(
+            "Alice prefers concise compliance summaries with policy citations.",
+            infer="full",
+            scopes=[USER_SCOPE],
+            on_behalf_of=USER_PRINCIPAL,
+        )
+
+        # 4. Recall across both the user's private scope and shared policy scope.
+        hits = memory.recall(
+            "What approval rule applies to a GBP 40,000 international wire?",
+            k=5,
+            mode="hybrid",
+            lens=[USER_SCOPE, SHARED_SCOPE],
+            on_behalf_of=USER_PRINCIPAL,
+        )
+        for hit in hits.hits:
+            print(f"[{hit.source}] score={hit.score:.3f} {hit.text}")
+
+        # 5. Render a formatted context block to pass to your own model gateway.
+        prompt_ctx = memory.query_context(
+            "Prepare a wire-transfer checklist for Alice.",
+            k=8,
+            lens=[USER_SCOPE, SHARED_SCOPE],
+            on_behalf_of=USER_PRINCIPAL,
+        )
+        print("Context block ready:", len(prompt_ctx.context), "chars")
+
+        # 6. Exercise right-to-be-forgotten within the delegated user's scope.
+        forgotten = memory.forget(
+            "Alice prefers concise compliance summaries",
+            purge=False,
+            on_behalf_of=USER_PRINCIPAL,
+        )
+        print("Soft-deleted records:", forgotten)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except MemoryAuthError as exc:
+        raise SystemExit(f"Authentication failed (401): {exc.message}") from exc
+    except MemoryScopeError as exc:
+        raise SystemExit(f"Scope or delegation denied (403): {exc.message}") from exc
+    except MemoryAPIError as exc:
+        raise SystemExit(
+            f"API error ({exc.status_code}, trace={exc.trace_id}): {exc.message}"
+        ) from exc
+```
+
+### TypeScript (`@surrealdb/memory`)
+
+Install `npm install @surrealdb/memory` (Node.js 18 or later). When your cluster uses a private certificate authority, set `NODE_EXTRA_CA_CERTS=/path/to/ca-bundle.crt` in the environment.
+
+```typescript
+import {
+  AgentMemory,
+  AuthError,
+  RateLimitError,
+  ScopeError,
+  ValidationError,
+} from "@surrealdb/memory";
+
+const endpoint = process.env.AGENT_MEMORY_ENDPOINT!.replace(/\/$/, "");
+const context = process.env.AGENT_MEMORY_CONTEXT ?? "concierge";
+const apiKey = process.env.AGENT_MEMORY_API_KEY!;
+const userPrincipal = process.env.DELEGATED_PRINCIPAL_ID!; // e.g. "principal:01hx..."
+
+const userScope = "org/acme/wealth/user-alice";
+const sharedScope = "org/acme/shared";
+
+async function assertServiceReady(baseUrl: string): Promise<void> {
+  const res = await fetch(`${baseUrl}/api/v1/ready`);
+  if (!res.ok) {
+    throw new Error(`Agent Memory not ready: HTTP ${res.status}`);
+  }
+}
+
+async function waitForDocument(
+  client: AgentMemory,
+  docId: string,
+  timeoutMs = 60_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const doc = await client.documents.get(docId);
+    if (doc.status === "ready") return;
+    if (doc.status === "failed") {
+      throw new Error(`Document ${docId} failed ingestion`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  throw new Error(`Document ${docId} did not reach ready within ${timeoutMs}ms`);
+}
+
+async function main(): Promise<void> {
+  await assertServiceReady(endpoint);
+
+  // Base client authenticates as the service agent.
+  const serviceClient = new AgentMemory({
+    endpoint,
+    context,
+    apiKey,
+    timeoutMs: 30_000,
+    maxRetries: 3,
+  });
+
+  // 1. Register scopes with the service agent's scope:create grant.
+  for (const path of ["org", "org/acme", sharedScope, "org/acme/wealth", userScope]) {
+    await serviceClient.scopes.register(path);
+  }
+
+  // 2. Upload a shared policy document and wait for worker extraction.
+  const policyBytes = new Blob(
+    [
+      "# Wire transfer policy\n\nOutbound international wires above GBP 25,000 require dual approval.\n",
+    ],
+    { type: "text/markdown" },
+  );
+  const uploaded = await serviceClient.documents.upload({
+    file: policyBytes,
+    filename: "wire-policy.md",
+    title: "Wire transfer policy",
+    scopes: [sharedScope],
+    labels: ["domain=payments"],
+  });
+  await waitForDocument(serviceClient, uploaded.id);
+
+  // 3. Derive a delegated client that attaches X-Spectron-On-Behalf-Of on every call.
+  const userMemory = serviceClient.onBehalfOf(userPrincipal);
+
+  await userMemory.remember(
+    "Alice prefers concise compliance summaries with policy citations.",
+    {
+      infer: "full",
+      scopes: [userScope],
+    },
+  );
+
+  // 4. Recall across both the user's scope and shared policy scope.
+  const recallResult = await userMemory.recall(
+    "What approval rule applies to a GBP 40,000 international wire?",
+    {
+      k: 5,
+      mode: "hybrid",
+      lens: [userScope, sharedScope],
+    },
+  );
+  for (const hit of recallResult.hits) {
+    console.log(`[${hit.source}] score=${hit.score.toFixed(3)}`, hit.text);
+  }
+
+  // 5. Fetch a formatted context block ready for system-prompt injection.
+  const { context: promptBlock, queryMs } = await userMemory.context(
+    "Prepare a wire-transfer checklist for Alice.",
+    {
+      k: 8,
+      lens: [userScope, sharedScope],
+    },
+  );
+  console.log(`Context block (${promptBlock.length} chars) assembled in ${queryMs}ms`);
+
+  // 6. Soft-delete matching user facts within the delegated scope.
+  await userMemory.forget("Alice prefers concise compliance summaries", {
+    purge: false,
+  });
+}
+
+main().catch((err: unknown) => {
+  if (err instanceof AuthError) {
+    console.error("Authentication failed (401):", err.message);
+  } else if (err instanceof ScopeError) {
+    console.error("Scope or delegation denied (403):", err.message);
+  } else if (err instanceof ValidationError) {
+    console.error("Validation or ingest-judge refusal (400/422):", err.message);
+  } else if (err instanceof RateLimitError) {
+    console.error("Rate or budget limit reached (429), retryAfter:", err.retryAfter);
+  } else {
+    console.error(err);
+  }
+  process.exit(1);
+});
+```
+
+## See also
+
+- **[REST API](/docs/agent-memory/reference/rest-api):** Complete data-plane endpoint and scope-selector reference.
+- **[Python SDK](/docs/agent-memory/integrations/sdks/python):** Full constructor options, synchronous and async clients, and framework adapters.
+- **[JavaScript and TypeScript SDK](/docs/agent-memory/integrations/sdks/javascript-and-typescript):** Browser and Node.js usage, streaming chat and Vercel AI SDK integration.
