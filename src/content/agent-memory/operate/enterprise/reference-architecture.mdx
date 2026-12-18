@@ -56,7 +56,7 @@ Enterprise deployments typically run an AI gateway or MCP gateway (such as Envoy
 | Control area | AI / MCP gateway | Python and TypeScript SDKs | Agent Memory server |
 | --- | --- | --- | --- |
 | **End-user authentication** | Terminates OIDC, SAML or mTLS from callers; maps the verified user claim to a Context principal ID; **strips any client-sent `X-Spectron-On-Behalf-Of` header** before injecting its own. | Sends `Authorization: Bearer <api_key>` and, when acting for a user, sets `X-Spectron-On-Behalf-Of` via `on_behalf_of` (Python) or `client.onBehalfOf(...)` (TypeScript). | Verifies the API key hash, binds the call to the key's Context (`401` on mismatch), and verifies `delegation_allowed: true` on the target principal (`403` otherwise). |
-| **Scope authorisation (DNF)** | Optionally pins coarse route-level access per service account. Does not parse memory graphs or scope trees. | Serialises per-call `scopes` (writes) and `lens` (reads) as DNF `ScopeSet` arrays (`[["org/acme/wealth/user-alice"]]`). | Enforces the intersection `key grants ∩ caller grants ∩ delegated target grants` on every read, write, consolidation, retraction and forget. Neither the SDK nor the gateway can widen grants. |
+| **Scope authorisation (DNF)** | Optionally pins coarse route-level access per service account. Does not parse memory graphs or scope trees. | Serialises per-call `scopes` (writes) and `lens` (reads) as DNF `ScopeSet` arrays (`[["org/advisory/emp-4711"]]`). | Enforces the intersection `key grants ∩ caller grants ∩ delegated target grants` (matching exact paths and single-star `/*` subtrees) on every read, write, consolidation, retraction and forget. Neither the SDK nor the gateway can widen grants. |
 | **Inbound and outbound TLS** | Terminates external HTTPS with enterprise certificates; re-encrypts or routes over cluster network policies to port `9095`. | Validates gateway certificates using system roots, `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` (Python), or `NODE_EXTRA_CA_CERTS` (Node.js). | Trusts private CAs via `SSL_CERT_FILE` on outbound calls to `api.keygen.sh`, the model gateway and OTLP; blocks loopback, link-local and `100.64.0.0/10` SSRF addresses on `openai_compatible` endpoints unless private CIDRs are allowlisted. |
 | **Rate limits, WAF and token budgets** | Enforces per-user, per-IP and per-route request rate limits, payload inspection, and upstream LLM quota routing. | Respects `429` (`RateLimitError.retryAfter` in TypeScript, `MemoryAPIError` in Python) and `503` `Retry-After` headers. | Enforces per-pod concurrency (`SPECTRON_HTTP_MAX_CONCURRENT_REQUESTS`, exempting `/health` and `/ready`) and per-Context monthly `token_limit` (`soft` metering or `hard` `429` enforcement). |
 | **Idempotency and retries** | Forwards `Idempotency-Key` unchanged; avoids retrying non-idempotent `POST` routes unless an `Idempotency-Key` is present. | Attaches a deterministic `Idempotency-Key` on `remember` and `remember_many` / `rememberMany`, and retries `GET` and idempotent writes up to 3 times (`250 ms`, `500 ms`, `1000 ms`) on network and `5xx` errors only. | Stores idempotent write responses per `(context, principal, Idempotency-Key)` for 24 hours; returns `409 Conflict` if the same key is reused with a different body or while the first write is still in flight. |
@@ -108,8 +108,8 @@ ENDPOINT = os.environ["AGENT_MEMORY_ENDPOINT"].rstrip("/")
 CONTEXT = os.environ.get("AGENT_MEMORY_CONTEXT", "concierge")
 API_KEY = os.environ["AGENT_MEMORY_API_KEY"]
 USER_PRINCIPAL = os.environ["DELEGATED_PRINCIPAL_ID"]  # e.g. "principal:01hx..."
-USER_SCOPE = "org/acme/wealth/user-alice"
-SHARED_SCOPE = "org/acme/shared"
+USER_SCOPE = "org/advisory/emp-4711"
+SHARED_SCOPE = "org/shared"
 
 
 def assert_service_ready(endpoint: str) -> None:
@@ -142,8 +142,8 @@ def main() -> None:
         timeout=30.0,
         max_retries=3,
     ) as memory:
-        # 1. Register scopes with the service agent's own scope:create grant.
-        for path in ("org", "org/acme", SHARED_SCOPE, "org/acme/wealth", USER_SCOPE):
+        # 1. Register scopes with the service agent's own scope:create grant ("org" and "org/*").
+        for path in ("org", SHARED_SCOPE, "org/advisory", USER_SCOPE):
             memory.scopes.register(path)
 
         # 2. Upload a shared policy document and wait for worker extraction.
@@ -234,8 +234,8 @@ const context = process.env.AGENT_MEMORY_CONTEXT ?? "concierge";
 const apiKey = process.env.AGENT_MEMORY_API_KEY!;
 const userPrincipal = process.env.DELEGATED_PRINCIPAL_ID!; // e.g. "principal:01hx..."
 
-const userScope = "org/acme/wealth/user-alice";
-const sharedScope = "org/acme/shared";
+const userScope = "org/advisory/emp-4711";
+const sharedScope = "org/shared";
 
 async function assertServiceReady(baseUrl: string): Promise<void> {
   const res = await fetch(`${baseUrl}/api/v1/ready`);
@@ -273,8 +273,8 @@ async function main(): Promise<void> {
     maxRetries: 3,
   });
 
-  // 1. Register scopes with the service agent's scope:create grant.
-  for (const path of ["org", "org/acme", sharedScope, "org/acme/wealth", userScope]) {
+  // 1. Register scopes with the service agent's scope:create grant ("org" and "org/*").
+  for (const path of ["org", sharedScope, "org/advisory", userScope]) {
     await serviceClient.scopes.register(path);
   }
 
