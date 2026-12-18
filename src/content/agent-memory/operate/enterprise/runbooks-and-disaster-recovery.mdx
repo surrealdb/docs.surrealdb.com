@@ -92,7 +92,7 @@ curl -fsS -X PATCH "$MGMT/contexts/concierge" \
   }'
 ```
 
-5. Create or fetch the service agent principal by `external_id`, then set its authoritative scope grants:
+5. Create or fetch the service agent principal by `external_id`, then set its authoritative scope grants (`ScopePattern` uses trailing single-star `/*` for subtrees, and `"org"` plus `"org/*"` on `scope:create` lets the agent register the top-level `"org"` node as well as child scopes):
 
 ```bash
 AGENT_ID=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals" \
@@ -108,23 +108,23 @@ curl -fsS -X PUT "$MGMT/contexts/concierge/principals/$AGENT_ID/grants" \
   -H @"$AUTH" -H 'Content-Type: application/json' \
   -d '{
     "grants": {
-      "memory:read": ["org/acme/**"],
-      "memory:write": ["org/acme/**"],
-      "memory:forget": ["org/acme/**"],
-      "scope:create": ["org/acme/**"]
+      "memory:read": ["org/*"],
+      "memory:write": ["org/*"],
+      "memory:forget": ["org/*"],
+      "scope:create": ["org", "org/*"]
     }
   }'
 ```
 
-6. Register a delegatable human principal using the identity provider's issuer-qualified subject (`<issuer>:<subject>`) so the gateway can act on the user's behalf with `X-Spectron-On-Behalf-Of`:
+6. Register a delegatable human principal using the identity provider's issuer-qualified subject (`<issuer>:<subject>`), a pseudonymous identifier (`emp-4711`), and the `org/<department>/<employee>` scope convention so the gateway can act on the user's behalf with `X-Spectron-On-Behalf-Of`:
 
 ```bash
 USER_ID=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals" \
   -H @"$AUTH" -H 'Content-Type: application/json' \
   -d '{
     "kind": "human",
-    "display_name": "Alice Example",
-    "external_id": "https://login.example.com/tenant-01:user-alice",
+    "display_name": "emp-4711",
+    "external_id": "https://login.example.com/tenant-01:emp-4711",
     "delegation_allowed": true
   }' | jq -r .id)
 
@@ -132,9 +132,9 @@ curl -fsS -X PUT "$MGMT/contexts/concierge/principals/$USER_ID/grants" \
   -H @"$AUTH" -H 'Content-Type: application/json' \
   -d '{
     "grants": {
-      "memory:read": ["org/acme/wealth/user-alice", "org/acme/shared/**"],
-      "memory:write": ["org/acme/wealth/user-alice"],
-      "memory:forget": ["org/acme/wealth/user-alice"]
+      "memory:read": ["org/advisory/emp-4711", "org/advisory/emp-4711/*", "org/shared/*"],
+      "memory:write": ["org/advisory/emp-4711", "org/advisory/emp-4711/*"],
+      "memory:forget": ["org/advisory/emp-4711", "org/advisory/emp-4711/*"]
     }
   }'
 ```
@@ -156,10 +156,9 @@ unset AGENT_KEY
 ```bash
 for scope in \
   "org" \
-  "org/acme" \
-  "org/acme/shared" \
-  "org/acme/wealth" \
-  "org/acme/wealth/user-alice"; do
+  "org/shared" \
+  "org/advisory" \
+  "org/advisory/emp-4711"; do
   curl -fsS -X POST "$API/concierge/scopes" \
     -H @"$AGENT_AUTH" -H 'Content-Type: application/json' \
     -d "{\"path\": \"$scope\"}"
@@ -215,7 +214,7 @@ Never restore over the live group's active prefix. Restore into a new root or st
 1. Choose the target UTC recovery timestamp `T` (for example `2026-10-20T14:22:00Z`), before the unwanted write or deletion occurred.
 2. Restore or copy the `SurrealDS` container state as of timestamp `T` into a clean recovery root (such as `prod-pitr-20261020` in container `surrealds-restore`) using your cloud provider's operational restore or versioned copy under Entra RBAC or IAM.
 3. Ensure the Agent Memory documents container (`agent-memory-documents`) holds every blob written up to timestamp `T`. If blobs were deleted after `T`, restore `agent-memory-documents` to `T` as well.
-4. Settle the restored `SurrealDS` prefix once before any node opens it. Run a one-shot Job with the exact `SurrealDB Enterprise` image of your group and pass the object-store descriptor to `surreal settle` on standard input:
+4. Settle the restored `SurrealDS` prefix once before any node opens it. Because the distroless `surrealdb-enterprise` image has no shell and `/surrealdb-enterprise settle <prefix>` reads the object-store JSON descriptor from standard input, use the operator's `backup install` init container (`/backup-tools/surrealdb-controller backup settle`) to pipe `BACKUP_SETTLE_OBJECT` into `/surrealdb-enterprise`:
 
 ```yaml
 apiVersion: batch/v1
@@ -232,6 +231,7 @@ spec:
     spec:
       restartPolicy: Never
       serviceAccountName: surrealds
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -239,12 +239,44 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: install
+          image: surrealdb/surrealdb-operator:<operator-version>
+          args: ["backup", "install", "/backup-tools"]
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: backup-tools
+              mountPath: /backup-tools
       containers:
         - name: settle
           image: surrealdb/surrealdb-enterprise:v4.1.1
+          command: ["/backup-tools/surrealdb-controller", "backup", "settle"]
           securityContext:
+            privileged: false
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: ["ALL"]
           resources:
@@ -254,14 +286,24 @@ spec:
             limits:
               cpu: "1"
               memory: 1Gi
-          command:
-            - /surreal
-            - settle
-            - --stdin
-            - main
           env:
-            - name: SETTLE_TARGET
+            - name: BACKUP_SETTLE_BINARY
+              value: /surrealdb-enterprise
+            - name: BACKUP_SETTLE_PREFIX
+              value: main
+            - name: BACKUP_SETTLE_OBJECT
               value: '{"kind":"azure","container":"surrealds-restore","account":"acmedataeastus2","root":"prod-pitr-20261020","prefix":"main"}'
+          volumeMounts:
+            - name: backup-tools
+              mountPath: /backup-tools
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: backup-tools
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
 ```
 
 > [!NOTE]
@@ -344,7 +386,7 @@ spec:
       prefix: main
 ```
 
-4. **Start `SurrealDS` before `AgentMemory`.** Apply the `SurrealDS` resource and wait until all 3 nodes report `Ready=True`. Starting `SurrealDS` first ensures that at least one database node registers the licence before the `AgentMemory` pods validate it:
+4. **Start `SurrealDS` before `AgentMemory`.** Apply the `SurrealDS` resource and wait until all 3 nodes report `Ready=True` so that the database endpoint is ready to accept connections when the `AgentMemory` roles start and open their connection pools:
 
 ```bash
 kubectl -n agent-memory apply -f surrealds-dr.yaml
