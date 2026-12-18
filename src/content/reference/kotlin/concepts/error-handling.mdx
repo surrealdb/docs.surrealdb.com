@@ -1,77 +1,119 @@
 ---
 position: 8
 title: Error handling
-description: Handle exceptions and feature-support errors raised by the SurrealDB Kotlin SDK.
+description: Catch the sealed SurrealException hierarchy of the Kotlin SDK, from transport and protocol errors to SurrealRpcException and its subclasses for authentication, missing and existing resources and failed queries, read the SurrealErrorKind of a server error, check feature support, and use the Result variants instead of exceptions.
 ---
 
 # Error handling
 
-Networked operations on the SDK throw a [`SurrealException`](/docs/reference/kotlin/api/errors) on failure, or you can use the [`Result` variants](/docs/reference/kotlin/concepts/executing-queries#result-variants) to handle failures functionally without exceptions.
+A method that sends a request throws a `SurrealException` when it fails. `SurrealException` is a sealed class, and the server errors under it carry a typed `kind`, so your code can branch on the cause of an error instead of on its message. The kinds of server errors and their wire codes are the same for every SDK, and [Errors](/docs/reference/server/errors) describes them.
 
-The error kinds, wire codes and structured shape behind these are documented once in [Errors](/docs/reference/server/errors), which applies to every SDK and protocol.
+## Exception types {#exceptions}
 
-## Exception hierarchy
-
-All SDK exceptions extend the sealed base [`SurrealException`](/docs/reference/kotlin/api/errors).
+Every exception is in the `com.surrealdb.kotlin.error` package.
 
 | Exception | Raised when |
-|---|---|
-| [`SurrealTransportException`](/docs/reference/kotlin/api/errors#transport) | The connection fails or drops |
-| [`SurrealProtocolException`](/docs/reference/kotlin/api/errors#protocol) | A malformed or unexpected protocol message is received |
-| [`SurrealRpcException`](/docs/reference/kotlin/api/errors#rpc) | The server returns an RPC error (carries `code` and `data`) |
-| [`SurrealAuthenticationException`](/docs/reference/kotlin/api/errors#authentication) | Authentication fails (a subclass of `SurrealRpcException`) |
-| [`SurrealFeatureNotSupportedException`](/docs/reference/kotlin/api/errors#feature-not-supported) | A feature is unavailable on the current transport |
+| --- | --- |
+| [`SurrealTransportException`](/docs/reference/kotlin/api/errors#surrealtransportexception) | The connection fails or drops, or an HTTP request returns an error status other than 401 |
+| [`SurrealProtocolException`](/docs/reference/kotlin/api/errors#surrealprotocolexception) | The server sends a message that the SDK cannot read |
+| [`SurrealRpcException`](/docs/reference/kotlin/api/errors#surrealrpcexception) | The server returns an error. It carries the `code`, the `message`, the `data` and the `kind` of the error |
+| [`SurrealAuthenticationException`](/docs/reference/kotlin/api/errors#surrealauthenticationexception) | The server refuses credentials or a token, which includes the HTTP status 401 |
+| [`SurrealNotFoundException`](/docs/reference/kotlin/api/errors#surrealnotfoundexception) | A namespace, database, table, record, session, method or transaction does not exist |
+| [`SurrealAlreadyExistsException`](/docs/reference/kotlin/api/errors#surrealalreadyexistsexception) | A namespace, database, table, record or session exists already |
+| [`SurrealQueryException`](/docs/reference/kotlin/api/errors#surrealqueryexception) | A query did not run, timed out, was cancelled, or conflicted with another transaction |
+| [`SurrealFeatureNotSupportedException`](/docs/reference/kotlin/api/errors#surrealfeaturenotsupportedexception) | The protocol does not support a feature, such as a live query over HTTP |
 
-## Catching exceptions
+`SurrealAuthenticationException`, `SurrealNotFoundException`, `SurrealAlreadyExistsException` and `SurrealQueryException` are subclasses of `SurrealRpcException`. The SDK selects the subclass from the `kind` of the server error, which SurrealDB 3.0 and later sends. An error without a kind, such as an error from SurrealDB 2.x, is a `SurrealRpcException` with the kind `Internal`.
 
-Because [`SurrealException`](/docs/reference/kotlin/api/errors) is a sealed class, you can exhaustively branch on it with `when`.
+A statement that fails inside a [query builder](/docs/reference/kotlin/concepts/data-manipulation) also throws a `SurrealRpcException` with the kind `Internal`. Its `message` is the error of the statement, and its `data` holds the whole statement entry.
+
+## Catching exceptions {#catching}
+
+Catch a subclass before its parent class, because the first matching `catch` block runs.
 
 ```kotlin
 import com.surrealdb.kotlin.error.SurrealAuthenticationException
-import com.surrealdb.kotlin.error.SurrealException
 import com.surrealdb.kotlin.error.SurrealRpcException
 import com.surrealdb.kotlin.error.SurrealTransportException
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 try {
     client.signin(buildJsonObject {
         put("user", "root")
-        put("pass", "wrong")
+        put("pass", "hunter123")
     })
 } catch (e: SurrealAuthenticationException) {
-    println("bad credentials: ${e.message}")
+    println("sign-in refused: ${e.message}")
 } catch (e: SurrealRpcException) {
-    println("server error ${e.code}: ${e.message}")
+    println("server error: ${e.message}")
 } catch (e: SurrealTransportException) {
     println("connection problem: ${e.message}")
-} catch (e: SurrealException) {
-    println("unexpected: ${e.message}")
 }
 ```
 
-## Feature support errors
+## Server error kinds {#kinds}
 
-Calling a feature that the current transport does not support - for example a [live query](/docs/reference/kotlin/concepts/live-queries) over HTTP - throws [`SurrealFeatureNotSupportedException`](/docs/reference/kotlin/api/errors#feature-not-supported). Guard against this with [`.supports()`](/docs/reference/kotlin/api/core/surreal-client#supports).
+The `kind` property of a `SurrealRpcException` is a [`SurrealErrorKind`](/docs/reference/kotlin/api/errors#surrealerrorkind). Each subclass matches a kind of server error, and most carry a `detail` and properties for the common checks.
+
+| Kind | Meaning | Checks |
+| --- | --- | --- |
+| `Validation` | The request or its parameters are not valid, for example a parse error | `detail` |
+| `Configuration` | The server does not support a feature in its configuration | `isLiveQueryNotSupported` |
+| `Thrown` | A `THROW` statement raised the error | |
+| `Query` | A query did not run, timed out, was cancelled, or conflicted with another transaction | `isNotExecuted`, `isTimedOut`, `isCancelled`, `isTransactionConflict` |
+| `Serialization` | The server could not convert a value | `isDeserialization` |
+| `NotAllowed` | The session has no permission, or authentication failed | `isTokenExpired`, `isInvalidAuth`, `isScriptingBlocked` |
+| `NotFound` | A resource does not exist | `detail` |
+| `AlreadyExists` | A resource exists already | `detail` |
+| `Connection` | The connection is in a state that refuses the request | `detail` |
+| `Internal` | An internal error of the server, or an error without a kind | |
+| `Context` | A wrapper that the server adds to an error to give its cause | |
+| `Unknown` | A kind that this version of the SDK does not know. `rawKind` holds its name | `rawKind` |
+
+The subclasses of `SurrealRpcException` give the same checks without a cast. For example, `SurrealQueryException` has `isTransactionConflict`, and `SurrealAuthenticationException` has `isTokenExpired`.
 
 ```kotlin
-import com.surrealdb.kotlin.SurrealFeature
+import com.surrealdb.kotlin.error.SurrealErrorKind
+import com.surrealdb.kotlin.error.SurrealRpcException
 
-if (client.supports(SurrealFeature.LiveQueries)) {
-    val subscription = client.live("person")
+try {
+    client.query("SELEC * FROM person")
+} catch (e: SurrealRpcException) {
+    when (val kind = e.kind) {
+        is SurrealErrorKind.Validation -> println("invalid query: ${e.message}")
+        is SurrealErrorKind.NotAllowed -> println("not allowed: ${kind.detail}")
+        is SurrealErrorKind.Unknown -> println("unknown kind ${kind.rawKind}")
+        else -> println("server error: ${e.message}")
+    }
 }
 ```
 
-## Using Result variants
+`.query()` throws only for an error of the whole request, such as the parse error above. A statement that fails returns an entry with the status `ERR` instead, as [Executing queries](/docs/reference/kotlin/concepts/executing-queries#query) describes.
 
-Each networked method has a `...Result` companion that wraps the outcome in a [`Result`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-result/) instead of throwing.
+## Feature support errors {#feature-support}
+
+A method that the protocol does not support throws a `SurrealFeatureNotSupportedException`. Over HTTP, this applies to [live queries](/docs/reference/kotlin/concepts/live-queries) and [manual transactions](/docs/reference/kotlin/concepts/transactions). To check before you call the method, use [`.supports()`](/docs/reference/kotlin/concepts/connecting-to-surrealdb#supports).
 
 ```kotlin
-client.queryResult("SELECT * FROM person")
-    .onSuccess { println("got $it") }
-    .onFailure { println("failed: ${it.message}") }
+import com.surrealdb.kotlin.error.SurrealFeatureNotSupportedException
+
+try {
+    client.live("person")
+} catch (e: SurrealFeatureNotSupportedException) {
+    println("live queries need a WebSocket connection")
+}
 ```
 
-## See also
+## Result variants {#result-variants}
 
-- [Errors reference](/docs/reference/kotlin/api/errors) for every exception type
-- [Features and events](/docs/reference/kotlin/api/features) for checking transport support
-- [Executing queries](/docs/reference/kotlin/concepts/executing-queries) for the `Result` variants
+Most methods that send a request have a variant whose name ends in `Result`, which returns a Kotlin [`Result`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-result/) instead of throwing. Use it where you handle failures as values.
+
+```kotlin
+val status = client.pingResult().fold(
+    onSuccess = { "the server is reachable" },
+    onFailure = { "the server is not reachable: ${it.message}" },
+)
+```
+
+The query builders and `.queryAs<T>()` have no `Result` variant. Wrap them in `runCatching { }` for the same effect.

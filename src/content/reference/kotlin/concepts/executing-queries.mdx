@@ -1,113 +1,235 @@
 ---
 position: 3
 title: Executing queries
-description: Run raw SurrealQL with bound parameters and decode results with the Kotlin SDK.
+description: Run SurrealQL with query and bound variables, read the status and result of each statement, decode the response into your own types with queryAs and decode, handle failures with the Result variants, set session variables with let and unset, run functions with run, and build parameterised queries with surql in the Kotlin SDK.
 ---
 
 # Executing queries
 
-The [`.query()`](/docs/reference/kotlin/api/core/surreal-client#query) family runs raw [SurrealQL](/docs/reference/query-language) and is the foundation of the SDK - the [CRUD builders](/docs/reference/kotlin/concepts/data-manipulation) compile to SurrealQL and dispatch through it. Queries can be supplied as a string with a [`JsonObject`](/docs/reference/kotlin/concepts/value-types) of bound parameters, or built with the [`surql`](#building-queries) DSL.
+The `.query()` method runs [SurrealQL](/docs/reference/query-language) on the server. You pass the query as a string, and the values that it uses as variables, which the server binds to the `$name` parameters of the query. The [data manipulation](/docs/reference/kotlin/concepts/data-manipulation) builders build SurrealQL and send it through the same method.
 
-## API references
+| Method | Description |
+| --- | --- |
+| [`client.query()`](#query) | Runs SurrealQL and returns the result of each statement |
+| [`client.queryAs<T>()`](#queryas) | Runs SurrealQL and decodes the response to `T` |
+| [`client.queryResult()`](#queryresult) | Runs SurrealQL and returns a `Result` instead of throwing |
+| [`client.decode<T>()`](#decode) | Decodes a `JsonElement` to `T` |
+| [`client.let()`](#let) | Sets a variable for the queries of the session |
+| [`client.unset()`](#unset) | Removes a variable of the session |
+| [`client.run()`](#run) | Runs a SurrealQL function |
 
-<table>
-	<thead>
-		<tr>
-			<th scope="col">Method</th>
-			<th scope="col">Description</th>
-		</tr>
-	</thead>
-	<tbody>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#query"><code>client.query(sql, vars)</code></a></td>
-			<td scope="row" data-label="Description">Runs SurrealQL and returns the raw result</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#query-as"><code>client.queryAs&lt;T&gt;(sql, vars)</code></a></td>
-			<td scope="row" data-label="Description">Runs SurrealQL and decodes the result to <code>T</code></td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#query"><code>client.queryResult(sql, vars)</code></a></td>
-			<td scope="row" data-label="Description">Runs SurrealQL and returns a <code>Result</code></td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#let"><code>client.let(key, value)</code></a></td>
-			<td scope="row" data-label="Description">Defines a session parameter</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#unset"><code>client.unset(key)</code></a></td>
-			<td scope="row" data-label="Description">Removes a session parameter</td>
-		</tr>
-	</tbody>
-</table>
+## `.query()` {#query}
 
-## Running a query
+Runs one or more SurrealQL statements, and returns an array with one entry for each statement. Each entry has a `status` of `OK` or `ERR`, the `time` that the statement took, and its `result`. A statement that fails does not throw an exception: its `status` is `ERR`, and its `result` holds the error message.
 
-Pass SurrealQL and, optionally, a [`JsonObject`](/docs/reference/kotlin/concepts/value-types) of bound parameters. The result is returned as a [`JsonElement`](/docs/reference/kotlin/concepts/value-types).
+```kotlin title="Method syntax"
+client.query(sql, vars)
+client.query(bound)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `sql` | `String` | The SurrealQL to run. |
+| `vars` | `JsonObject?` | Optional. The variables of the query, which the server binds to its `$name` parameters. |
+| `bound` | [`BoundQuery`](/docs/reference/kotlin/api/utilities/bound-query) | A query together with its variables, for example from [`surql`](#surql). |
+
+### Example usage
 
 ```kotlin
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-val result = client.query(
+val response = client.query(
     "SELECT * FROM person WHERE age > \$min_age",
     buildJsonObject { put("min_age", 25) },
 )
 ```
 
+```json title="Example output"
+[
+	{
+		"status": "OK",
+		"time": "152.4µs",
+		"result": [
+			{ "id": "person:ada", "name": "Ada", "age": 36 }
+		]
+	}
+]
+```
+
 > [!NOTE]
-> Always bind variables with the `vars` argument rather than interpolating values into the query string. This avoids SurrealQL injection and lets the server cache query plans.
+> Pass each value as a variable instead of writing it into the query string. The server then reads the value as data and never as SurrealQL, which prevents SurrealQL injection. In a Kotlin string, write the `$` of a parameter as `\$`, so that Kotlin does not read `$min_age` as a string template.
 
-## Decoding results
+## `.queryAs<T>()` {#queryas}
 
-To decode a query result straight into your own types, use the inline [`.queryAs<T>()`](/docs/reference/kotlin/api/core/surreal-client#query-as) helper with a [`@Serializable`](/docs/reference/kotlin/concepts/serialization) type.
+Runs SurrealQL like `.query()`, and decodes the whole response to `T` with the [`Json`](https://kotlinlang.org/api/kotlinx.serialization/kotlinx-serialization-json/kotlinx.serialization.json/-json/) instance of the client. The response is the array of statement entries, so `T` describes the entries and not only the records. A small generic class with `status` and `result` properties gives typed access to the result of each statement.
+
+```kotlin title="Method syntax"
+client.queryAs<T>(sql, vars)
+client.queryAs<T>(bound)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `sql` | `String` | The SurrealQL to run. |
+| `vars` | `JsonObject?` | Optional. The variables of the query. |
+| `bound` | [`BoundQuery`](/docs/reference/kotlin/api/utilities/bound-query) | A query together with its variables. |
+
+### Example usage
 
 ```kotlin
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class StatementResult<T>(val status: String, val result: T)
+
+@Serializable
 data class Person(val name: String, val age: Int)
 
-val people: List<Person> = client.queryAs(
+val results: List<StatementResult<List<Person>>> = client.queryAs(
     "SELECT * FROM person WHERE age > \$min_age",
     buildJsonObject { put("min_age", 25) },
 )
+val people = results[0].result
 ```
 
-You can also decode an arbitrary [`JsonElement`](/docs/reference/kotlin/concepts/value-types) yourself with [`.decode<T>()`](/docs/reference/kotlin/api/core/surreal-client#decode).
+The default `Json` instance ignores unknown keys, so the classes can leave out keys such as the `time` of a statement and the `id` of a record. When a statement fails, its `result` is an error message, and decoding the message as records throws a `SerializationException`. To read the records of one statement, the builders and their `awaitAs<T>()` method are shorter.
 
-## Result variants
+## `.queryResult()` {#queryresult}
 
-Every networked call has a `...Result` companion that returns a [`Result`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-result/) instead of throwing, which is useful when you prefer to handle failures functionally.
+Runs SurrealQL like `.query()`, and returns a Kotlin [`Result`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-result/) instead of throwing an exception. Most methods that send a request have a `Result` variant with the same arguments, such as `signinResult()`, `useResult()` and `liveResult()`. The builders and `.queryAs<T>()` have none.
+
+```kotlin title="Method syntax"
+client.queryResult(sql, vars)
+```
+
+### Example usage
 
 ```kotlin
-val outcome = client.queryResult("SELECT * FROM person")
-outcome
+client.queryResult("SELECT * FROM person")
     .onSuccess { println("got $it") }
     .onFailure { println("query failed: ${it.message}") }
 ```
 
-See [Error handling](/docs/reference/kotlin/concepts/error-handling) for the exception hierarchy thrown by the non-`Result` variants.
+## `.decode<T>()` {#decode}
 
-## Session parameters
+Decodes a `JsonElement` to `T` with the `Json` instance of the client. Use it for a value that a method returns as a `JsonElement`. The `json` property of the client gives the same instance, which comes from the `json` setting of [`SurrealClientConfig`](/docs/reference/kotlin/api/types#surrealclientconfig).
 
-Define parameters that persist for the session with [`.let()`](/docs/reference/kotlin/api/core/surreal-client#let), and remove them with [`.unset()`](/docs/reference/kotlin/api/core/surreal-client#unset). These are referenced as `$name` in subsequent queries.
+```kotlin title="Method syntax"
+client.decode<T>(element)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `element` | `JsonElement` | The value to decode. |
+
+### Example usage
+
+```kotlin
+@Serializable
+data class User(val email: String)
+
+val me: User? = client.decode(client.auth())
+```
+
+## `.let()` {#let}
+
+Sets a variable for the queries of the session. The SDK keeps the variable and sends it with each query of the session, including the queries of the builders. When a query passes a variable with the same name, the variable of the query has priority. Other sessions do not receive it.
+
+```kotlin title="Method syntax"
+client.let(key, value)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `key` | `String` | The name of the variable, without the `$`. |
+| `value` | `JsonElement` | The value of the variable. |
+
+### Example usage
 
 ```kotlin
 import kotlinx.serialization.json.JsonPrimitive
 
 client.let("min_age", JsonPrimitive(18))
 client.query("SELECT * FROM person WHERE age > \$min_age")
+```
+
+The method sends nothing to the server, and returns `JsonNull`. A [reset](/docs/reference/kotlin/concepts/authentication#reset) of the session removes every variable.
+
+## `.unset()` {#unset}
+
+Removes a variable that `.let()` set.
+
+```kotlin title="Method syntax"
+client.unset(key)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `key` | `String` | The name of the variable, without the `$`. |
+
+### Example usage
+
+```kotlin
 client.unset("min_age")
 ```
 
-## Building queries
+## `.run()` {#run}
 
-The [`surql`](/docs/reference/kotlin/api/core/query-builder#surql) DSL builds a parameterised `BoundQuery` with automatic binding of values and record identifiers.
+Runs a SurrealQL function: a [built-in function](/docs/reference/query-language/functions/database-functions) or a function that `DEFINE FUNCTION` created. The method returns a builder. Add the arguments with `.args()`, then send it with `.await()`, which returns the value of the function.
+
+```kotlin title="Method syntax"
+client.run(function).args(vararg args).await()
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `function` | `String` | The name of the function, such as `string::len` or `fn::greet`. Letters, digits, `_` and `:` only. |
+| `args` | `Any?` | The arguments: a `JsonElement`, a string, a number, a boolean, `null`, or a [record value](/docs/reference/kotlin/concepts/value-types) such as a `RecordId`. |
+
+### Example usage
 
 ```kotlin
+val length = client.run("string::len").args("SurrealDB").await()
+```
+
+```text title="Output"
+9
+```
+
+## Building queries with `surql` {#surql}
+
+The [`surql`](/docs/reference/kotlin/api/utilities/surql) functions build a `BoundQuery`: SurrealQL text together with its variables. In the block form, `+"..."` adds text, and `value()` adds a value as a variable with a generated name. `value()` also writes a `Table`, a `RecordId` or a `RecordIdRange` in the form that SurrealQL expects.
+
+```kotlin
+import com.surrealdb.kotlin.query.Table
 import com.surrealdb.kotlin.query.surql
 
-val bound = surql("SELECT * FROM person WHERE age > \$min", "min" to 25)
-val result = client.query(bound)
+val bound = surql {
+    +"SELECT * FROM "
+    value(Table("person"))
+    +" WHERE age > "
+    value(25)
+}
+val response = client.query(bound)
 ```
+
+The string form takes the SurrealQL and its variables as pairs:
+
+```kotlin
+val bound = surql("SELECT * FROM person WHERE age > \$min", "min" to 25)
+```
+
+The string form and the `param()` function of the block form take a `JsonElement`, a string, a number, a boolean or `null`. A `Table`, a `RecordId` or a `RecordIdRange` throws an `IllegalArgumentException` there, because JSON has no type for them. Add them with `value()` instead.

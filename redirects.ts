@@ -447,6 +447,40 @@ function dotnetReferenceRedirects(): Redirect[] {
 }
 
 /**
+ * The Kotlin API reference follows the layout of the .NET and JavaScript
+ * references: a page for each core class, and folders for the query builders,
+ * utilities, data types, types and errors. The pages that the new layout
+ * replaced go to the page or section that holds their content in one hop, from
+ * the current address and from the old `/languages/kotlin/...` address. These
+ * come before the generic SDK reference moves, which would send the old
+ * `/languages/kotlin/api/...` addresses to pages that no longer exist.
+ */
+function kotlinReferenceRedirects(): Redirect[] {
+    const api = "reference/kotlin/api";
+    const moves: [string, string][] = [
+        ["core/client-config", `${api}/types#surrealclientconfig`],
+        ["core/session", `${api}/core/surreal-session`],
+        ["core/transaction", `${api}/core/surreal-transaction`],
+        ["core/query-builder", `${api}/queries`],
+        ["core/live-subscription", `${api}/types#live-queries`],
+        ["features", `${api}/types#connection`],
+        ["values/value", "reference/kotlin/concepts/value-types#json"],
+    ];
+
+    return moves.flatMap(([page, destination]) =>
+        ["reference/kotlin/api", "languages/kotlin/api"]
+            .flatMap((base) => [`/docs/${base}/${page}`, `/${base}/${page}`])
+            .map(
+                (source): Redirect => ({
+                    source,
+                    destination: `/docs/${destination}`,
+                    statusCode: 301,
+                }),
+            ),
+    );
+}
+
+/**
  * The SDK references that follow the shared concept layout: a method that had a
  * page of its own is now a section of the concept page it belongs to, and a
  * concept page that was named differently has the slug that the other SDKs
@@ -1806,6 +1840,7 @@ const baseRedirects: Redirect[] = [
     ...extensionRedirects(),
     ...phpVersionedRedirects(),
     ...dotnetReferenceRedirects(),
+    ...kotlinReferenceRedirects(),
     ...sdkConceptRedirects(),
     ...sdkReferenceRedirects(),
     ...sdkGettingStartedRedirects(),

@@ -1,34 +1,72 @@
 ---
 position: 5
 title: Value types
-description: Work with record identifiers, tables, and the JSON value model in the SurrealDB Kotlin SDK.
+description: Refer to tables, records and ranges of records with Table, RecordId and RecordIdRange, choose the key type of a record ID, read how the SDK writes them into queries, and map SurrealQL values such as datetimes, durations and decimals to the kotlinx.serialization JSON model of the Kotlin SDK.
 ---
 
 # Value types
 
-The Kotlin SDK represents data with [`kotlinx.serialization`](/docs/reference/kotlin/concepts/serialization) JSON values, plus a small set of dedicated types for referring to tables and records. These are the building blocks passed to the [CRUD builders](/docs/reference/kotlin/concepts/data-manipulation) and queries.
+The Kotlin SDK sends and receives values as JSON, and represents them with the `JsonElement` classes of [`kotlinx.serialization`](https://github.com/Kotlin/kotlinx.serialization). JSON has no type for a table or a record ID, so the SDK adds three classes for them, which the [query builders](/docs/reference/kotlin/concepts/data-manipulation) and [`surql`](/docs/reference/kotlin/concepts/executing-queries#surql) take as targets and values.
 
-## Record and table types
+| Type | Refers to | Example |
+| --- | --- | --- |
+| [`Table`](/docs/reference/kotlin/api/values/table) | A table | `Table("person")` |
+| [`RecordId`](/docs/reference/kotlin/api/values/record-id) | One record | `RecordId("person", "ada")` |
+| [`RecordIdRange`](/docs/reference/kotlin/api/values/record-id-range) | A range of records in one table | `RecordIdRange("person", 1, 100)` |
 
-| Type | Description |
-|---|---|
-| [`Table`](/docs/reference/kotlin/api/values/table) | Refers to a table by name |
-| [`RecordId`](/docs/reference/kotlin/api/values/record-id) | Refers to a single record (`table:id`) |
-| [`RecordIdRange`](/docs/reference/kotlin/api/values/record-id-range) | Refers to a range of records within a table |
+All three are in the `com.surrealdb.kotlin.query` package.
+
+## Record IDs {#recordid}
+
+A `RecordId` has a table and a key. The type of the key is part of the ID: `RecordId("person", 1)` is the record `person:1`, and `RecordId("person", "1")` is the different record ``person:`1` ``.
 
 ```kotlin
 import com.surrealdb.kotlin.query.RecordId
-import com.surrealdb.kotlin.query.Table
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 
-val table = Table("person")
-val record = RecordId("person", "ada")
+val byText = RecordId("person", "ada")
+val byNumber = RecordId("person", 1)
+val byArray = RecordId(
+    "temperature",
+    buildJsonArray {
+        add(JsonPrimitive("London"))
+        add(JsonPrimitive(2026))
+    },
+)
+
+println(byArray) // temperature:["London",2026]
 ```
 
-When these are bound into a query, the SDK renders them with the appropriate SurrealDB casting functions - `type::table(name)` for a [`Table`](/docs/reference/kotlin/api/values/table) and `type::record(table, id)` for a [`RecordId`](/docs/reference/kotlin/api/values/record-id) - so values are always passed safely.
+The key is a `String`, an `Int`, a `Long`, a `JsonArray`, a `JsonObject`, or a `JsonPrimitive` that holds a string or a whole number. Another type throws an `IllegalArgumentException`. `toString()` gives the ID as SurrealQL text, with backticks around a part that needs them.
 
-## The JSON value model
+## Ranges of record IDs {#recordidrange}
 
-Beyond the record types above, all data is modelled as [`JsonElement`](https://kotlinlang.org/api/kotlinx.serialization/kotlinx-serialization-json/kotlinx.serialization.json/-json-element/). Read methods return a [`JsonElement`](/docs/reference/kotlin/api/values/value), and write methods accept a [`JsonObject`](/docs/reference/kotlin/api/values/value). Build payloads with [`buildJsonObject`](https://kotlinlang.org/api/kotlinx.serialization/kotlinx-serialization-json/kotlinx.serialization.json/build-json-object.html).
+A `RecordIdRange` selects the records of one table whose keys are between a start and an end. The end is not part of the range unless `includeEnd` is `true`. A `null` start or end leaves that side of the range open.
+
+```kotlin
+import com.surrealdb.kotlin.query.RecordIdRange
+
+val firstHundred = RecordIdRange("person", 1, 100) // person:1..100
+val withEnd = RecordIdRange("person", 1, 100, includeEnd = true) // person:1..=100
+val fromAda = RecordIdRange("person", start = "ada") // person:ada..
+```
+
+## How the values go into a query {#in-queries}
+
+The builders and `surql { value(...) }` write each of the three types in a form that keeps the name or the key out of the SurrealQL text where SurrealQL allows it.
+
+| Type | Written as |
+| --- | --- |
+| `Table` | `type::table($_0)`, with the name of the table as a variable |
+| `RecordId` | `type::record($_0)`, with the text of the record ID as a variable |
+| `RecordIdRange` | The text of the range, such as `person:1..100`, because SurrealQL cannot build a range from variables |
+
+For a `RecordId` target, the builders also add `ONLY`, so that the result is one record. The functions that send a value as a JSON variable, which are `surql(sql, vararg bindings)` and the `param()` function of the block form, throw an `IllegalArgumentException` for these three types.
+
+## The JSON value model {#json}
+
+Every other value is a [`JsonElement`](https://kotlinlang.org/api/kotlinx.serialization/kotlinx-serialization-json/kotlinx.serialization.json/-json-element/). Methods that read data return a `JsonElement`, and the builders take a `JsonElement` as content. Build content with `buildJsonObject`, or encode an instance of your own class with the `json` property of the client, as the [Serialisation](/docs/reference/kotlin/concepts/serialization) page shows.
 
 ```kotlin
 import kotlinx.serialization.json.buildJsonObject
@@ -40,5 +78,33 @@ val data = buildJsonObject {
 }
 ```
 
-> [!NOTE]
-> The SDK does not ship dedicated wrapper classes for datetimes, durations, or geometries. Express these as SurrealQL literals in a query, or as the JSON values that SurrealDB expects, and decode results into your own [`@Serializable`](/docs/reference/kotlin/concepts/serialization) types.
+JSON has fewer types than SurrealQL, so some SurrealQL values arrive in a result as another JSON type.
+
+| SurrealQL value | Value in a result |
+| --- | --- |
+| Record ID | String, such as `"person:ada"` |
+| `datetime` | String in ISO 8601 format, such as `"2026-01-01T10:00:00Z"` |
+| `duration` | String, such as `"1h30m"` |
+| `decimal` | String, such as `"1.5"` |
+| `uuid` | String |
+| `int`, `float` | Number |
+| `bytes` | Array of numbers |
+| `geometry` | GeoJSON object |
+| `set` | Array |
+| `NONE`, `NULL` | `null` |
+
+To store a value of a type that JSON does not have, cast the variable in SurrealQL. A string such as `"person:ada"` in the content of a record stays a string, so use `type::record($id)` to store a record link, and a cast such as `<datetime>$at` for a datetime.
+
+```kotlin
+import com.surrealdb.kotlin.query.RecordId
+import com.surrealdb.kotlin.query.surql
+
+client.query(surql {
+    +"CREATE event SET at = <datetime>"
+    param("at", "2026-01-01T10:00:00Z")
+    +", owner = "
+    value(RecordId("person", "ada"))
+})
+```
+
+The block above sends `CREATE event SET at = <datetime>$at, owner = type::record($_0)`, with the datetime text and the record ID as variables.

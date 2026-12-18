@@ -1,48 +1,40 @@
 ---
 position: 7
 title: Transactions
-description: Group operations into atomic transactions with the SurrealDB Kotlin SDK.
+description: Group queries into a manual transaction with the transaction block or with beginTransaction, commit and cancel, run the query builders inside a SurrealTransaction, and retry a transaction that fails with a conflict in the Kotlin SDK.
 ---
 
 # Transactions
 
-[Transactions](/docs/reference/query-language/language-primitives/transactions) group multiple operations so they either all succeed or all fail together. The Kotlin SDK exposes transactions as extension functions on a [session](/docs/reference/kotlin/concepts/multiple-sessions): a block form that commits or cancels automatically, and an explicit form for manual control.
+Every query that the SDK sends already runs in a [transaction](/docs/reference/query-language/language-primitives/transactions) of its own. A manual transaction groups several queries, so that they commit together or not at all. The Kotlin SDK starts a manual transaction from a [session](/docs/reference/kotlin/concepts/multiple-sessions), with a block that commits or cancels by itself, or with a transaction object that you commit or cancel.
 
 > [!NOTE]
-> Transactions require a stateful connection and are only available over the **WebSocket** transport. Check support with [`client.supports(SurrealFeature.Transactions)`](/docs/reference/kotlin/api/core/surreal-client#supports).
+> Manual transactions need a WebSocket connection and SurrealDB 3.0 or later. Over HTTP, the methods throw a `SurrealFeatureNotSupportedException`, and SurrealDB 2.x refuses them because it has no RPC methods for them. To check the protocol first, call [`client.supports(SurrealFeature.Transactions)`](/docs/reference/kotlin/concepts/connecting-to-surrealdb#supports).
 
-## API references
+| Method | Description |
+| --- | --- |
+| [`client.transaction { }`](#transaction) | Runs a block in a manual transaction, and commits or cancels it |
+| [`client.beginTransaction()`](#begintransaction) | Starts a manual transaction and returns it |
+| [`tx.commit()`](#commit) | Commits the transaction |
+| [`tx.cancel()`](#cancel) | Cancels the transaction and discards its changes |
 
-<table>
-	<thead>
-		<tr>
-			<th scope="col">Method</th>
-			<th scope="col">Description</th>
-		</tr>
-	</thead>
-	<tbody>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/transaction#transaction-block"><code>session.transaction { }</code></a></td>
-			<td scope="row" data-label="Description">Runs a block, committing or cancelling automatically</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/transaction#begin-transaction"><code>session.beginTransaction()</code></a></td>
-			<td scope="row" data-label="Description">Begins a transaction explicitly</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/transaction#commit"><code>tx.commit()</code></a></td>
-			<td scope="row" data-label="Description">Commits the transaction</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/transaction#cancel"><code>tx.cancel()</code></a></td>
-			<td scope="row" data-label="Description">Cancels the transaction</td>
-		</tr>
-	</tbody>
-</table>
+## `.transaction { }` {#transaction}
 
-## Block form
+Starts a manual transaction, runs the block with the [`SurrealTransaction`](/docs/reference/kotlin/api/core/surreal-transaction) as its receiver, and commits the transaction when the block returns. When the block throws, the SDK cancels the transaction and throws the exception again.
 
-The [`transaction { }`](/docs/reference/kotlin/api/core/transaction#transaction-block) builder runs your block against a [`SurrealTransaction`](/docs/reference/kotlin/api/core/transaction), commits it if the block returns normally, and cancels it if the block throws. The transaction is itself a queryable, so all the [CRUD builders](/docs/reference/kotlin/concepts/data-manipulation) are available scoped to it.
+```kotlin title="Method syntax"
+client.transaction { /* SurrealTransaction */ }
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `block` | `suspend SurrealTransaction.() -> Unit` | The work of the transaction. |
+
+### Example usage
+
+A transaction has `.query()` and every [data manipulation](/docs/reference/kotlin/concepts/data-manipulation) builder, so the block uses them as the client does.
 
 ```kotlin
 import com.surrealdb.kotlin.query.RecordId
@@ -51,30 +43,31 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 client.transaction {
-    create(RecordId("person", "tx"))
-        .content(buildJsonObject { put("name", "Tx") })
-        .await()
-
-    update(RecordId("counter", "1"))
-        .content(buildJsonObject { put("hits", 2) })
-        .await()
+    merge(RecordId("account", "ada"), buildJsonObject { put("balance", 90) }).await()
+    merge(RecordId("account", "grace"), buildJsonObject { put("balance", 110) }).await()
 }
 ```
 
-## Explicit form
+The block returns nothing. To use a value after the transaction, assign it to a variable that you declare before the block.
 
-For finer control, begin a transaction with [`.beginTransaction()`](/docs/reference/kotlin/api/core/transaction#begin-transaction) and commit or cancel it yourself.
+## `.beginTransaction()` {#begintransaction}
+
+Starts a manual transaction and returns it. You then own the transaction, and must call `.commit()` or `.cancel()`: a transaction that stays open keeps its resources on the server until it times out.
+
+```kotlin title="Method syntax"
+client.beginTransaction()
+```
+
+### Example usage
 
 ```kotlin
-import com.surrealdb.kotlin.query.Table
 import com.surrealdb.kotlin.beginTransaction
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import com.surrealdb.kotlin.query.Table
 
 val tx = client.beginTransaction()
 try {
-    tx.create(Table("person"))
-        .content(buildJsonObject { put("name", "Ada") })
+    tx.create(Table("order"))
+        .content(buildJsonObject { put("total", 25) })
         .await()
     tx.commit()
 } catch (cause: Throwable) {
@@ -82,3 +75,42 @@ try {
     throw cause
 }
 ```
+
+## `.commit()` {#commit}
+
+Commits the transaction, so that its changes become visible to other queries.
+
+```kotlin title="Method syntax"
+tx.commit()
+```
+
+## `.cancel()` {#cancel}
+
+Cancels the transaction and discards its changes.
+
+```kotlin title="Method syntax"
+tx.cancel()
+```
+
+## Retrying a conflict {#conflicts}
+
+Two transactions that change the same records at the same time can conflict. When the server refuses the commit because of a conflict, `.commit()` throws a [`SurrealQueryException`](/docs/reference/kotlin/api/errors#surrealqueryexception) whose `isTransactionConflict` is `true`. The `transaction { }` block throws the same exception, and running the transaction again usually succeeds.
+
+```kotlin
+import com.surrealdb.kotlin.error.SurrealQueryException
+
+suspend fun transfer() {
+    repeat(3) { attempt ->
+        try {
+            client.transaction {
+                merge(RecordId("account", "ada"), buildJsonObject { put("balance", 90) }).await()
+            }
+            return
+        } catch (cause: SurrealQueryException) {
+            if (!cause.isTransactionConflict || attempt == 2) throw cause
+        }
+    }
+}
+```
+
+When the connection drops, a manual transaction ends with it. A request of the transaction that the SDK sends again after it reconnects fails with the error that the server returns.
