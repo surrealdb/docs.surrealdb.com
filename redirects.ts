@@ -1126,11 +1126,8 @@ function agentMemoryRedirects(): Redirect[] {
             "/spectron/welcome/why-agentic-memory",
             "/docs/agent-memory/welcome/from-context-to-memory",
         ],
-        // Removed in October 2026: these described the management API and the
-        // internal schema, which customers on SurrealDB Cloud do not use. Listed
-        // before the `/spectron` prefix rules so the old paths need one hop.
-        ["/agent-memory/reference/management-api", "/docs/agent-memory/operate/cloud"],
-        ["/spectron/reference/management-api", "/docs/agent-memory/operate/cloud"],
+        // The internal storage schema is not part of the public reference; listed
+        // before the `/spectron` prefix rules so the old `/spectron` path needs one hop.
         ["/agent-memory/reference/data-model-and-schema", "/docs/agent-memory/reference"],
         ["/spectron/reference/data-model-and-schema", "/docs/agent-memory/reference"],
         // The Get started page is the one quickstart. The Cloud page explains
