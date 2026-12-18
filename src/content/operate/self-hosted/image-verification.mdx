@@ -1,0 +1,130 @@
+---
+position: 10
+title: Image verification
+description: "Check self-hosted SurrealDB Enterprise and Agent Memory container images: digests, provenance labels, SBOM and provenance attestations, cosign signatures, and mirroring into a private registry."
+---
+
+# Image verification
+
+This page shows what each self-hosted container image carries for supply-chain review, and how to read it from the registry without pulling the image. It covers SurrealDB Enterprise, the SurrealDS operator, Agent Memory and the Agent Memory operator. The images differ in what they carry, so check the table below before you write an admission or scanning rule.
+
+## Self-hosted container images
+
+| Component | Image repository | Runtime roles | Chart |
+| --- | --- | --- | --- |
+| SurrealDB Enterprise server | `docker.io/surrealdb/surrealdb-enterprise` | Database and SurrealDS storage node | Started by the SurrealDS operator |
+| SurrealDS Kubernetes operator | `ghcr.io/surrealdb/surrealdb-operator` | `SurrealDS` cluster controller | `surrealdb-operator` on `https://helm.surrealdb.com` |
+| Agent Memory server | `ghcr.io/surrealdb/agent-memory` | User API, management API, worker and scheduler | Started by the Agent Memory operator |
+| Agent Memory Kubernetes operator | `ghcr.io/surrealdb/agent-memory-operator` | `AgentMemory` controller | `agent-memory-operator` on `https://helm.surrealdb.com` |
+
+Each release is a multi-architecture OCI image index covering `linux/amd64` and `linux/arm64`. Pin production workloads by `sha256` digest (`<repository>@sha256:<digest>`) in Kubernetes manifests, Helm values and custom resources, so that a tag cannot move under an approved deployment.
+
+## What each image carries
+
+| Image | Signature | SBOM | Provenance | Image labels |
+| --- | --- | --- | --- | --- |
+| `surrealdb-enterprise` | Not signed | SPDX, BuildKit attestation per platform | SLSA v1, BuildKit attestation per platform | `org.opencontainers.image.version`, `com.surrealdb.engine.revision`, `com.surrealdb.engine.branch`, `com.surrealdb.binary.sha256`, `com.surrealdb.license-enforcement` |
+| `surrealdb-operator` | Not signed | None | SLSA v0.2, BuildKit attestation per platform | `org.opencontainers.image.revision`, `title`, `description`, `licenses`, `vendor` |
+| `agent-memory` | cosign keyless, on the index and each platform image | SPDX, as a signed cosign attestation and as a BuildKit attestation, per platform | SLSA v0.2, BuildKit attestation per platform | `org.opencontainers.image.version`, `revision`, `source`, `title`, `description`, `vendor` |
+| `agent-memory-operator` | cosign keyless, on the index and each platform image | SPDX, as a signed cosign attestation and as a BuildKit attestation, per platform | SLSA v0.2, BuildKit attestation per platform | `org.opencontainers.image.version`, `revision`, `source`, `title`, `description`, `vendor` |
+
+On `surrealdb-enterprise`, the labels `org.opencontainers.image.created`, `org.opencontainers.image.revision` and `org.opencontainers.image.source` come from the Chainguard `glibc-dynamic` base image and describe that base image, not the SurrealDB build. The engine commit compiled into the binary is `com.surrealdb.engine.revision`, and `com.surrealdb.binary.sha256` is the digest of the `surreal` binary in the image.
+
+No image carries a CI build identifier or a base-image digest label, and no image carries a CycloneDX document. To give a scanner a CycloneDX SBOM, generate one from the pinned digest, as shown in [Produce a CycloneDX SBOM](#produce-a-cyclonedx-sbom).
+
+## Inspect digests and labels
+
+`docker buildx imagetools inspect` reads the index from the registry without pulling image layers. It prints the index digest to pin and the digest of each platform image:
+
+```bash
+IMAGE="docker.io/surrealdb/surrealdb-enterprise:v4.1.1"
+
+# The index digest, for pinning
+docker buildx imagetools inspect "${IMAGE}" --format '{{ .Manifest.Digest }}'
+
+# The platform images and their digests
+docker buildx imagetools inspect "${IMAGE}" --raw | jq '[.manifests[]
+  | select(.platform.os != "unknown")
+  | {platform: "\(.platform.os)/\(.platform.architecture)", digest}]'
+
+# The labels of the linux/amd64 image
+docker buildx imagetools inspect "${IMAGE}" --format '{{ json .Image }}' \
+  | jq '."linux/amd64".config.Labels'
+```
+
+## Read the SBOM and provenance attestations
+
+The SPDX SBOM and the SLSA provenance that BuildKit attached to each platform image are readable with the same command:
+
+```bash
+IMAGE="ghcr.io/surrealdb/agent-memory:1.2.1"
+
+# SPDX SBOM of the linux/amd64 image
+docker buildx imagetools inspect "${IMAGE}" --format '{{ json .SBOM }}' \
+  | jq '."linux/amd64".SPDX' > sbom.spdx.json
+
+# SLSA provenance of the linux/amd64 image
+docker buildx imagetools inspect "${IMAGE}" --format '{{ json .Provenance }}' \
+  | jq '."linux/amd64".SLSA' > provenance.json
+```
+
+The SurrealDS operator image has provenance but no SBOM, so the first command returns nothing for it.
+
+## Verify Agent Memory signatures
+
+The Agent Memory server and operator images are signed with [Sigstore cosign](https://docs.sigstore.dev/cosign/overview/) keyless signing by the Agent Memory release workflow. Verify an image by its digest:
+
+```bash
+REPO="ghcr.io/surrealdb/agent-memory"
+DIGEST="sha256:<index-or-platform-digest>"
+ISSUER="https://token.actions.githubusercontent.com"
+IDENTITY="https://github.com/surrealdb/spectron/.github/workflows/release.yml@refs/heads/main"
+
+cosign verify \
+  --certificate-oidc-issuer "${ISSUER}" \
+  --certificate-identity "${IDENTITY}" \
+  "${REPO}@${DIGEST}"
+```
+
+Each platform image also carries its SPDX SBOM as a signed attestation. Verify it and write the SPDX document to a file:
+
+```bash
+cosign verify-attestation \
+  --type spdxjson \
+  --certificate-oidc-issuer "${ISSUER}" \
+  --certificate-identity "${IDENTITY}" \
+  "${REPO}@<platform-digest>" \
+  | jq -r '.payload' | base64 -d | jq '.predicate' > sbom.spdx.json
+```
+
+The SurrealDB Enterprise and SurrealDS operator images have no cosign signature. Pin them by digest, and use the SLSA provenance above to tie a digest to its build.
+
+## Produce a CycloneDX SBOM
+
+A scanner that needs CycloneDX can take one generated with [Syft](https://github.com/anchore/syft) from the pinned platform digest. Syft reads the image from the registry and catalogues the operating-system packages and the Rust crates in the binary:
+
+```bash
+syft "ghcr.io/surrealdb/agent-memory@<platform-digest>" -o cyclonedx-json > sbom.cdx.json
+```
+
+Generate one document per platform that you deploy, and keep it beside the digest you approved.
+
+## Mirror images into a private registry
+
+When you copy the images into an internal registry such as JFrog Artifactory, Quay, Amazon ECR or Azure Container Registry, copy by digest. For the Agent Memory images, use `cosign copy` so that the signatures and the signed SBOM attestations travel with the index and its platform images:
+
+```bash
+cosign copy \
+  ghcr.io/surrealdb/agent-memory@sha256:<index-digest> \
+  registry.internal.example/surrealdb/agent-memory:1.2.1
+```
+
+`docker buildx imagetools create` copies an index with its BuildKit attestations, for the images that carry no cosign signature:
+
+```bash
+docker buildx imagetools create \
+  --tag registry.internal.example/surrealdb/surrealdb-enterprise:v4.1.1 \
+  docker.io/surrealdb/surrealdb-enterprise@sha256:<index-digest>
+```
+
+After mirroring, check that the internal index digest matches the source digest, and run the verification commands above against the internal copy before you promote it to production manifests.
