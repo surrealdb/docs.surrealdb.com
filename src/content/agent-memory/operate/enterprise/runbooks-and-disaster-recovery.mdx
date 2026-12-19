@@ -1,26 +1,26 @@
 ---
 position: 5
 title: Operational runbooks and disaster recovery
-description: "Runbooks for self-hosted Agent Memory Enterprise and SurrealDS: Context bootstrap, point-in-time backup and restore, cross-region recovery, and RTO/RPO tiers."
+description: "Runbooks for self-hosted Agent Memory Enterprise and SurrealDS: Context bootstrap, object-store backup and point-in-time recovery, cross-region recovery, and RTO/RPO tiers."
 ---
 
 # Operational runbooks and disaster recovery
 
-This guide provides day-2 operational runbooks and disaster recovery architectures for self-hosted [Agent Memory Enterprise](/docs/agent-memory/operate/enterprise) running on [SurrealDS](/docs/operate/enterprise/product/surrealds) and object storage. Use it to automate Context provisioning, schedule and test point-in-time restores, execute a failover into a secondary region, and match your deployment topology to your recovery time objective (RTO) and recovery point objective (RPO).
+This guide provides day-2 operational runbooks and disaster recovery architectures for self-hosted [Agent Memory Enterprise](/docs/agent-memory/operate/enterprise) running on [SurrealDS](/docs/operate/enterprise/product/surrealds) and object storage. Use it to automate Context provisioning, schedule settled object-prefix backups and staged version restores, execute a failover into a secondary region, and match your deployment topology to your recovery time objective (RTO) and recovery point objective (RPO).
 
 | Task | Procedure | Section |
 | --- | --- | --- |
 | Choose an HA or multi-region topology for target RTO and RPO | Compare single-region multi-zone, active-passive and warm-standby tiers | [Disaster recovery tiers, RTO and RPO](#disaster-recovery-tiers-rto-and-rpo) |
 | Provision a Context, principals, delegation flags, keys and scopes idempotently | Call the management API and data-plane scope routes from CI/CD | [Bootstrap a Context, principals and scopes](#bootstrap-a-context-principals-and-scopes) |
-| Schedule backups and restore to an exact UTC timestamp | Use `kind: Backup`, object-store point-in-time restore and `surreal settle` | [Scheduled backups and point-in-time recovery](#scheduled-backups-and-point-in-time-recovery) |
-| Recover a deployment into a secondary region | Replicate blobs, map zones with `spec.shale.sourceZones` and switch traffic | [Recover into a secondary region](#recover-into-a-secondary-region) |
+| Schedule backups and restore persisted object-store state as of a UTC timestamp | Copy object prefixes, stage object versions and run `/surrealdb-enterprise settle` | [Scheduled backups and point-in-time recovery](#scheduled-backups-and-point-in-time-recovery) |
+| Recover a deployment into a secondary region | Fence writers, populate secondary zones with `spec.migrateFrom` or `surreal db import` (or open a settled prefix when zone labels match), and switch traffic | [Recover into a secondary region](#recover-into-a-secondary-region) |
 
 ## Disaster recovery tiers, RTO and RPO
 
 A self-hosted Agent Memory deployment keeps persistent state in three places, and your recovery plan must cover all three together:
 
-- **The `SurrealDS` object-store prefix and commit-log volumes:** Stores the Agent Memory control plane (Contexts, principals, hashed API keys and grants) and each Context's database (entities, attributes, relations, chunks, 3072-dimension vector indexes, sessions, job queues and traces). Each `SurrealDS` node writes commits to its zonal PersistentVolumeClaim (`/var/lib/shale`) and syncs sealed log segments, folded page bundles and manifests to object storage every 5 seconds by default (`SHALE_OBJECT_SYNC_MS=5000`).
-- **The Agent Memory documents bucket or container (`SPECTRON_OBJECT_STORE_URL`):** Stores uploaded document originals, keyed by content hash and written once before ingest finishes. Because document originals are immutable in place and unreferenced blobs stay for the garbage-collection grace window (`SPECTRON_GC_GRACE_SECONDS`, 24 hours by default), restoring the database to an earlier timestamp while keeping all document blobs written up to that timestamp leaves no broken document references.
+- **The `SurrealDS` object-store prefix and commit-log volumes:** Stores the Agent Memory control plane (Contexts, principals, hashed API keys and grants) and each Context's database (entities, attributes, relations, chunks, 3072-dimension vector indexes, sessions, job queues and traces). Each `SurrealDS` node writes commits synchronously to its zonal PersistentVolumeClaim (`/var/lib/shale`) and uploads sealed log segments, folded page bundles and manifests asynchronously to object storage every 5 seconds by default (`SHALE_OBJECT_SYNC_MS=5000`). Any recovery path that reads from object storage alone restores persisted object-store state rather than commits still held only on local zonal volumes, so its RPO includes `SHALE_OBJECT_SYNC_MS` plus active upload duration.
+- **The Agent Memory documents bucket or container (`SPECTRON_OBJECT_STORE_URL`):** Stores uploaded document originals, keyed by content hash and written once before ingest finishes. Because document originals are immutable in place and unreferenced blobs stay for the garbage-collection grace window (`SPECTRON_GC_GRACE_SECONDS`, 24 hours by default), restoring the database to an earlier point while keeping all document blobs written up to that point leaves no broken document references.
 - **Your external secret store:** Holds the SurrealDB Enterprise licence key or `.lic` file, the `SurrealDS` root credentials, `SPECTRON_MANAGEMENT_API_KEY`, model-gateway keys, peer TLS certificates, and any minted agent API keys. Replicate these secrets to your secondary region ahead of time.
 
 The table below compares the four standard recovery tiers.
@@ -28,16 +28,16 @@ The table below compares the four standard recovery tiers.
 | Tier | Topology | Failure survived | Typical RPO | Typical RTO |
 | --- | --- | --- | --- | --- |
 | **Tier 1: Single-region multi-zone HA** | One Kubernetes cluster across 3 availability zones; `SurrealDS` `replicas: 3` with `WaitForFirstConsumer` disks and zone-redundant object storage (ZRS or S3 multi-AZ); `AgentMemory` `api` and `worker` `replicas >= 2` with `PodDisruptionBudget` | Pod crash, node loss, or loss of one availability zone | `0` for committed writes | Under 2 minutes (automatic peer election and pod rescheduling) |
-| **Tier 2: Cross-region active-passive (on-demand secondary compute)** | Primary 3-zone cluster replicates settled `Backup` snapshots or live object-store containers to a secondary region (Blob Object Replication, GZRS / RA-GZRS, or S3 Cross-Region Replication); secondary cluster scales up from infrastructure-as-code during failover | Full regional outage or storage-account failure | Scheduled `Backup` interval (for example 15-60 minutes), or 5-15 minutes with continuous geo-replication | 30-60 minutes (provision or scale node pools, settle if needed, start `SurrealDS` and `AgentMemory`, cut over DNS) |
-| **Tier 3: Cross-region warm standby** | Secondary 3-zone cluster runs both operators continuously with pre-synced Secrets, private CA bundles, peer TLS Secrets and model-gateway access; object storage replicates continuously from primary to secondary | Full regional outage with strict recovery-time SLA | 5-15 minutes (5-second object sync plus asynchronous cross-region replication lag), or `0` additional lag from a replicated `Completed` `Backup` | 10-20 minutes (settle staged prefix if needed, apply `SurrealDS` with `sourceZones`, apply `AgentMemory`, switch traffic) |
+| **Tier 2: Cross-region active-passive (on-demand secondary compute)** | Primary 3-zone cluster replicates scheduled backups, S3 `kvexport` exports or versioned containers to a secondary region (Blob Object Replication, GZRS / RA-GZRS, or S3 Cross-Region Replication); secondary cluster scales up from infrastructure-as-code during failover | Full regional outage or storage-account failure | Scheduled backup or export interval (for example 15-60 minutes), or object-sync lag (`SHALE_OBJECT_SYNC_MS` plus active upload) plus asynchronous geo-replication lag (typically 5-15 minutes) | 30-60 minutes (provision or scale node pools, populate `SurrealDS`, start `AgentMemory`, cut over DNS) |
+| **Tier 3: Cross-region warm standby** | Secondary 3-zone cluster runs `ghcr.io/surrealdb/surrealdb-operator:0.16.0` and `ghcr.io/surrealdb/agent-memory-operator` continuously with pre-synced Secrets, private CA bundles, peer TLS Secrets and model-gateway access; exports or object storage replicate continuously from primary to secondary | Full regional outage with strict recovery-time SLA | Object-sync lag (`SHALE_OBJECT_SYNC_MS` plus active upload) plus asynchronous cross-region replication lag (typically 5-15 minutes), or the interval of the latest replicated export or backup | 10-20 minutes (create `SurrealDS` with `spec.migrateFrom` or import dump, start `AgentMemory`, switch traffic; scales with dataset size) |
 | **Tier 4: Logical SurrealQL archive** | Scheduled [`surreal db export`](/docs/operate/self-hosted/backups-and-recovery) dumps encrypted and stored in a separate account or vault | Logical corruption, accidental Context deletion, or long-term compliance retention | Export schedule interval (typically 6-24 hours) | 1-4 hours, scaling with dataset and index rebuild size |
 
 > [!IMPORTANT]
-> Never point two active `SurrealDS` groups at the same writable object-store prefix at the same time. In active-passive and warm-standby designs, the secondary region opens a staged recovery prefix (such as `prod-restored`) in the secondary storage account only when you test a drill or declare a failover.
+> Never point two active `SurrealDS` groups at the same writable object-store prefix at the same time. Always stage restores into a fresh, isolated prefix (such as `prod-pitr-20261020/main` or `prod-dr/main`) that no running group uses.
 
 ## Bootstrap a Context, principals and scopes
 
-Run this procedure from a deployment pipeline or administrative bastion after both `SurrealDS` and `AgentMemory` report `Ready=True`. Every step is safe to re-run: `POST /principals` with `external_id` is create-or-get idempotent, `PUT .../grants` replaces grants deterministically, and `POST /scopes` succeeds when a scope already exists.
+Run this procedure from a deployment pipeline or administrative bastion after both `SurrealDS` and `AgentMemory` report `Ready=True`. Every step is safe to re-run: `POST /principals` with `external_id` finds or creates the principal, `PATCH .../principals/{id}` converges mutable flags such as `delegation_allowed`, `PUT .../grants` replaces grants deterministically, Step 7 checks `GET .../keys` before minting `primary`, and `POST /scopes` succeeds when a scope already exists.
 
 ### Prerequisites
 
@@ -92,7 +92,7 @@ curl -fsS -X PATCH "$MGMT/contexts/concierge" \
   }'
 ```
 
-5. Create or fetch the service agent principal by `external_id`, then set its authoritative scope grants (`ScopePattern` uses trailing single-star `/*` for subtrees, and `"org"` plus `"org/*"` on `scope:create` lets the agent register the top-level `"org"` node as well as child scopes):
+5. Create or fetch the service agent principal by `external_id`, converge its attributes with `PATCH`, and set its authoritative scope grants (`ScopePattern` uses trailing single-star `/*` for subtrees, and `"org"` plus `"org/*"` on `scope:create` lets the agent register the top-level `"org"` node as well as child scopes):
 
 ```bash
 AGENT_ID=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals" \
@@ -103,6 +103,13 @@ AGENT_ID=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals" \
     "external_id": "service:concierge-agent",
     "delegation_allowed": false
   }' | jq -r .id)
+
+curl -fsS -X PATCH "$MGMT/contexts/concierge/principals/$AGENT_ID" \
+  -H @"$AUTH" -H 'Content-Type: application/json' \
+  -d '{
+    "display_name": "concierge-agent",
+    "delegation_allowed": false
+  }' >/dev/null
 
 curl -fsS -X PUT "$MGMT/contexts/concierge/principals/$AGENT_ID/grants" \
   -H @"$AUTH" -H 'Content-Type: application/json' \
@@ -116,7 +123,7 @@ curl -fsS -X PUT "$MGMT/contexts/concierge/principals/$AGENT_ID/grants" \
   }'
 ```
 
-6. Register a delegatable human principal using the identity provider's issuer-qualified subject (`<issuer>:<subject>`), a pseudonymous identifier (`emp-4711`), and the `org/<department>/<employee>` scope convention so the gateway can act on the user's behalf with `X-Spectron-On-Behalf-Of`:
+6. Register a delegatable human principal using the identity provider's issuer-qualified subject (`<issuer>:<subject>`), a pseudonymous identifier (`emp-4711`), and the `org/<department>/<employee>` scope convention so the gateway can act on the user's behalf with `X-Spectron-On-Behalf-Of`. Because `POST /principals` with `external_id` returns an existing principal unchanged without updating `delegation_allowed` or `display_name`, follow it with `PATCH .../principals/$USER_ID` so re-runs enforce `delegation_allowed: true`:
 
 ```bash
 USER_ID=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals" \
@@ -127,6 +134,13 @@ USER_ID=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals" \
     "external_id": "https://login.example.com/tenant-01:emp-4711",
     "delegation_allowed": true
   }' | jq -r .id)
+
+curl -fsS -X PATCH "$MGMT/contexts/concierge/principals/$USER_ID" \
+  -H @"$AUTH" -H 'Content-Type: application/json' \
+  -d '{
+    "display_name": "emp-4711",
+    "delegation_allowed": true
+  }' >/dev/null
 
 curl -fsS -X PUT "$MGMT/contexts/concierge/principals/$USER_ID/grants" \
   -H @"$AUTH" -H 'Content-Type: application/json' \
@@ -139,17 +153,26 @@ curl -fsS -X PUT "$MGMT/contexts/concierge/principals/$USER_ID/grants" \
   }'
 ```
 
-7. Mint the agent's API key on initial bootstrap, store it straight into your secret manager, and write a temporary header file for scope registration:
+7. Mint the agent's `primary` API key only if it does not exist yet (`POST .../keys/primary` returns `409 Conflict` when `primary` already exists). Check `GET .../keys` first, store a newly minted secret straight into your secret manager, or read the existing secret from your secret manager on subsequent runs:
 
 ```bash
 AGENT_AUTH="$(mktemp)"
 chmod 600 "$AGENT_AUTH"
-AGENT_KEY=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals/$AGENT_ID/keys/primary" \
-  -H @"$AUTH" -H 'Content-Type: application/json' -d '{}' | jq -r .key)
-printf 'Authorization: Bearer %s\n' "$AGENT_KEY" > "$AGENT_AUTH"
-# Store $AGENT_KEY in Vault or Azure Key Vault here, then clear the shell variable:
-unset AGENT_KEY
+
+if curl -fsS "$MGMT/contexts/concierge/principals/$AGENT_ID/keys" \
+  -H @"$AUTH" | jq -e '.keys[] | select(.name == "primary")' >/dev/null; then
+  # Load the existing key from Vault or Azure Key Vault into $EXISTING_AGENT_KEY:
+  printf 'Authorization: Bearer %s\n' "$EXISTING_AGENT_KEY" > "$AGENT_AUTH"
+else
+  AGENT_KEY=$(curl -fsS -X POST "$MGMT/contexts/concierge/principals/$AGENT_ID/keys/primary" \
+    -H @"$AUTH" -H 'Content-Type: application/json' -d '{}' | jq -r .key)
+  printf 'Authorization: Bearer %s\n' "$AGENT_KEY" > "$AGENT_AUTH"
+  # Store $AGENT_KEY in Vault or Azure Key Vault here, then clear the shell variable:
+  unset AGENT_KEY
+fi
 ```
+
+To rotate an existing `primary` key explicitly during a credential rotation runbook, call `POST "$MGMT/contexts/concierge/principals/$AGENT_ID/keys/primary/rotate"` (`-H @"$AUTH"`), write the returned `.key` value to your secret manager, and update the Kubernetes Secret consumed by your agent pods.
 
 8. Register each scope path before writing facts or documents to it, then verify caller identity with `GET /me`:
 
@@ -169,54 +192,94 @@ curl -fsS "$API/concierge/me" -H @"$AGENT_AUTH" | jq '{principalId, effectiveGra
 
 ## Scheduled backups and point-in-time recovery
 
-Combine two layers for database and document protection: settled `Backup` resources managed by the SurrealDB operator for clean, immediately restorable snapshots, and object-store point-in-time restore (PITR) for arbitrary second-level timestamps between snapshots.
+The [SurrealDB operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator) (`ghcr.io/surrealdb/surrealdb-operator:0.16.0`) reconciles `SurrealDS` groups directly and does not define a separate backup CustomResourceDefinition. Instead, SurrealDB Enterprise `4.1.2` and later provides the `settle` subcommand (`/surrealdb-enterprise settle <PREFIX> < object.json`) so your scheduled jobs and recovery pipelines can turn an object-store prefix copy into a standalone restorable backup without passing object bytes through the operator.
+
+Combine two layers for database and document protection:
+
+- **Scheduled settled prefix backups:** Periodic server-side or workload-identity copies of the `SurrealDS` object prefix into immutable timestamped backup prefixes, each validated and marked restorable with `/surrealdb-enterprise settle`.
+- **Staged object-store version recovery (PITR):** Copying object versions persisted at or before a target UTC timestamp `T` into an isolated staging prefix and settling that staged copy.
 
 ### Take and prune settled `SurrealDS` backups
 
-A `Backup` resource (`operator.surrealdb.com/v1alpha1`, supported from SurrealDB Enterprise 4.1 on `s3` and `azure` object stores) runs a server-side copy Job of the `SurrealDS` group's object directory into `<spec.prefix>/<YYYYMMDDTHHMMSSZ>-<uid>/`, and then runs `surreal settle` inside the Job pod so a restored group can open the copy directly. On AKS with Entra Workload Identity (or EKS with IRSA), the operator propagates `serviceAccountName`, `extraPodLabels`, `caBundle` and proxy variables onto both the copy and delete Job pods, so no storage account keys or SAS tokens are used.
+A `SurrealDS` group writes its manifest, page-map and ledger parts, page bundles, segment directory and flushed log objects under `spec.shale.s3.prefix` (for example `prod/main` in Azure container `surrealds` or Amazon S3 bucket `acme-surrealds`). When new `SurrealDS` nodes start with empty PersistentVolumeClaims against an unsettled bucket copy, recovery refuses with `SourceLogUnmarked`. Running `/surrealdb-enterprise settle <PREFIX>` on the backup copy verifies that every manifest part, bundle listing, segment and flushed log chain is intact and rewrites the backup's manifest once so a restored group with matching node IDs and zones can claim it from object storage alone.
 
-1. Apply a `Backup` resource in the same namespace as your `SurrealDS` group (`prod` root with `main` prefix in this example):
+Run these steps from a Kubernetes `CronJob` or infrastructure pipeline authenticated with Entra Workload Identity or IAM Roles for Service Accounts (no storage account keys or SAS tokens):
+
+1. Copy the group's object prefix into a fresh timestamped backup prefix during low write activity (copying while a fold deletes superseded bundles can leave an incomplete copy that `settle` or recovery rejects):
+
+```bash
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP_PREFIX="prod/backups/${STAMP}/main"
+
+# Azure Blob Storage (Entra Workload Identity, container `surrealds`):
+azcopy copy \
+  "https://acmedataeastus2.blob.core.windows.net/surrealds/prod/main/*" \
+  "https://acmedataeastus2.blob.core.windows.net/surrealds/${BACKUP_PREFIX}/" \
+  --recursive --login-type=Workload
+
+# Or Amazon S3 (IRSA or EKS Pod Identity, bucket `acme-surrealds`):
+# aws s3 sync "s3://acme-surrealds/prod/main/" "s3://acme-surrealds/${BACKUP_PREFIX}/"
+```
+
+2. Settle the copied backup prefix using `surrealdb/surrealdb-enterprise:v4.1.2` (or the licensed `surreal` CLI binary `4.1.2+`). Standard input carries the `ObjectConfig` JSON block (`kind` is `azure`, `s3` or `gcs`, and credentials come from environment variables rather than the JSON), while the positional `<PREFIX>` argument overrides `"prefix"`:
+
+```bash
+# Azure ObjectConfig JSON (note `container` in ObjectConfig maps to `spec.shale.s3.bucket` in SurrealDS YAML):
+OBJECT_JSON='{"kind":"azure","container":"surrealds","account":"acmedataeastus2","prefix":"prod/main"}'
+
+# Or Amazon S3 ObjectConfig JSON:
+# OBJECT_JSON='{"kind":"s3","bucket":"acme-surrealds","region":"us-east-1","prefix":"prod/main"}'
+
+printf '%s\n' "$OBJECT_JSON" | surreal settle "$BACKUP_PREFIX"
+```
+
+Check the exit code and standard output of `settle` in your job script:
+
+- **Exit `0`:** Settled (or already settled), printing one JSON line on standard output: `{"settled":true,"already":false,"epoch":<E>,"position":<P>}`.
+- **Exit `75` (`EX_TEMPFAIL`):** Transient object-store error or interrupted run. Retry safely: `settle` is idempotent on a backup prefix before any group opens it.
+- **Exit `1`:** Permanent refusal on the prefix contents (missing manifest part or bundle, damaged segment, log gap, or a compare-and-swap lost to an active writer). Do not retry exit `1`; discard the prefix and take a fresh copy.
+- **Exit `2`:** Invalid command arguments or malformed JSON on standard input.
+
+> [!CAUTION]
+> Run `settle` only on an isolated **backup or staging copy**, never on the active `spec.shale.s3.prefix` of a running `SurrealDS` group. Nothing in object storage distinguishes a serving prefix from a copy unless a concurrent write happens to fail compare-and-swap, and settling a live prefix rewrites its authority state and drops writes acknowledged after the read manifest.
+
+3. Prune settled backup prefixes older than your retention window (excluding any prefix flagged for legal hold):
+
+```bash
+# Remove an expired backup prefix on Azure Blob Storage:
+azcopy remove \
+  "https://acmedataeastus2.blob.core.windows.net/surrealds/prod/backups/20260915T020000Z/" \
+  --recursive --login-type=Workload
+
+# Or on Amazon S3:
+# aws s3 rm "s3://acme-surrealds/prod/backups/20260915T020000Z/" --recursive
+```
+
+### Restore from object-store versions (PITR)
+
+Object-store versioning recovers **persisted object-store state as of UTC timestamp `T`**, not an exact database commit timestamp. Because `SurrealDS` acknowledges commits once they reach zonal PersistentVolumeClaims and uploads segments and manifests asynchronously every `SHALE_OBJECT_SYNC_MS` (5 seconds by default) plus active upload time, a commit acknowledged just before `T` whose log or segment object was uploaded after `T` is not present in object versions as of `T`, and `settle` cannot reconstruct segments absent from the staged objects. Account for this upload lag when stating your RPO and choosing `T`.
+
+On Azure Blob Storage, enable **Blob versioning**, **Blob soft delete**, and **Container soft delete**, with retention set longer than your recovery window (for example 35 days for a 30-day window). On Amazon S3, enable **S3 Versioning**.
+
+> [!WARNING]
+> **Do not run Azure Blob operational point-in-time restore on a storage account and container where a live `SurrealDS` group runs.** Azure operational restore overwrites changed blobs **in place** in the source container, rolling back and corrupting the active group's prefix. Always materialise historical object versions as of `T` into a separate staging container or prefix using a version-aware copy, or run operational restore only inside an isolated secondary storage account that no running `SurrealDS` group accesses.
+
+1. Choose the target UTC cut-off timestamp `T` (for example `2026-10-20T14:22:00Z`) prior to the unwanted write or deletion, accounting for `SHALE_OBJECT_SYNC_MS` upload lag.
+2. Copy the latest version of every object under your source prefix (`prod/main/`) whose creation timestamp is at or before `T` (excluding objects deleted at or before `T`) into a clean staging container and prefix - for example container `surrealds-restore` and prefix `prod-pitr-20261020/main` on Azure Blob Storage, or `s3://acme-surrealds-restore/prod-pitr-20261020/main/` on Amazon S3 - under Entra RBAC or IAM.
+3. Verify that the Agent Memory documents container (`agent-memory-documents`) retains every content-addressed blob written up to `T`. If document blobs were purged after `T`, copy their versions as of `T` back into `agent-memory-documents` without removing newer blobs.
+4. Settle the staged prefix `prod-pitr-20261020/main` once with `surrealdb/surrealdb-enterprise:v4.1.2`. Because the `surrealdb/surrealdb-enterprise:v4.1.2` container image is distroless (no `/bin/sh`) and `/surrealdb-enterprise settle <PREFIX>` reads the `ObjectConfig` JSON block from standard input, mount `object.json` from a `ConfigMap` and stage a static POSIX shell (`busybox:1.37-musl`) into an `emptyDir` volume so the Job meets the Kubernetes Restricted Pod Security Standard:
 
 ```yaml
-apiVersion: operator.surrealdb.com/v1alpha1
-kind: Backup
+apiVersion: v1
+kind: ConfigMap
 metadata:
-  name: backup-20261020-0200
+  name: surrealds-pitr-settle-config
   namespace: agent-memory
-spec:
-  surrealdsRef:
-    name: agent-memory-db
-  prefix: prod/backups/main
-```
-
-2. Wait for the copy and settle steps to finish, and record `.status.location` (`az://<container>/prod/backups/main/<timestamp>-<uid>/` or `s3://...`):
-
-```bash
-kubectl -n agent-memory apply -f backup.yaml
-kubectl -n agent-memory wait backup/backup-20261020-0200 \
-  --for=jsonpath='{.status.phase}'=Completed --timeout=30m
-kubectl -n agent-memory get backup backup-20261020-0200 \
-  -o jsonpath='{.status.location}{"\n"}'
-```
-
-3. To expire old backups on a schedule, delete `Completed` `Backup` resources older than your retention window. Deleting a `Backup` runs a `<backup>-delete` Job that removes its manifests and `backup.json` first and then purges the remaining objects before clearing its Kubernetes `finalizers`:
-
-```bash
-kubectl -n agent-memory delete backup backup-20260915-0200
-```
-
-### Restore to an exact point in time (PITR)
-
-To enable arbitrary UTC timestamp recovery on Azure Blob Storage, turn on **Blob versioning**, **Blob change feed**, **Blob soft delete**, **Container soft delete**, and **Point-in-time restore** on the storage account, with versioning and soft-delete retention set longer than the PITR window (for example 35 days for a 30-day PITR window). On Amazon S3, enable **S3 Versioning** and restore object versions as of target timestamp `T` into a staging prefix.
-
-Never restore over the live group's active prefix. Restore into a new root or staging container instead:
-
-1. Choose the target UTC recovery timestamp `T` (for example `2026-10-20T14:22:00Z`), before the unwanted write or deletion occurred.
-2. Restore or copy the `SurrealDS` container state as of timestamp `T` into a clean recovery root (such as `prod-pitr-20261020` in container `surrealds-restore`) using your cloud provider's operational restore or versioned copy under Entra RBAC or IAM.
-3. Ensure the Agent Memory documents container (`agent-memory-documents`) holds every blob written up to timestamp `T`. If blobs were deleted after `T`, restore `agent-memory-documents` to `T` as well.
-4. Settle the restored `SurrealDS` prefix once before any node opens it. Because the distroless `surrealdb-enterprise` image has no shell and `/surrealdb-enterprise settle <prefix>` reads the object-store JSON descriptor from standard input, use the operator's `backup install` init container (`/backup-tools/surrealdb-controller backup settle`) to pipe `BACKUP_SETTLE_OBJECT` into `/surrealdb-enterprise`:
-
-```yaml
+data:
+  # Omit `root` so settled keys match SurrealDS `spec.shale.s3.prefix` directly.
+  # For Amazon S3, use: {"kind":"s3","bucket":"acme-surrealds-restore","region":"us-east-1","prefix":"prod-pitr-20261020/main"}
+  object.json: '{"kind":"azure","container":"surrealds-restore","account":"acmedataeastus2","prefix":"prod-pitr-20261020/main"}'
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -240,11 +303,14 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        - name: install
-          image: surrealdb/surrealdb-operator:<operator-version>
-          args: ["backup", "install", "/backup-tools"]
+        - name: stage-shell
+          image: busybox:1.37-musl
+          command:
+            - /bin/busybox
+            - sh
+            - -c
+            - cp /bin/busybox /tools/sh && chmod 0755 /tools/sh
           securityContext:
-            privileged: false
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             runAsNonRoot: true
@@ -256,20 +322,22 @@ spec:
               drop: ["ALL"]
           resources:
             requests:
-              cpu: 100m
-              memory: 128Mi
+              cpu: 50m
+              memory: 64Mi
             limits:
-              cpu: 500m
-              memory: 256Mi
+              cpu: 200m
+              memory: 128Mi
           volumeMounts:
-            - name: backup-tools
-              mountPath: /backup-tools
+            - name: tools
+              mountPath: /tools
       containers:
         - name: settle
-          image: surrealdb/surrealdb-enterprise:v4.1.1
-          command: ["/backup-tools/surrealdb-controller", "backup", "settle"]
+          image: surrealdb/surrealdb-enterprise:v4.1.2
+          command:
+            - /tools/sh
+            - -c
+            - exec /surrealdb-enterprise settle "$SETTLE_PREFIX" < /etc/surrealds-settle/object.json
           securityContext:
-            privileged: false
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             runAsNonRoot: true
@@ -287,51 +355,69 @@ spec:
               cpu: "1"
               memory: 1Gi
           env:
-            - name: BACKUP_SETTLE_BINARY
-              value: /surrealdb-enterprise
-            - name: BACKUP_SETTLE_PREFIX
-              value: main
-            - name: BACKUP_SETTLE_OBJECT
-              value: '{"kind":"azure","container":"surrealds-restore","account":"acmedataeastus2","root":"prod-pitr-20261020","prefix":"main"}'
+            - name: SETTLE_PREFIX
+              value: prod-pitr-20261020/main
           volumeMounts:
-            - name: backup-tools
-              mountPath: /backup-tools
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            - name: settle-config
+              mountPath: /etc/surrealds-settle
               readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: backup-tools
+        - name: tools
           emptyDir: {}
+        - name: settle-config
+          configMap:
+            name: surrealds-pitr-settle-config
         - name: tmp
           emptyDir: {}
 ```
 
-> [!NOTE]
-> When you restore from a `Backup` resource whose phase is already `Completed`, skip step 4: the operator's backup Job already settled that copy. Copy `<location>/main` and `<location>/recovery` into `<recovery-root>/main` and `<recovery-root>/recovery` and proceed straight to step 5.
+Wait for the Job to complete and inspect its JSON output line:
 
-5. Create a new `SurrealDS` resource (for example `agent-memory-db-restored`) pointing at `bucket: surrealds-restore`, `root: prod-pitr-20261020` and `prefix: main` with fresh PersistentVolumeClaims, and wait until `Ready=True`:
+```bash
+kubectl -n agent-memory wait --for=condition=complete job/surrealds-pitr-settle --timeout=10m
+kubectl -n agent-memory logs job/surrealds-pitr-settle
+```
+
+> [!NOTE]
+> When restoring from a scheduled backup prefix that was already settled during backup creation, copy that backup prefix into a dedicated restore prefix (such as `prod-restore-20261020/main`) so the original backup stays immutable, and proceed to step 5.
+
+5. Create a new `SurrealDS` resource (for example `agent-memory-db-restored`) in the same cluster zones as the source group (`spec.shale.zones` and node count matching the settled manifest), setting `spec.shale.s3.bucket: surrealds-restore` and `spec.shale.s3.prefix: prod-pitr-20261020/main` on fresh PersistentVolumeClaims, and wait until `Ready=True`:
 
 ```bash
 kubectl -n agent-memory wait surrealds/agent-memory-db-restored --for=condition=Ready --timeout=15m
 ```
 
-6. Point your `AgentMemory` resource's `spec.surrealdbRef.name` at `agent-memory-db-restored`, wait for `AgentMemory` `Ready=True`, and verify Context record counts (`GET /api/v1/contexts/{id}/stats` on the management API) and sample queries before routing user traffic to it.
+6. Point your `AgentMemory` resource's `spec.surrealdbRef.name` at `agent-memory-db-restored`, wait for `AgentMemory` `Ready=True`, and verify Context record counts (`GET /api/v1/contexts/{id}/stats` on the management API) and sample recall queries before routing user traffic to it.
 
 ## Recover into a secondary region
 
-Use this runbook to bring up `SurrealDS` and `AgentMemory` in a secondary region (for example failing over from `eastus2` to `centralus`) during a regional outage or disaster-recovery rehearsal.
+Use this runbook to bring up `SurrealDS` and `AgentMemory` in a secondary region during a regional outage, planned migration or disaster-recovery rehearsal.
+
+### Zone topology and recovery path selection
+
+A settled `SurrealDS` manifest records the node IDs and `topology.kubernetes.io/zone` names of the group that wrote it. Opening a settled object prefix directly requires the new `SurrealDS` group's nodes to start with those exact node IDs and zone names; if the cluster's zone names differ, recovery refuses with `IdentityAbsentFromTopology`. Choose the cross-region path that matches your Kubernetes node zone labels:
+
+- **Different cloud availability-zone labels (typical multi-region cloud clusters, such as `eastus2-1..3` to `centralus-1..3` or `us-east-1a..c` to `us-west-2a..c`):** Start a fresh `SurrealDS` group pinned to the secondary cluster's physical zones (`spec.shale.zones`) over an empty object prefix (`prefix: prod-dr/main`), and populate its keyspace using **`spec.migrateFrom`** (streaming from a reachable primary `/kvexport` endpoint, or reading a replicated S3 / S3-compatible export written with `PUT /kvexport/exports/{id}`) or by importing a replicated [`surreal db export`](/docs/operate/self-hosted/backups-and-recovery) dump with `surreal db import`.
+- **Identical logical zone labels across sites (for example two on-premises clusters both labelled `zone-a`, `zone-b`, `zone-c`):** Copy a replicated backup into a fresh secondary prefix (`prod-dr/main`), settle it once if copied from unsettled objects, and open `prefix: prod-dr/main` directly with `spec.shale.zones: [zone-a, zone-b, zone-c]`.
 
 ### Prerequisites in the secondary region
 
-- An AKS or EKS cluster spanning 3 availability zones (for example `centralus-1`, `centralus-2` and `centralus-3`) with both the SurrealDB operator and the Agent Memory operator installed.
-- Secrets synced in the target namespace: the Enterprise licence (`SURREAL_LICENSE_KEY` / `SPECTRON_LICENSE_KEY`, or offline `.lic` Secrets if internet egress is unavailable during the incident), `surrealds-root`, `agent-memory-management-key`, model-gateway credentials, private CA ConfigMap, and peer TLS Secrets for the secondary `SurrealDS` group.
-- Replicated object storage in the secondary region (for example `acmedatacentralus`), populated through Azure Blob Object Replication, GZRS / RA-GZRS storage failover, S3 Cross-Region Replication, or Workload Identity `azcopy copy --login-type=Workload`.
+- An AKS or EKS cluster spanning 3 availability zones (for example `centralus-1`, `centralus-2` and `centralus-3`) running the SurrealDB operator (`ghcr.io/surrealdb/surrealdb-operator:0.16.0`, installed from `https://helm.surrealdb.com`) and the Agent Memory operator (`ghcr.io/surrealdb/agent-memory-operator`).
+- Secrets synced in the target namespace: the Enterprise licence (`SURREAL_LICENSE_KEY` / `SPECTRON_LICENSE_KEY`, or offline `.lic` Secrets via `spec.licenseFile` if internet egress is unavailable during the incident), `surrealds-root`, `agent-memory-management-key`, model-gateway credentials, private CA ConfigMap, and peer TLS Secrets for the secondary `SurrealDS` group.
+- Replicated Agent Memory document blobs (`SPECTRON_OBJECT_STORE_URL`) and replicated database exports in the secondary region (for example `acmedatacentralus` on Azure or `acme-surrealds-dr-exports` on S3).
 
-### Failover procedure
+### Failover procedure (cross-region with distinct zone labels)
 
-1. **Fence primary writers if the primary cluster is still reachable.** Scale `AgentMemory` roles and `SurrealDS` to `0` in the primary cluster (or revoke the primary workload identity's write role on the replicated store) so no split-brain writes occur after cutover.
-2. **Stage the recovery prefix in the secondary storage account.** Copy the latest replicated `Completed` `Backup` (`<backup-location>/main` and `<backup-location>/recovery`) into a fresh root such as `prod-dr/main` and `prod-dr/recovery` in `acmedatacentralus`. If you are failing over from continuously replicated live segments rather than a `Completed` `Backup`, run the `surreal settle` Job from the PITR runbook above over `prod-dr` once.
-3. **Read the primary owner zones recorded in the manifest.** A settled `SurrealDS` manifest records the zone names of the primary cluster (`zones` in `backup.json`, such as `["eastus2-1", "eastus2-2", "eastus2-3"]`). Nodes in the secondary region schedule onto `centralus-1..3`, so set `spec.shale.zones` to the secondary cluster's physical zones and `spec.shale.sourceZones` to the primary manifest's zones:
+1. **Fence primary writers if the primary cluster is still reachable.** Scale `AgentMemory` roles and `SurrealDS` (`spec.replicas: 0`) down in the primary cluster, or revoke the primary workload identity's write permissions on replicated buckets and containers so no split-brain writes occur after cutover.
+2. **Verify the replicated export or live migration source.**
+   - **On Amazon S3 or S3-compatible storage (`spec.migrateFrom`):** Ensure the latest scheduled export written by the primary group (`PUT /kvexport/exports/<export-id>` with `SURREAL_CAPS_ALLOW_EXPERIMENTAL=kvexport`, `SURREAL_CAPS_ALLOW_HTTP=kvexport` and `SURREAL_KVEXPORT_DESTINATION`) has replicated to the secondary bucket (`s3:/acme-surrealds-dr-exports?region=us-west-2&prefix=exports/20261020T020000Z`), including its final `manifest.json`. During a planned failover where the primary endpoint is still reachable over HTTPS, `spec.migrateFrom.url` can instead point directly at `https://<primary-surrealds-host>` with `tokenSecretRef` naming a Secret holding a root Owner bearer token.
+   - **On Azure Blob Storage when the primary cluster is unreachable (`surreal db import`):** Retrieve the latest replicated `surreal db export` archives for the Agent Memory control-plane database and each Context database from secondary storage so they are ready to import in step 4.
+3. **Create the secondary `SurrealDS` resource with the secondary cluster's physical zones.** Set `spec.shale.zones` to `centralus-1..3` and `spec.shale.s3.prefix` to a clean prefix (`prod-dr/main`). When populating from an S3 export or a reachable HTTPS primary, include `spec.migrateFrom` at creation time (`spec.migrateFrom` is write-once and cannot be added after creation):
 
 ```yaml
 apiVersion: operator.surrealdb.com/v1alpha1
@@ -341,7 +427,7 @@ metadata:
   namespace: agent-memory
 spec:
   replicas: 3
-  image: surrealdb/surrealdb-enterprise:v4.1.1
+  image: surrealdb/surrealdb-enterprise:v4.1.2
   createServiceAccount: false
   serviceAccountName: surrealds
   podSecurity:
@@ -355,21 +441,33 @@ spec:
   rootCredentials:
     secretRef:
       name: surrealds-root
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi
   env:
     - name: SURREAL_LICENSE_KEY
       valueFrom:
         secretKeyRef:
           name: agent-memory-license
           key: SPECTRON_LICENSE_KEY
+    - name: SURREAL_LICENSE_STATE_PATH
+      value: /var/lib/shale/license-state.json
+  # Optional: include at creation time when streaming from a reachable HTTPS source
+  # or importing an S3 / S3-compatible `PUT /kvexport/exports/{id}` export:
+  # migrateFrom:
+  #   url: https://surrealds-primary.example.com
+  #   tokenSecretRef:
+  #     name: primary-kvexport-token
+  #   deadline: "2026-10-20T18:00:00Z"
   shale:
     zones:
       - centralus-1
       - centralus-2
       - centralus-3
-    sourceZones:
-      - eastus2-1
-      - eastus2-2
-      - eastus2-3
     nodeTlsSecrets:
       nameTemplate: surrealds-node-{id}-tls
       peerIdentity: Name
@@ -382,16 +480,17 @@ spec:
       kind: azure
       account: acmedatacentralus
       bucket: surrealds
-      root: prod-dr
-      prefix: main
+      prefix: prod-dr/main
 ```
 
-4. **Start `SurrealDS` before `AgentMemory`.** Apply the `SurrealDS` resource and wait until all 3 nodes report `Ready=True` so that the database endpoint is ready to accept connections when the `AgentMemory` roles start and open their connection pools:
+4. **Start `SurrealDS` and complete data population before starting `AgentMemory`.** Apply `surrealds-dr.yaml` and wait until all 3 nodes report `Ready=True` (with `spec.migrateFrom`, node 1 copies the keyspace first, reports `MigrationComplete=True`, and then expands the group to all 3 nodes):
 
 ```bash
 kubectl -n agent-memory apply -f surrealds-dr.yaml
-kubectl -n agent-memory wait surrealds/agent-memory-db --for=condition=Ready --timeout=15m
+kubectl -n agent-memory wait surrealds/agent-memory-db --for=condition=Ready --timeout=30m
 ```
+
+If you are recovering on Azure from logical SurrealQL exports rather than `spec.migrateFrom`, import the control-plane and Context `.surql` dumps into `ws://surrealdb-agent-memory-db.agent-memory.svc.cluster.local:8000` with `surreal db import` before starting `AgentMemory`.
 
 5. **Start `AgentMemory` against the secondary object store and model gateway.** Update `AZURE_STORAGE_ACCOUNT_NAME` (or your S3 bucket region) to `acmedatacentralus`, apply the `AgentMemory` resource, and wait for `Ready=True`:
 
@@ -400,14 +499,14 @@ kubectl -n agent-memory apply -f agent-memory-dr.yaml
 kubectl -n agent-memory wait agentmemory/agent-memory --for=condition=Ready --timeout=10m
 ```
 
-6. **Verify readiness and data integrity before switching traffic.** Check `/api/v1/ready` on both Services, inspect Context stats on the management API, and run a recall check against a known Context:
+6. **Verify readiness and data integrity before switching traffic.** Check `/api/v1/ready` on both Services, inspect Context stats (`GET /api/v1/contexts/{id}/stats`) on the management API, and run a recall check against a known Context:
 
 ```bash
 curl -fsS https://memory-secondary.example.com/api/v1/ready
 curl -fsS https://memory-admin-secondary.example.com/api/v1/ready
 ```
 
-7. **Cut over ingress or DNS, and schedule fresh backups in the secondary region.** Update your global DNS record, Private Link endpoint or API gateway upstream to point at the secondary cluster's Gateway. Once traffic is live, apply your scheduled `Backup` CronJob in the secondary cluster; new `Backup` resources taken from `agent-memory-db` continue to record `sourceZones` in `backup.json` consistently.
+7. **Cut over ingress or DNS, and enable scheduled backups in the secondary region.** Update your global DNS record, Private Link endpoint or API gateway upstream to point at the secondary cluster's Gateway. Once traffic is live, enable your scheduled prefix-backup or export `CronJob` against the secondary storage account.
 
 ## See also
 
