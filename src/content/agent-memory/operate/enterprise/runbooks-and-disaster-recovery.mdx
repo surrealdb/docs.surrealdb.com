@@ -551,7 +551,7 @@ A settled `SurrealDS` manifest records the node IDs and engine zones (`SHALE_ZON
 
 ### Cross-region failover procedure
 
-1. **Fence primary application writers if the primary cluster is still reachable.** Delete the stateless primary `AgentMemory` resource (`kubectl -n agent-memory delete agentmemory agent-memory`, which removes only the stateless `api`, `managementApi`, `worker` and `scheduler` Deployments, Services, PodDisruptionBudgets and HTTPRoutes without touching `SurrealDS` PersistentVolumeClaims or object storage - or scale `deploy/agent-memory-operator-controller-manager` in `agent-memory-system` to `0` before scaling all four `AgentMemory` Deployments to `0`, because a running operator reconciles owned Deployments back to their desired counts and `spec.scheduler` has no `replicas` field), then scale the primary `SurrealDS` group to `spec.replicas: 0` (unless keeping it up temporarily to serve a live HTTPS `spec.migrateFrom` stream in step 5).
+1. **Fence primary application writers and storage credentials.** If the primary cluster is reachable, delete the stateless primary `AgentMemory` resource (`kubectl -n agent-memory delete agentmemory agent-memory`, which removes only the stateless `api`, `managementApi`, `worker` and `scheduler` Deployments, Services, PodDisruptionBudgets and HTTPRoutes without touching `SurrealDS` PersistentVolumeClaims or object storage - or scale `deploy/agent-memory-operator-controller-manager` in `agent-memory-system` to `0` before scaling all four `AgentMemory` Deployments to `0`, because a running operator reconciles owned Deployments back to their desired counts and `spec.scheduler` has no `replicas` field), then scale the primary `SurrealDS` group to `spec.replicas: 0` (unless keeping it up temporarily to serve a live HTTPS `spec.migrateFrom` stream in step 5). If the primary cluster is **unreachable** and shares a storage account or managed identity with the secondary region (for example single-account Azure `GZRS` / `RA-GZRS` on `acmedataeastus2`), fence the primary cluster at the identity layer before cutover by deleting the primary cluster's Entra federated identity credentials on `<env>-surrealds-mi` and `<env>-agent-memory-mi` (or revoking any primary-cluster-specific IAM / RBAC grants) so a recovering primary worker cannot garbage-collect post-failover blobs in `agent-memory-documents` after `SPECTRON_GC_GRACE_SECONDS`.
 2. **Make the secondary Azure storage writable (Object Replication unlock vs GZRS / RA-GZRS account failover; skip on Amazon S3 CRR).** Choose the branch matching your Azure replication topology:
    - **Azure Blob Object Replication (`acmedataeastus2` -> `acmedatacentralus`):** Object Replication locks destination containers (`surrealds` and `agent-memory-documents` on `acmedatacentralus`) as read-only and rejects `azcopy copy`, `SurrealDS` writes and `AgentMemory` document uploads with `409 Conflict` while a policy targets them. Delete the replication policy on `acmedatacentralus` (and on `acmedataeastus2` if reachable) before staging:
 
@@ -568,10 +568,22 @@ az storage account or-policy list \
 done
 ```
 
-   - **Single-account Azure GZRS / RA-GZRS (`acmedataeastus2`):** GZRS / RA-GZRS keeps the single account name `acmedataeastus2` rather than creating a second account, and its secondary region becomes writable only after an account failover updates DNS to the secondary stamp. Initiate customer-managed failover and keep `acmedataeastus2` everywhere `acmedatacentralus` appears in steps 3-6:
+   - **Single-account Azure GZRS / RA-GZRS (`acmedataeastus2`):** GZRS / RA-GZRS keeps the single account name `acmedataeastus2` rather than creating a second account, and its secondary region becomes writable only after an account failover updates DNS to the secondary stamp. Fence an unreachable primary cluster by removing its federated identity credentials on both managed identities (leaving the secondary cluster's federated credentials intact), initiate customer-managed storage failover, and keep `acmedataeastus2` everywhere `acmedatacentralus` appears in steps 3-6:
 
 ```bash
-# Single-account GZRS / RA-GZRS path - promote the secondary stamp of `acmedataeastus2`:
+# If Step 1 could not reach the primary AKS cluster, fence its federated credentials first:
+az identity federated-credential delete \
+  --identity-name "<ENV>-surrealds-mi" \
+  --resource-group "<IDENTITY_RG>" \
+  --name "<PRIMARY_CLUSTER_CREDENTIAL_NAME>" \
+  --yes
+az identity federated-credential delete \
+  --identity-name "<ENV>-agent-memory-mi" \
+  --resource-group "<IDENTITY_RG>" \
+  --name "<PRIMARY_CLUSTER_CREDENTIAL_NAME>" \
+  --yes
+
+# Promote the secondary stamp of `acmedataeastus2`:
 az storage account failover \
   --name acmedataeastus2 \
   --resource-group "<PRIMARY_RG>" \
@@ -597,7 +609,7 @@ azcopy copy "${BACKUP_URL}/recovery" \
 # aws s3 sync "s3://acme-surrealds-dr/prod/backups/main/20261020T020000Z-0192a8f4/recovery/" "s3://acme-surrealds-dr/prod-dr/recovery/"
 ```
 
-During a planned migration where you verified `Backup` `status.phase == Completed` on the primary cluster and waited for replication lag to drain, `prod-dr` is already settled. During an **unplanned regional outage** (or any GZRS / RA-GZRS or live-prefix failover), `status.phase` on the primary cluster is unreachable, `backup.json` is written before `surreal settle` runs, and asynchronous Object Replication or CRR lags by 5-15 minutes, so the newest `<timestamp>-<uid>/` folder can arrive mid-copy or unsettled. Whenever primary `Completed` status and zero replication lag are not confirmed, run the idempotent `surreal settle main` Job from [Restore from object-store versions (PITR)](#restore-from-object-store-versions-pitr) over `container: surrealds` (or `bucket: acme-surrealds-dr`) and `root: prod-dr` before step 4: `settle` exits `0` (`"already":true`) if the folder was already settled, and exits `1` if replication left an incomplete bundle or log gap. On exit `1`, remove `prod-dr` and stage the preceding backup folder older than your replication lag window.
+During a planned migration where you verified `Backup` `status.phase == Completed` on the primary cluster and waited for replication lag to drain, `prod-dr` is already settled. During an **unplanned regional outage** (or any GZRS / RA-GZRS or live-prefix failover), `status.phase` on the primary cluster is unreachable, `backup.json` is written before `surreal settle` runs, and asynchronous Object Replication or CRR lags by 5-15 minutes, so the newest `<timestamp>-<uid>/` folder can arrive mid-copy or unsettled. Whenever primary `Completed` status and zero replication lag are not confirmed, run the idempotent `surrealds-pitr-settle` Job (`exec /surrealdb-enterprise settle main`) from [Restore from object-store versions (PITR)](#restore-from-object-store-versions-pitr) before step 4, updating every secondary store field in `surrealds-pitr-settle-config` `object.json`: `{"kind":"azure","container":"surrealds","account":"acmedatacentralus","root":"prod-dr","prefix":"main"}` on Azure Blob Object Replication (`"account":"acmedataeastus2"` after GZRS / RA-GZRS failover), or `{"kind":"s3","bucket":"acme-surrealds-dr","region":"us-west-2","root":"prod-dr","prefix":"main"}` on Amazon S3. Check the Job exit code before continuing: exit `0` (`"settled":true` or `"already":true`) confirms `prod-dr` is ready for step 4; exit `1` (`settle:` refusal on standard error) indicates an incomplete bundle or log gap from replication lag, so delete `prod-dr` and stage the preceding backup folder older than your lag window; exit `75` (`EX_TEMPFAIL`) indicates a transient error or unreachable/unauthorised store, so fix connectivity, CA bundle or workload-identity credentials and re-run `settle` without advancing past exit `75`.
 
 4. **Create the secondary `SurrealDS` resource with `spec.shale.zones` and `spec.shale.sourceZones`.** Schedule pods across `centralus-1..3` while preserving the settled manifest's `eastus2-1..3` engine zones via `sourceZones` (`sourceZones` is immutable once the node StatefulSets exist):
 
