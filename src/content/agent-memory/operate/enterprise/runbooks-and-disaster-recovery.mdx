@@ -207,7 +207,7 @@ When `spec.shale.s3.credentialsSecretRef` is omitted, the operator runs both `<b
 | Workload | Managed identity | Scope | Role | Federated subject |
 | --- | --- | --- | --- | --- |
 | `SurrealDS` nodes and `Backup` Jobs | `<env>-surrealds-mi` | Blob container `surrealds` (or S3 bucket `acme-surrealds`) | `Storage Blob Data Contributor` (or S3 read/write/delete on group and backup prefixes) | `system:serviceaccount:agent-memory:surrealds` |
-| `AgentMemory` `api`, `worker` and document backup Jobs | `<env>-agent-memory-mi` | Blob container `agent-memory-documents` (or S3 bucket `acme-agent-memory-documents`) | `Storage Blob Data Contributor` (or S3 read/write/list) | `system:serviceaccount:agent-memory:agent-memory` |
+| `AgentMemory` `api`, `worker` and document backup Jobs | `<env>-agent-memory-mi` | Blob containers `agent-memory-documents` and `agent-memory-documents-backups` (or S3 buckets `acme-agent-memory-documents` and `acme-agent-memory-documents-backups`) | `Storage Blob Data Contributor` on both source and backup containers (or S3 read/write/list/delete on both buckets) | `system:serviceaccount:agent-memory:agent-memory` |
 
 Ensure any Kubernetes `NetworkPolicy` in the namespace permits HTTPS egress from pods carrying `surreal.cloud/component: backup` to the object store and cloud OIDC token endpoint.
 
@@ -223,6 +223,14 @@ metadata:
   namespace: agent-memory
   annotations:
     azure.workload.identity/client-id: "<SURREALDS_MI_CLIENT_ID>"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-memory
+  namespace: agent-memory
+  annotations:
+    azure.workload.identity/client-id: "<AGENT_MEMORY_MI_CLIENT_ID>"
 ---
 apiVersion: operator.surrealdb.com/v1alpha1
 kind: SurrealDS
@@ -271,6 +279,8 @@ metadata:
   namespace: agent-memory
 data:
   AZURE_STORAGE_ACCOUNT_NAME: acmedataeastus2
+  SPECTRON_LICENSE_FILE: /etc/agent-memory/license/license.lic
+  SSL_CERT_FILE: /etc/agent-memory/ca/ca-bundle.crt
 ---
 apiVersion: operator.surrealdb.com/v1alpha1
 kind: AgentMemory
@@ -278,22 +288,42 @@ metadata:
   name: agent-memory
   namespace: agent-memory
 spec:
-  image: surrealdb/agent-memory:v0.4.0
+  image: ghcr.io/surrealdb/agent-memory:v0.4.0
   serviceAccountName: agent-memory
   extraPodLabels:
     azure.workload.identity/use: "true"
-  caBundle:
-    configMapRef:
-      name: corporate-ca
-      key: ca-bundle.crt
   envFrom:
     - configMapRef:
         name: agent-memory-env
+  extraVolumes:
+    - name: license
+      secret:
+        secretName: surrealds-license
+    - name: corporate-ca
+      configMap:
+        name: corporate-ca
+  extraVolumeMounts:
+    - name: license
+      mountPath: /etc/agent-memory/license
+      readOnly: true
+    - name: corporate-ca
+      mountPath: /etc/agent-memory/ca
+      readOnly: true
   surrealdbRef:
     name: agent-memory-db
-    namespace: agent-memory
   objectStore:
     url: azure://agent-memory-documents/prod
+  api:
+    replicas: 2
+    embeddings:
+      apiKey: { name: embeddings-key, key: api-key }
+  managementApi:
+    replicas: 1
+    apiKey: { name: management-key, key: api-key }
+  worker:
+    replicas: 2
+    embeddings:
+      apiKey: { name: embeddings-key, key: api-key }
 ---
 apiVersion: operator.surrealdb.com/v1alpha1
 kind: Backup
