@@ -28,7 +28,7 @@ The table below compares the four standard recovery tiers.
 | Tier | Topology | Failure survived | Typical RPO | Typical RTO |
 | --- | --- | --- | --- | --- |
 | **Tier 1: Single-region multi-zone HA** | One Kubernetes cluster across 3 availability zones; `SurrealDS` `replicas: 3` with `WaitForFirstConsumer` disks and zone-redundant object storage (ZRS or S3 multi-AZ); `AgentMemory` `api` and `worker` `replicas >= 2` with `PodDisruptionBudget` | Pod crash, node loss, or loss of one availability zone | `0` for committed writes | Under 2 minutes (automatic peer election and pod rescheduling) |
-| **Tier 2: Cross-region active-passive (on-demand secondary compute)** | Primary 3-zone cluster replicates settled `Backup` folders and document blobs (or versioned containers) to a secondary region via Azure Blob Object Replication, GZRS / RA-GZRS, or S3 Cross-Region Replication; secondary cluster scales up from infrastructure-as-code during failover | Full regional outage or storage-account failure | Scheduled `Backup` interval (for example 15-60 minutes), or object-sync lag (`SHALE_OBJECT_SYNC_MS` plus active upload) plus asynchronous geo-replication lag (typically 5-15 minutes) | 30-60 minutes (provision or scale node pools, open replicated `Backup` with `spec.shale.sourceZones`, start `AgentMemory`, cut over DNS) |
+| **Tier 2: Cross-region active-passive (on-demand secondary compute)** | Primary 3-zone cluster replicates settled `Backup` folders and document blobs (or versioned containers) to a secondary region via Azure Blob Object Replication (`acmedataeastus2` -> `acmedatacentralus`), single-account GZRS / RA-GZRS (`az storage account failover`), or S3 Cross-Region Replication; secondary cluster scales up from infrastructure-as-code during failover | Full regional outage or storage-account failure | Scheduled `Backup` interval (for example 15-60 minutes), or object-sync lag (`SHALE_OBJECT_SYNC_MS` plus active upload) plus asynchronous geo-replication lag (typically 5-15 minutes) | 30-60 minutes (provision or scale node pools, stage and settle replicated state, open with `spec.shale.sourceZones`, start `AgentMemory`, cut over DNS) |
 | **Tier 3: Cross-region warm standby** | Secondary 3-zone cluster runs `ghcr.io/surrealdb/surrealdb-operator` and `ghcr.io/surrealdb/agent-memory-operator` continuously with pre-synced Secrets, private CA bundles, peer TLS Secrets and model-gateway access; settled `Backup` folders and document containers replicate continuously from primary to secondary | Full regional outage with strict recovery-time SLA | Object-sync lag (`SHALE_OBJECT_SYNC_MS` plus active upload) plus asynchronous cross-region replication lag (typically 5-15 minutes), or the interval of the latest replicated `Backup` | 10-20 minutes (stage replicated `Backup`, create `SurrealDS` with `spec.shale.sourceZones` or `spec.migrateFrom`, start `AgentMemory`, switch traffic) |
 | **Tier 4: Logical SurrealQL archive** | Scheduled [`surreal db export`](/docs/operate/self-hosted/backups-and-recovery) dumps encrypted and stored in a separate account or vault | Logical corruption, accidental Context deletion, or long-term compliance retention | Export schedule interval (typically 6-24 hours) | 1-4 hours, scaling with dataset and index rebuild size |
 
@@ -54,7 +54,7 @@ curl -fsS https://memory.example.com/api/v1/ready
 curl -fsS https://memory-admin.example.com/api/v1/ready
 ```
 
-2. Enable `set -euo pipefail` for the remaining steps of the session and write the management key (`$SPECTRON_MANAGEMENT_API_KEY`) into a mode-`0600` header file so that the secret never appears in process arguments:
+2. Save steps 2-8 as a script (`bash bootstrap.sh`) or run them inside a `( ... )` subshell so `set -euo pipefail` aborts immediately on any failed command without closing an interactive bastion SSH session, and write the management key (`$SPECTRON_MANAGEMENT_API_KEY`) into a mode-`0600` header file so that the secret never appears in process arguments:
 
 ```bash
 set -euo pipefail
@@ -261,6 +261,13 @@ spec:
   licenseFile:
     secretRef:
       name: surrealds-license
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi
   shale:
     nodeTlsSecrets:
       nameTemplate: surrealds-node-{id}-tls
@@ -521,7 +528,7 @@ kubectl -n agent-memory logs job/surrealds-pitr-settle
 kubectl -n agent-memory wait surrealds/agent-memory-db-restored --for=condition=Ready --timeout=15m
 ```
 
-6. Point your `AgentMemory` resource's `spec.surrealdbRef.name` at `agent-memory-db-restored`, wait for `AgentMemory` `Ready=True`, and verify Context record counts (`GET /api/v1/contexts/{id}/stats` on the management API) and sample recall queries before routing user traffic to it.
+6. Point your `AgentMemory` resource's `spec.surrealdbRef.name` at `agent-memory-db-restored`, wait for `AgentMemory` `Ready=True`, and verify Context record counts (`GET /api/v1/contexts/{id}/stats` on the management API) and sample recall queries before routing user traffic to it. Once verified, scale the pre-restore `agent-memory-db` group to `spec.replicas: 0` (or delete it after your validation window) and update your scheduled `Backup` templates to set `spec.surrealdsRef.name: agent-memory-db-restored` and `spec.prefix: prod-pitr-20261020/backups/main` so future backups copy the restored group and retention pruning never deletes your active lineage.
 
 ## Recover into a secondary region
 
@@ -539,16 +546,17 @@ A settled `SurrealDS` manifest records the node IDs and engine zones (`SHALE_ZON
 
 - An AKS or EKS cluster spanning 3 availability zones (for example `centralus-1`, `centralus-2` and `centralus-3`) running the SurrealDB operator (`ghcr.io/surrealdb/surrealdb-operator` from `https://helm.surrealdb.com`) and the Agent Memory operator (`ghcr.io/surrealdb/agent-memory-operator`).
 - Secrets and ConfigMaps synced in the `agent-memory` namespace matching the resource references above: `surrealds-license` (offline `.lic` file, or `agent-memory-license` when validating `SPECTRON_LICENSE_KEY` online), `surrealds-root`, `management-key`, `embeddings-key` (plus any additional model-gateway Secrets), `corporate-ca`, `agent-memory-env`, and `surrealds-node-{id}-tls` peer TLS Secrets for the secondary `SurrealDS` group.
-- Workload identities and storage permissions configured for the secondary cluster: create the `surrealds` and `agent-memory` `ServiceAccount` resources in `agent-memory`, register Entra federated identity credentials trusting the **secondary** AKS cluster's OIDC issuer URL (or secondary EKS OIDC provider / Pod Identity associations, because each cluster issues tokens from its own OIDC URL), and grant `<env>-surrealds-mi` and `<env>-agent-memory-mi` `Storage Blob Data Contributor` (or S3 read/write/list/delete) on `surrealds`, `agent-memory-documents` and `agent-memory-documents-backups` in the secondary storage account (`acmedatacentralus` or `acme-surrealds-dr`).
-- Replicated `Backup` folders (`prod/backups/main/<timestamp>-<uid>/`) and replicated Agent Memory document blobs (`agent-memory-documents`) in the secondary storage account (`acmedatacentralus` on Azure via Blob Object Replication or GZRS / RA-GZRS, or `acme-surrealds-dr` on S3 via Cross-Region Replication).
+- Workload identities and storage permissions configured for the secondary cluster: create the `surrealds` and `agent-memory` `ServiceAccount` resources in `agent-memory`, register Entra federated identity credentials trusting the **secondary** AKS cluster's OIDC issuer URL (or secondary EKS OIDC provider / Pod Identity associations, because each cluster issues tokens from its own OIDC URL), and grant `<env>-surrealds-mi` and `<env>-agent-memory-mi` `Storage Blob Data Contributor` (or S3 read/write/list/delete) on `surrealds`, `agent-memory-documents` and `agent-memory-documents-backups` in the target storage account (`acmedatacentralus` for Azure Blob Object Replication, `acmedataeastus2` for single-account Azure GZRS / RA-GZRS, or `acme-surrealds-dr` for S3 Cross-Region Replication).
+- Replicated `Backup` folders (`prod/backups/main/<timestamp>-<uid>/`) and replicated Agent Memory document blobs (`agent-memory-documents`) via **two-account replication** (Azure Blob Object Replication into `acmedatacentralus`, or S3 Cross-Region Replication into `acme-surrealds-dr`) or **single-account Azure geo-redundancy** (`GZRS` / `RA-GZRS` on `acmedataeastus2`).
 
 ### Cross-region failover procedure
 
 1. **Fence primary application writers if the primary cluster is still reachable.** Delete the stateless primary `AgentMemory` resource (`kubectl -n agent-memory delete agentmemory agent-memory`, which removes only the stateless `api`, `managementApi`, `worker` and `scheduler` Deployments, Services, PodDisruptionBudgets and HTTPRoutes without touching `SurrealDS` PersistentVolumeClaims or object storage - or scale `deploy/agent-memory-operator-controller-manager` in `agent-memory-system` to `0` before scaling all four `AgentMemory` Deployments to `0`, because a running operator reconciles owned Deployments back to their desired counts and `spec.scheduler` has no `replicas` field), then scale the primary `SurrealDS` group to `spec.replicas: 0` (unless keeping it up temporarily to serve a live HTTPS `spec.migrateFrom` stream in step 5).
-2. **Unlock Azure Blob Object Replication destination containers if used.** Azure Blob Object Replication locks destination containers (`surrealds` and `agent-memory-documents` on `acmedatacentralus`) as read-only and rejects `azcopy copy`, `SurrealDS` writes and `AgentMemory` document uploads with `409 Conflict` while a replication policy targets them. Delete the replication policy on the secondary storage account (and on the primary storage account if reachable) before staging or writing in the secondary region:
+2. **Make the secondary Azure storage writable (Object Replication unlock vs GZRS / RA-GZRS account failover; skip on Amazon S3 CRR).** Choose the branch matching your Azure replication topology:
+   - **Azure Blob Object Replication (`acmedataeastus2` -> `acmedatacentralus`):** Object Replication locks destination containers (`surrealds` and `agent-memory-documents` on `acmedatacentralus`) as read-only and rejects `azcopy copy`, `SurrealDS` writes and `AgentMemory` document uploads with `409 Conflict` while a policy targets them. Delete the replication policy on `acmedatacentralus` (and on `acmedataeastus2` if reachable) before staging:
 
 ```bash
-# List and delete active Object Replication policies on the secondary Azure storage account:
+# Azure Blob Object Replication path - unlock destination containers on `acmedatacentralus`:
 az storage account or-policy list \
   --account-name acmedatacentralus \
   --resource-group "<SECONDARY_RG>" \
@@ -560,10 +568,20 @@ az storage account or-policy list \
 done
 ```
 
-3. **Stage the replicated `Backup` into a clean recovery root in the secondary region.** Identify the latest `Completed` `Backup` folder (`BACKUP_URL`, containing `backup.json`), verify its `.zones` array, and stage `<location>/main` and `<location>/recovery` into `prod-dr/main` and `prod-dr/recovery` in the secondary storage account under workload identity:
+   - **Single-account Azure GZRS / RA-GZRS (`acmedataeastus2`):** GZRS / RA-GZRS keeps the single account name `acmedataeastus2` rather than creating a second account, and its secondary region becomes writable only after an account failover updates DNS to the secondary stamp. Initiate customer-managed failover and keep `acmedataeastus2` everywhere `acmedatacentralus` appears in steps 3-6:
 
 ```bash
-# Azure Blob Storage (Entra Workload Identity on secondary account `acmedatacentralus`):
+# Single-account GZRS / RA-GZRS path - promote the secondary stamp of `acmedataeastus2`:
+az storage account failover \
+  --name acmedataeastus2 \
+  --resource-group "<PRIMARY_RG>" \
+  --yes
+```
+
+3. **Stage the replicated `Backup` into `prod-dr` and settle if primary completion was not confirmed.** Select a replicated backup folder (`BACKUP_URL`) and copy `<location>/main` and `<location>/recovery` into `prod-dr/main` and `prod-dr/recovery` under workload identity (substitute `acmedataeastus2` on the GZRS / RA-GZRS path):
+
+```bash
+# Azure Blob Object Replication (`acmedatacentralus`; use `acmedataeastus2` after GZRS failover):
 export AZCOPY_AUTO_LOGIN_TYPE=WORKLOAD
 BACKUP_URL="https://acmedatacentralus.blob.core.windows.net/surrealds/prod/backups/main/20261020T020000Z-0192a8f4"
 
@@ -574,12 +592,12 @@ azcopy copy "${BACKUP_URL}/recovery" \
   "https://acmedatacentralus.blob.core.windows.net/surrealds/prod-dr/" \
   --recursive
 
-# Or on Amazon S3:
+# Or on Amazon S3 CRR:
 # aws s3 sync "s3://acme-surrealds-dr/prod/backups/main/20261020T020000Z-0192a8f4/main/" "s3://acme-surrealds-dr/prod-dr/main/"
 # aws s3 sync "s3://acme-surrealds-dr/prod/backups/main/20261020T020000Z-0192a8f4/recovery/" "s3://acme-surrealds-dr/prod-dr/recovery/"
 ```
 
-A `Completed` `Backup` is already settled. If you are failing over from raw geo-replicated live blobs (`GZRS` / `RA-GZRS` failover or S3 live-prefix replication) rather than a `Completed` `Backup`, run `surreal settle main` once over `root: prod-dr` using the Restricted Pod Security Job from [Restore from object-store versions (PITR)](#restore-from-object-store-versions-pitr) before step 4.
+During a planned migration where you verified `Backup` `status.phase == Completed` on the primary cluster and waited for replication lag to drain, `prod-dr` is already settled. During an **unplanned regional outage** (or any GZRS / RA-GZRS or live-prefix failover), `status.phase` on the primary cluster is unreachable, `backup.json` is written before `surreal settle` runs, and asynchronous Object Replication or CRR lags by 5-15 minutes, so the newest `<timestamp>-<uid>/` folder can arrive mid-copy or unsettled. Whenever primary `Completed` status and zero replication lag are not confirmed, run the idempotent `surreal settle main` Job from [Restore from object-store versions (PITR)](#restore-from-object-store-versions-pitr) over `container: surrealds` (or `bucket: acme-surrealds-dr`) and `root: prod-dr` before step 4: `settle` exits `0` (`"already":true`) if the folder was already settled, and exits `1` if replication left an incomplete bundle or log gap. On exit `1`, remove `prod-dr` and stage the preceding backup folder older than your replication lag window.
 
 4. **Create the secondary `SurrealDS` resource with `spec.shale.zones` and `spec.shale.sourceZones`.** Schedule pods across `centralus-1..3` while preserving the settled manifest's `eastus2-1..3` engine zones via `sourceZones` (`sourceZones` is immutable once the node StatefulSets exist):
 
@@ -634,6 +652,7 @@ spec:
           storage: 64Gi
     s3:
       kind: azure
+      # Use `acmedatacentralus` for Blob Object Replication, or `acmedataeastus2` after GZRS / RA-GZRS failover:
       account: acmedatacentralus
       bucket: surrealds
       root: prod-dr
@@ -649,7 +668,7 @@ kubectl -n agent-memory wait surrealds/agent-memory-db --for=condition=Ready --t
 
 If you used `spec.migrateFrom` over live HTTPS instead of opening a settled `Backup`, wait for `MigrationComplete=True` and `Ready=True` on the secondary group and then scale the primary `SurrealDS` group to `spec.replicas: 0` before starting secondary `AgentMemory`.
 
-6. **Start `AgentMemory` against the secondary object store and model gateway.** Update `AZURE_STORAGE_ACCOUNT_NAME` in `agent-memory-env` to `acmedatacentralus` (or update your S3 bucket URL; confirm step 2 removed any Azure Blob Object Replication policy on `agent-memory-documents` so new uploads are writable), apply the `AgentMemory` resource, and wait for `Ready=True`:
+6. **Start `AgentMemory` against the target object store and model gateway.** Set `AZURE_STORAGE_ACCOUNT_NAME` in `agent-memory-env` to `acmedatacentralus` for Blob Object Replication or keep `acmedataeastus2` after GZRS / RA-GZRS failover (or update your S3 bucket URL; confirm step 2 unlocked `agent-memory-documents` so new uploads are writable), apply the `AgentMemory` resource, and wait for `Ready=True`:
 
 ```bash
 kubectl -n agent-memory apply -f agent-memory-dr.yaml
