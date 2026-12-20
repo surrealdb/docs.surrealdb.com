@@ -41,7 +41,7 @@ The judge runs at two points, called gates. Both are on when the judge is enable
 
 ### Input gate
 
-The input gate judges content as it arrives, before anything is stored, embedded or sent to the extraction model. It covers `POST /facts`, `POST /facts/batch`, `POST /chat` and its streaming form, and the MCP tools that call them. It judges after [PII redaction](/docs/agent-memory/reference/configuration#extraction-tuning) where the Context turns it on with `pii_redaction_enabled`, so a redacted card number is never sent to the judge. For an uploaded document, it judges the parsed and redacted text before chunking, embedding and extraction.
+The input gate judges content as it arrives, before anything is stored, embedded or sent to the extraction model. It covers `POST /facts` (`text` and free-text fields in `triples`), `POST /facts/batch`, `POST /chat` and its streaming form, uncertainty resolution (`acceptedValue` and `note`), and the MCP tools that call them. Before the input gate runs, Agent Memory strips non-whitespace control characters, evaluates deterministic [pre-judge input rules](#pre-judge-input-rules-and-tokenisation) when `rules.enabled` is `true`, and runs [PII redaction](/docs/agent-memory/reference/configuration#extraction-tuning) (`pii_redaction_enabled`) on the remaining text between rule matches, so redacted or tokenised values never reach the judge. For an uploaded document, the same preparation and input gate run on the parsed text before chunking, embedding and extraction.
 
 Long content is judged in windows of 16,000 characters, and the most severe verdict of any window applies to the whole item. Content longer than 8 windows is not judged on its first part only: it is treated as a judge error and follows `on_error`.
 
@@ -52,6 +52,68 @@ The row gate judges the entities, attributes, relations, actions, instructions a
 Rows with a `fail` or `deny` verdict are dropped, together with every row that names a dropped entity. A `warn` row is written, and one uncertainty records the reason codes. A row gate refusal does not remove the turn or document text that the rows came from, which is what the input gate is for.
 
 Set `rows` to `false` to judge incoming content only. The row gate adds one judge call to each reconciliation, including the background passes, so turning it off lowers the cost of the judge.
+
+## Pre-judge input rules and tokenisation
+
+Pre-judge input rules run deterministic checks on every ingested string before the ingest judge or any extraction model sees it. Use them to block, redact or replace sensitive strings such as payment cards, credentials, social security numbers or account identifiers without sending raw values to a language model.
+
+Configure `rules` in SurrealDB Studio under the Context's **Settings** → **configuration**, through the SurrealDB Cloud API, or on self-hosted deployments with `PATCH /api/v1/contexts/{context_id}` or `spectrond contexts update <context_id> --patch-file`. On a partial update, `rules` replaces the rule list as a whole (at most 32 rules), `tokeniser` sets or replaces the external tokenisation service, and `"clear_tokeniser": true` removes an existing tokeniser:
+
+```json
+{
+  "rules": {
+    "enabled": true,
+    "rules": [
+      { "id": "pci-card", "kind": "preset", "preset": "payment_card", "action": "deny" },
+      { "id": "creds", "kind": "preset", "preset": "credential", "action": "redact" },
+      { "id": "ssn", "kind": "preset", "preset": "ssn", "action": "tokenise" },
+      { "id": "acct", "kind": "regex", "pattern": "ACCT-[0-9]{6}", "action": "tokenise" }
+    ],
+    "tokeniser": {
+      "url": "https://vault.example.com/tokenise",
+      "timeout_ms": 2000,
+      "on_error": "fail"
+    }
+  }
+}
+```
+
+Each entry in `rules.rules` defines one rule:
+
+| Field | Values and rules |
+| --- | --- |
+| `id` | Unique identifier within the block (`1-64` characters, no control characters). Never logged or returned with a match. |
+| `kind` | `preset` (uses a built-in detector in `preset`) or `regex` (uses a custom regular expression in `pattern`). |
+| `preset` | Required when `kind` is `preset`: `payment_card` (Luhn-valid 13-19 digit numbers), `credential` (`password=`, `secret:`, API key assignments, bearer tokens, JWTs and private-key headers), `email`, `phone`, `ssn`, `api_key` (provider key prefixes), `ipv4` or `ipv6`. |
+| `pattern` | Required when `kind` is `regex`: `1-512` characters in linear-time regular expression syntax. Empty-string matches, look-around assertions and back-references are rejected when the configuration is saved. |
+| `action` | `redact` replaces the match with `[REDACTED-<PRESET>]` (`[REDACTED-RULE]` for `regex`). `deny` rejects the write through the zero-trace `deny` path (`422` with `the request could not be processed`). `tokenise` replaces the match with a token from `rules.tokeniser`. |
+
+Agent Memory prepares each caller string in three steps before calling the input gate:
+
+1. Remove non-whitespace control characters, so embedded NUL bytes cannot split a number across a match boundary.
+2. Evaluate `rules.rules` in declaration order, keeping the earliest and then the longest match when spans overlap. Any `deny` match anywhere in the input rejects the request before any `tokenise` call runs.
+3. Run `pii_redaction_enabled` (when enabled) on the remaining text between rule matches. Substituted tokens are not rescanned.
+
+Identity fields - entity names and types, attribute keys, relation labels and addressees - are never rewritten. A `redact` or `tokenise` match in an identity field rejects the write, and a `deny` match denies it. For an uploaded document where a rule denies content, rewrites text or fails tokenisation, Agent Memory deletes the raw original from object storage (`GET /documents/{id}/raw` returns `404`).
+
+### External tokeniser contract
+
+Any `tokenise` rule requires `rules.tokeniser` with an `https://` `url`, `timeout_ms` (`1-5000`, default `2000`), and `on_error` (`fail` by default, or `redact`). For each unique matched value in an input, Agent Memory sends an HTTPS `POST` request:
+
+```http
+POST /tokenise HTTP/1.1
+Content-Type: application/json
+
+{ "value": "4111111111111111" }
+```
+
+The tokeniser must return a `2xx` JSON response (up to `4 KiB`) containing a `token` of `1-256` printable non-whitespace characters:
+
+```json
+{ "token": "tok_8f3a91c2" }
+```
+
+Identical matched values in one input share a single call. One input can contain at most 64 `tokenise` matches, and all tokeniser calls for that input share a 10-second total budget. When a call fails, times out, returns an invalid token or exceeds the span cap, `on_error: "fail"` refuses the write with `422` and reason code `tokeniser_unavailable` (audited as `judge.fail` with no matched content, and marking an uploaded document `failed`), while `on_error: "redact"` substitutes the redaction placeholder instead.
 
 ## Judge settings
 
