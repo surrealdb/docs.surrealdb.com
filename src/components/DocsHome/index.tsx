@@ -5,6 +5,7 @@ import { AgentBrand } from "~/components/AgentBrand";
 import { getIconScope } from "~/lib/icon-scope";
 import { AGENTS } from "~/utils/agents";
 import { getImageUrl } from "~/utils/image-urls";
+import type { ProductId } from "~/utils/product";
 import { SDKS } from "~/utils/sdks";
 import { HomeAgentCard } from "./agent-card";
 import classes from "./style.module.scss";
@@ -97,6 +98,18 @@ export function HomeHero({
                 </Box>
                 <HomeAgentCard />
             </Box>
+        </Box>
+    );
+}
+
+/**
+ * The agent setup card from the home page's hero, placed in the flow of a page
+ * with the spacing of the blocks around it.
+ */
+export function AgentCard({ product }: { product?: ProductId }) {
+    return (
+        <Box my="lg">
+            <HomeAgentCard product={product} />
         </Box>
     );
 }

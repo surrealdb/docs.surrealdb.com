@@ -6,7 +6,7 @@ SurrealDB Agent Memory turns messages and documents into facts that an agent can
 
 Setup connects three things:
 
-1. **Agent Skills** - packaged knowledge of SurrealDB and Agent Memory, so the code you write matches how they behave.
+1. **The Agent Memory skill** - `surrealdb-agent-memory-docs` from SurrealDB's Agent Skills, which looks up the Agent Memory documentation, so the code you write matches how Agent Memory behaves.
 2. **The Agent Memory MCP server** - tools you can call against the user's context: `remember`, `recall`, `context`, `reflect`, `forget`, `upload` and `inspect`.
 3. **The Agent guide** - the rules for writing code that calls Agent Memory: authentication, scopes, endpoints and common mistakes.
 
@@ -35,15 +35,15 @@ The MCP configuration differs per client. Identify yourself from the list below 
 | [Cursor](/docs/agent-memory/integrations/mcp-server/coding-assistants/cursor), [VS Code](/docs/agent-memory/integrations/mcp-server/coding-assistants/vscode), [Windsurf](/docs/agent-memory/integrations/mcp-server/coding-assistants/windsurf), [Zed](/docs/agent-memory/integrations/mcp-server/coding-assistants/zed) or [OpenCode](/docs/agent-memory/integrations/mcp-server/coding-assistants/opencode) | `npx install-mcp` |
 | JetBrains IDEs, Antigravity, or anything else | Manual configuration |
 
-## Step 3: Install the Agent Skills
+## Step 3: Install the Agent Memory skill
 
 Run this in the root of the user's project:
 
 ```bash
-npx skills add surrealdb/agent-skills
+npx skills add https://github.com/surrealdb/agent-skills --skill surrealdb-agent-memory-docs
 ```
 
-The skills include `surrealdb-agent-memory-docs`, which covers Agent Memory, alongside skills for SurrealQL and the SurrealDB SDKs.
+This installs only `surrealdb-agent-memory-docs`, which covers Agent Memory. If the project also writes SurrealQL or uses a SurrealDB SDK directly, `npx skills add surrealdb/agent-skills` installs the other SurrealDB skills as well.
 
 ## Step 4: Connect the MCP server
 
@@ -102,7 +102,7 @@ If the MCP server is connected, call `recall` with a short question such as "Wha
 
 Then tell the user:
 
-- which skills you installed,
+- which skill you installed,
 - which MCP configuration you added or asked them to add, and where,
 - anything they still need to do themselves, such as setting an environment variable or restarting their editor.
 

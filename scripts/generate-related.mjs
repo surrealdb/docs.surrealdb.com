@@ -42,7 +42,7 @@ import { pagesFor, readCollections, SITE } from "./lib/docs-pages.mjs";
 const OUTPUT_FILE = "src/data/related.json";
 const OVERRIDES_FILE = "src/data/related-overrides.json";
 
-const BLOG_API = "https://api.surrealdb.com/api/website/v1/blogs";
+const BLOG_API = "https://service-api.surrealdb.com/api/website/v1/blogs";
 
 /**
  * Set by reading sampled pairs in each score band. Below 0.25 they were mixed,

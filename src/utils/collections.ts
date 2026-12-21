@@ -6,7 +6,7 @@ import officialAuthors from "~/data/labs-official-authors.json";
 import type { SdkVersionMap } from "~/lib/versions";
 import { LLMS_TXT_URL } from "./agent-markdown";
 import { DOCUMENT_PREFIXES } from "./document-links";
-import { type labOrigins, labStages, parseLabFilters } from "./labs";
+import { type labOrigins, labStages, parseLabFilters, snippetLanguage } from "./labs";
 import { bundleFor, LLMS_BUNDLES, type LlmsBundle } from "./llms-bundles";
 import { stripLanguageTestComments, stripLeadingH1 } from "./markdown";
 import { type FolderCardsMap, flattenMdxComponents, type SectionHub } from "./mdx-to-markdown";
@@ -564,10 +564,10 @@ export function composeLabsFeed(filters: string | null): string {
     const entries = items.map((i) => {
         const by = i.author === "surrealdb" ? "SurrealDB" : i.author.name;
         const link = i.url ?? "https://surrealdb.com/docs/labs";
-        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description>${i.image ? `<media:content url="${xmlEscape(i.image)}" medium="image"/>` : ""}</item>`;
+        return `<item><title>${xmlEscape(i.title)}</title><link>${xmlEscape(link)}</link><guid isPermaLink="false">labs-${xmlEscape(i.slug)}</guid><pubDate>${new Date(`${i.date}T00:00:00Z`).toUTCString()}</pubDate><dc:creator>${xmlEscape(by)}</dc:creator><category>${xmlEscape(i.stage)}</category><category>${xmlEscape(i.format)}</category>${i.topics.map((t) => `<category>${xmlEscape(t)}</category>`).join("")}${(i.languages ?? []).map((l) => `<category>${xmlEscape(l)}</category>`).join("")}<description>${xmlEscape(i.description ?? "")}</description>${i.snippet ? `<content:encoded>${xmlEscape(`<pre><code class="language-${snippetLanguage(i.languages)}">${xmlEscape(i.snippet)}</code></pre>`)}</content:encoded>` : ""}${i.image ? `<media:content url="${xmlEscape(i.image)}" medium="image"/>` : ""}</item>`;
     });
 
     return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>SurrealDB Labs</title><link>https://surrealdb.com/docs/labs</link><description>Talks, videos and experiments from the team and the community.</description>${entries.join("")}</channel></rss>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>SurrealDB Labs</title><link>https://surrealdb.com/docs/labs</link><description>Talks, videos and experiments from the team and the community.</description>${entries.join("")}</channel></rss>
 `;
 }

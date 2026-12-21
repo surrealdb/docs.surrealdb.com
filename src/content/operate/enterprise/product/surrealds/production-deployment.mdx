@@ -177,7 +177,7 @@ The operator and the groups are ordinary Kubernetes resources, so Argo CD can de
 
 Some resources need care in Git:
 
-- **Secrets.** Keep the root credentials, the TLS material and the licence out of Git. Create them with a secret manager integration, such as External Secrets Operator or Sealed Secrets, under the names that the `SurrealDS` resource refers to. The TLS Secret is one Secret that holds `ca.crt` and, for each node, `node-<id>.crt` and `node-<id>.key`. A cert-manager `Certificate` writes `tls.crt`, `tls.key` and `ca.crt` to a Secret of its own, so its output cannot be used as the TLS Secret directly.
+- **Secrets.** Keep the root credentials, the TLS material and the licence out of Git. Create them with a secret manager integration, such as External Secrets Operator or Sealed Secrets, under the names that the `SurrealDS` resource refers to. To issue and renew the node certificates in the cluster, use cert-manager with `shale.nodeTlsSecrets` (chart 0.16.0 and later), which takes the Secret that each `Certificate` writes. See [Take the TLS certificates from cert-manager](/docs/operate/enterprise/product/surrealds/kubernetes-operator#take-the-tls-certificates-from-cert-manager). Otherwise the TLS Secret is one Secret that holds `ca.crt` and, for each node, `node-<id>.crt` and `node-<id>.key`.
 - **The node ServiceAccount.** The operator creates and owns the ServiceAccount of the nodes, named in `serviceAccountName` (or `surrealdb-sa`), applies `serviceAccountAnnotations` to it, and deletes it with the group. Do not also define that ServiceAccount in Git. Put its annotations, such as the IAM role, in `serviceAccountAnnotations`.
 - **Resources the operator creates.** The StatefulSets, Services, ConfigMaps, PodDisruptionBudget, volumes and HTTPRoutes belong to the operator. Keep them out of Git, and let Argo CD track only the `SurrealDS` resource. On that resource the operator writes only its `status` and a finalizer. Neither is in your manifest, so Argo CD does not report them as drift.
 - **Deletion.** The finalizer lets the operator remove the resources of a group when you delete it. If Argo CD prunes a `SurrealDS` resource, the group is deleted. The commit log volumes and the data in the object store follow [Delete the group](/docs/operate/enterprise/product/surrealds/kubernetes-operator#delete-the-group).
@@ -210,7 +210,9 @@ The operator renders the node pods to meet the Kubernetes [Restricted Pod Securi
 | `capabilities.drop` | `ALL` |
 | `seccompProfile.type` | `RuntimeDefault` |
 
-The operator's own pod runs as non-root, with `allowPrivilegeEscalation: false` and all capabilities dropped, but its chart sets no seccomp profile. A namespace that enforces the Restricted standard refuses it until you add one. The chart values `podSecurityContext` and `securityContext` replace the defaults as a whole, so repeat them when you add to them:
+To also make the node's root file system read-only and stop mounting a service account token into the node pods, set `spec.podSecurity.profile: Restricted` (chart 0.16.0 and later). The nodes never call the Kubernetes API, and cloud workload identity mounts its own token, so neither needs the default token.
+
+From chart 0.16.0, the operator's own pod also meets the Restricted standard by default: it runs as user 65532 with a `RuntimeDefault` seccomp profile and a read-only root file system. On an earlier chart, add a seccomp profile with the chart values. The values `podSecurityContext` and `securityContext` replace the defaults as a whole, so repeat them when you add to them:
 
 ```yaml title="operator-values.yaml"
 podSecurityContext:
@@ -230,7 +232,7 @@ Other recommendations:
 
 - **Object store access without stored keys.** On EKS, give the node ServiceAccount an IAM role through EKS Pod Identity or IRSA, and leave out `s3.credentialsSecretRef`. [Give the SurrealDS nodes an IAM role](/docs/operate/enterprise/product/surrealds/cloud-providers#give-the-surrealds-nodes-an-iam-role) has the steps and the smallest IAM policy that the nodes need.
 - **Encryption at rest.** Use a StorageClass with encrypted volumes for the commit log, and default encryption on the bucket. A bucket that encrypts with a customer managed AWS KMS key also needs `kms:Decrypt` and `kms:GenerateDataKey` in the nodes' IAM policy.
-- **Mutual TLS between nodes.** The nodes always authenticate each other with the certificates in `shale.tlsSecretRef`. Keep the CA key outside the cluster.
+- **Mutual TLS between nodes.** The nodes always authenticate each other with the certificates in `shale.tlsSecretRef` or `shale.nodeTlsSecrets`. Keep the CA key outside the cluster, or in a cert-manager `Issuer` that serves this group only.
 - **Root credentials.** Use a strong root password, and create other users with only the access they need with [`DEFINE USER`](/docs/reference/query-language/statements/define/user) and [`DEFINE ACCESS`](/docs/reference/query-language/statements/define/access).
 - **Client traffic.** Publish the client Service only through an internal load balancer or a Gateway with TLS, as shown in [Reach the group from outside the cluster](/docs/operate/enterprise/product/surrealds/cloud-providers#reach-the-group-from-outside-the-cluster).
 - **Licence without internet access.** Use a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file), so that the nodes need no egress to the licence service.
@@ -320,4 +322,15 @@ spec:
 
 `HOST_IP` must come before `OTEL_EXPORTER_OTLP_ENDPOINT`, because Kubernetes expands `$(HOST_IP)` only from variables defined earlier in the list. To stop sending traces, also set `SURREAL_TELEMETRY_DISABLE_TRACING` to `true`.
 
-If you already run an OpenTelemetry Collector, send the nodes to the Collector instead, and export to Datadog with the Collector's Datadog exporter.
+If you already run an OpenTelemetry Collector, send the nodes to the Collector instead, and export to Datadog with the Collector's Datadog exporter. From chart 0.16.0, `spec.telemetry.otlp` sets the variables for a collector that has a fixed address, and adds the pod's Kubernetes attributes to every record:
+
+```yaml
+spec:
+  telemetry:
+    otlp:
+      endpoint: http://otel-collector.observability:4317
+      resourceAttributes:
+        deployment.environment: prod
+```
+
+While `telemetry.otlp` is set, `spec.env` cannot set the OTLP variables that it controls.

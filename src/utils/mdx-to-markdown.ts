@@ -1,5 +1,12 @@
 import type { SdkVersionMap } from "~/lib/versions";
-import { AGENTS, SETUP_PROMPT } from "~/utils/agents";
+import {
+    AGENT_MEMORY_SETUP_PROMPT,
+    AGENT_MEMORY_SETUPS,
+    AGENT_MEMORY_SKILLS_COMMAND,
+    AGENTS,
+    SETUP_PROMPT,
+    SKILLS_COMMAND,
+} from "~/utils/agents";
 import { QUERY_METHODS } from "~/utils/query-methods";
 import { SDKS } from "~/utils/sdks";
 import { PICKER_QUESTIONS, PICKER_START, PICKER_STATEMENTS } from "~/utils/statement-picker";
@@ -280,6 +287,20 @@ function homeHero(attrs: Record<string, string>): string {
     return `\n\n${attrs.description ?? ""}\n\n${links}${agentPrompt(SETUP_PROMPT)}Setup steps for each agent: [Agent setup](/docs/agents)\n\n`;
 }
 
+/**
+ * Renders an `<AgentCard>` as its prompt, the skills command and the setup page
+ * of each agent it names.
+ */
+function agentCard(attrs: Record<string, string>): string {
+    const memory = attrs.product === "agent-memory";
+    const agents = AGENTS.flatMap((agent) => {
+        const href = memory ? AGENT_MEMORY_SETUPS[agent.id]?.href : `/docs/agents/${agent.id}`;
+        return href ? [`- [${agent.name}](${href})`] : [];
+    });
+
+    return `${agentPrompt(memory ? AGENT_MEMORY_SETUP_PROMPT : SETUP_PROMPT)}Agent skills:\n\n\`\`\`bash\n${memory ? AGENT_MEMORY_SKILLS_COMMAND : SKILLS_COMMAND}\n\`\`\`\n\nSetup for each agent:\n\n${agents.join("\n")}\n\n`;
+}
+
 /** Renders the agent picker as the list of setup pages it links to. */
 function agentPicker(): string {
     const items = AGENTS.map(
@@ -510,6 +531,7 @@ export function flattenMdxComponents(
     out = out.replace(tag("AgentPrompt"), (_match, raw: string) =>
         agentPrompt(parseAttrs(raw).text ?? SETUP_PROMPT),
     );
+    out = out.replace(tag("AgentCard"), (_match, raw: string) => agentCard(parseAttrs(raw)));
     out = out.replace(tag("AgentPicker"), agentPicker);
     out = out.replace(tag("QueryMethods"), queryMethods);
     out = out.replace(tag("SdkCards"), sdkCards);

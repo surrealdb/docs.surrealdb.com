@@ -180,8 +180,9 @@ const SEARCH_SQL = /* surql */ `
     -- RRF scores each result as: sum(1 / (k + rank_in_list))
     -- across all lists the result appears in.
     --   arg 1: array of ranked lists to fuse
-    --   arg 2: k=60 (smoothing constant, standard RRF default)
-    --   arg 3: limit=160 (max candidates to consider)
+    --   arg 2: limit=60 (number of fused results to return)
+    --   arg 3: k=160 (smoothing constant; higher than the usual 60,
+    --          so agreement between lists outweighs a single top rank)
     LET $fused = search::rrf([$page_ft, $page_vs, $section_ft, $section_vs], 60, 160);
 
     RETURN (

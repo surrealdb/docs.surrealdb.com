@@ -1,0 +1,190 @@
+---
+position: 9
+title: .NET SDK
+picto: "@ui/brandDotNet"
+description: "Using SurrealDB Agent Memory from .NET applications with the SurrealDb.AgentMemory NuGet package."
+---
+
+# .NET SDK
+
+The published package is **`SurrealDb.AgentMemory`**, a typed client for the SurrealDB Agent Memory REST API. It has the same surface as the [JavaScript and TypeScript](/docs/agent-memory/integrations/sdks/javascript-and-typescript) and [Python](/docs/agent-memory/integrations/sdks/python) clients, with .NET naming: `PascalCase` members, an `Async` suffix on every method and a `CancellationToken` for cancellation. It is a separate package from the [SurrealDB .NET SDK](/docs/reference/dotnet), which connects to the database itself. It is built alongside that SDK from SurrealDB .NET SDK 2.0.0, has its own version number and targets .NET 10.
+
+## Installation
+
+```bash
+dotnet add package SurrealDb.AgentMemory
+```
+
+## Client construction
+
+```csharp
+using SurrealDb.AgentMemory;
+
+var memory = new AgentMemoryClient(new AgentMemoryOptions
+{
+    Endpoint = Environment.GetEnvironmentVariable("AGENT_MEMORY_ENDPOINT")!,
+    Context = "acme-prod",
+    ApiKey = Environment.GetEnvironmentVariable("AGENT_MEMORY_API_KEY")!,
+});
+```
+
+The client is pinned to one context, is thread-safe and needs no disposing. Its handler keeps no cookies and does not follow redirects, because a redirect would drop the API key. An endpoint that redirects is reported as an error that names the target, and you set `Endpoint` to that URL.
+
+In an ASP.NET Core application, register the client with dependency injection instead. The options are validated at registration, and the client's `HttpClient` comes from `IHttpClientFactory`.
+
+```csharp
+builder.Services.AddAgentMemory(options =>
+{
+    options.Endpoint = builder.Configuration["AgentMemory:Endpoint"]!;
+    options.Context = "acme-prod";
+    options.ApiKey = builder.Configuration["AgentMemory:ApiKey"]!;
+});
+
+public class MemoryService(AgentMemoryClient memory) { /* ... */ }
+```
+
+`AddAgentMemory` returns the `IHttpClientBuilder`, so you can add handlers to it. The client already retries reads and idempotent writes, so a handler that retries as well multiplies the attempts. To talk to several contexts or deployments, register keyed clients with `AddKeyedAgentMemory("prod", ...)` and resolve each with `[FromKeyedServices("prod")]`.
+
+## Scope
+
+A scope selects which parts of the memory a call reads or writes. Register paths before first use. See [Contexts and scope](/docs/agent-memory/learn/mental-model/contexts-and-scope). Write options take `Scopes` and read options take `Lens`, both as a `Scope`.
+
+A string converts to a `Scope` with one path, and an array of strings converts to a `Scope` that matches any of its paths. `Scope.AllOf(...)` requires every path, and the constructor takes several clauses, where a record matches when any one clause matches.
+
+```csharp
+Scope a = "team/eng";                                  // team/eng
+Scope b = new[] { "team/eng", "team/design" };         // team/eng OR team/design
+Scope c = Scope.AllOf("team/eng", "clearance/secret"); // team/eng AND clearance/secret
+```
+
+## Remember and recall
+
+```csharp
+await memory.RememberAsync(
+    "Tobie was promoted to CTO.",
+    new RememberOptions { Infer = InferModes.Full, Scopes = "user/tobie" });
+
+await memory.RememberManyAsync(
+[
+    new BatchMessage(content: "I moved to Lisbon", role: TurnRole.User),
+    new BatchMessage(content: "Noted.", role: TurnRole.Assistant),
+]);
+
+var hits = await memory.RecallAsync("What is Tobie's role?", new RecallOptions { K = 10 });
+
+var context = await memory.ContextAsync("Summarise preferences", new ContextOptions { K = 5 });
+```
+
+`ContextAsync` returns a rendered block of context for a prompt. `RememberAsync` and `RememberManyAsync` send an idempotency key, so a retried write is not stored twice.
+
+## Documents and chat
+
+```csharp
+await memory.Documents.UploadAsync(new DocumentUploadOptions
+{
+    File = AgentMemoryFile.FromPath("notes/2026-01-plan.md"),
+    Scopes = "team/eng",
+    Labels = ["kind=plan"],
+});
+
+var chat = await memory.ChatAsync("What do you know about me?");
+Console.WriteLine(chat.Reply);
+```
+
+An upload from a file path streams the file and takes its media type from the extension. For bytes or a stream, set `FileName` or `ContentType`. A file type that the service has no parser for is refused with HTTP status `415`.
+
+`ObservedAt` dates the facts taken from a document to when its content was known, and not to the upload. It is also the option to pass again on `ReprocessAsync` to keep an observed time.
+
+### Streaming chat
+
+```csharp
+await foreach (var chunk in memory.StreamChatAsync("Tell me a story"))
+{
+    Console.Write(chunk.Delta);
+}
+```
+
+The opening frame of the stream carries the session and trace ids, and the final frame carries the full reply, what the turn wrote to memory and its citations. A stream that ends before its final frame raises `AgentMemoryStreamException`, so a failure partway through is never read as a reply that simply ended.
+
+## Look up a subject
+
+`LookupAsync` answers what the context knows about a subject in one call. Everything it returns is a stored record, so an identical query returns an identical answer.
+
+```csharp
+var answer = await memory.LookupAsync("Atlas");
+var resolution = answer.Resolution;
+
+if (resolution.ResolutionJsonOneOf is { } entity)           // kind: entity
+    Render(entity.Subject, answer.Facts.Items);
+else if (resolution.ResolutionJsonOneOf1 is { } ambiguous)  // kind: ambiguous
+    OfferChoice(ambiguous.Candidates);
+else if (resolution.ResolutionJsonOneOf2 is not null)       // kind: topic
+    RenderCluster(answer.Entities.Items, answer.Passages.Items);
+else if (resolution.ResolutionJsonOneOf3 is { } empty)      // kind: empty
+    Suggest(empty.Nearest);
+```
+
+Exactly one property of the resolution is set, so branch on which one it is instead of counting results. Every section of the answer is bounded and reports `Truncated`. A section that was cut points at its own collection, which does page: for example `memory.Facts.AllAttributesAsync(new AttributeFilters { Entity = entity })` for `Facts`.
+
+## Namespaces
+
+| Namespace | Highlights |
+| --- | --- |
+| `memory.Documents` | `UploadAsync`, `ReprocessAsync`, `GetAsync`, `ChunksAsync`, `ListAsync`, `CountAsync`, `DeleteAsync`, `QueryAsync` |
+| `memory.Entities` | `ListAsync`, `SearchAsync`, `TopAsync`, `GetAsync`, `NeighboursAsync`, `ChangesAsync`, `HistoryAsync`, `DeleteAsync` |
+| `memory.Facts` | `AttributesAsync`, `RelationsAsync`, `AllEdgesOfAsync`, `ActionsAsync` |
+| `memory.Uncertainty` | `ListAsync`, `CountAsync`, `ResolveAsync` |
+| `memory.Sessions` | `CreateAsync`, then `TurnsAsync`, `ContextAsync` and `CloseAsync` on the session |
+| `memory.Lifecycle` | `ExpireAsync`, `DecayAsync` |
+| `memory.Traces` | `ListAsync`, `GetAsync`, `StatsAsync` |
+| `memory.Principals` | `ListAsync`, `GetAsync`, `EffectiveAsync`, `GrantAsync`, `RevokeAsync` |
+| `memory.Scopes` | `ListAsync`, `RegisterAsync`, `DeleteAsync`, `ForgetAsync` |
+| `memory.Keys` | `CreateAsync`, `ListAsync`, `DeleteAsync`, `RotateAsync` |
+
+The client also has top-level methods for `ForgetAsync`, `ConsolidateAsync`, `ReflectAsync`, `ElaborateAsync`, `StateAsync`, `ProfileAsync`, `WhoamiAsync`, `InspectAsync`, `AuditAsync` and `FsckAsync`.
+
+## Pagination
+
+`ListAsync` returns one page, with the rows and a `Page` block, and takes `Limit` (default 100, maximum 500) and `Cursor`. End a walk when `Page.NextCursor` is empty, and not when a page is short, because a page is bounded in the database and then filtered for visibility, so it can hold fewer rows than `Limit` while more pages remain.
+
+```csharp
+string? cursor = null;
+do
+{
+    var page = await memory.Entities.ListAsync(new EntityListOptions { Limit = 50, Cursor = cursor });
+    Handle(page.Entities);
+    cursor = page.Page.NextCursor;
+} while (!string.IsNullOrEmpty(cursor));
+```
+
+Each listing also has a `ListAllAsync` that walks every page, which reads without a bound, and a `CountAsync` for the total.
+
+## Delegation
+
+`OnBehalfOf` returns a client whose requests act for a principal. The principal has to allow delegation, and a delegated call runs with the grants that both the API key and the principal hold. The original client is unchanged.
+
+```csharp
+var asAlex = memory.OnBehalfOf("principal:alex");
+await asAlex.RememberAsync("Reviewed the Q3 plan");
+```
+
+`OnBehalfOf` throws `ArgumentException` for a blank id, so a missing user id cannot silently run a call with the API key's own grants.
+
+## Errors
+
+Every failure is an `AgentMemoryException`, with `Status`, `Title`, `Detail`, `Type`, `Instance` and `Extensions` taken from the problem details of the response, or one of its subclasses:
+
+| Class | Typical cause |
+| --- | --- |
+| `AgentMemoryAuthException` | HTTP 401: invalid or missing API key |
+| `AgentMemoryScopeException` | HTTP 403: scope or principal denial |
+| `AgentMemoryNotFoundException` | HTTP 404: resource not found |
+| `AgentMemoryValidationException` | HTTP 400 or 422: malformed request |
+| `AgentMemoryRateLimitException` | HTTP 429, with `RetryAfter` when provided |
+| `AgentMemoryServerException` | HTTP 5xx, with `RetryAfter` when provided |
+| `AgentMemoryConnectionException` | Network failure, including partway through a stream, or a timeout |
+
+## See also
+
+- [.NET SDK reference](/docs/agent-memory/reference/sdk-dotnet) for the options, the `Scope` type and the exception model
+- [REST API](/docs/agent-memory/reference/rest-api) for the underlying HTTP surface

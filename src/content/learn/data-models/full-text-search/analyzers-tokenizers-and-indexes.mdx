@@ -1,0 +1,360 @@
+---
+position: 2
+title: Full-text analyzers, tokenizers and indexes
+description: "How analyzers turn text into searchable tokens with tokenizers and filters, how to test them with search::analyze, and how a FULLTEXT index uses an analyzer on a field."
+---
+
+# Full-text analyzers, tokenizers and indexes
+
+Full-text search does not compare your query string to the document byte for byte. Instead, SurrealDB tokenises text into terms, optionally filters those terms (case folding, stemming, and more), and indexes what comes out.
+
+This page builds an analyzer from its parts and then uses it in a full-text index. The [`DEFINE ANALYZER`](/docs/reference/query-language/statements/define/analyzer) reference has the full grammar and every clause.
+
+## What an analyzer does
+
+An analyzer turns text into the tokens that an index stores and that a query is matched against. The analyzer below is the one that the rest of this section follows. It splits text where the kind of character changes, such as from a letter to a space, then changes each token to lowercase, removes its accents and reduces it to its stem:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['look', 'at', 'the', 'cafe', 'run', 'late']"
+
+*/
+DEFINE ANALYZER english TOKENIZERS class FILTERS lowercase, ascii, snowball(english);
+search::analyze('english', 'Looking at the Cafés running late');
+```
+
+```surql title="Output"
+['look', 'at', 'the', 'cafe', 'run', 'late']
+```
+
+The `snowball` filter does the stemming. It removes endings such as "-ing" and "-s" by the rules of the language it is given, so a search for `run` also finds "running" and "runs".
+
+The same analyzer is used when indexing and when matching queries. The figure shows each stage for the analyzer above. A query passes through the same stages, so `'café'` in the query and `'Cafés'` in the document both become `'cafe'`:
+
+<img src="~/assets/img/diagrams/light/analyzer-pipeline-light.webp" darkSrc="~/assets/img/diagrams/analyzer-pipeline.webp" alt="The string 'Looking at the Cafés running late' passing through an analyzer. The class tokenizer splits it into six tokens. The lowercase filter changes 'Looking' to 'looking' and 'Cafés' to 'cafés'. The ascii filter changes 'cafés' to 'cafes'. The English snowball filter stems 'looking' to 'look', 'cafes' to 'cafe' and 'running' to 'run'. A query 'late café' becomes the tokens 'late' and 'cafe', which match the document." />
+
+Tokenizers and filters are the two stages that every analyzer has. An analyzer can also start with a `FUNCTION`: a [custom function](/docs/reference/query-language/statements/define/function) that takes the whole text as a `string` and returns a `string`, which runs before the text is split. It suits a change to the text as a whole, such as removing markup:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['a', 'bold', 'claim']"
+
+*/
+DEFINE FUNCTION fn::strip_tags($text: string) -> string {
+	$text.replace('<b>', '').replace('</b>', '')
+};
+DEFINE ANALYZER tagged FUNCTION fn::strip_tags TOKENIZERS class FILTERS lowercase;
+search::analyze('tagged', 'A <b>bold</b> claim');
+```
+
+```surql title="Output"
+['a', 'bold', 'claim']
+```
+
+## See the tokens before you index
+
+Use [`search::analyze()`](/docs/reference/query-language/functions/database-functions/search#searchanalyze) to print the token array an analyzer would produce, which is ideal for experimentation.
+
+The simplest split is whitespace-only tokenisation:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	'hello',
+	'world'
+]'''
+
+*/
+DEFINE ANALYZER words TOKENIZERS blank;
+
+RETURN search::analyze("words", "hello   world");
+```
+
+```surql title="Output"
+[
+	'hello',
+	'world'
+]
+```
+
+Once the tokens look right, you can attach the analyzer to a full-text index, [as shown below](#using-an-analyzer-in-an-index), and query the index with `@@`, as shown in [Scoring and ranking](/docs/learn/data-models/full-text-search/scoring-and-ranking).
+
+## Step 1 - Choose how to split text (tokenizers)
+
+Tokenizers answer: *where are the boundaries between tokens?* Some examples of tokenizers are `blank`, `camel`, and `class`.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE ANALYZER example_blank TOKENIZERS blank;
+search::analyze("example_blank", "hello world");
+
+DEFINE ANALYZER example_camel TOKENIZERS camel;
+search::analyze("example_camel", "helloWorld");
+
+DEFINE ANALYZER example_class TOKENIZERS class;
+search::analyze("example_class", "123abc!XYZ");
+```
+
+These all decide a boundary from the characters around it, which is enough for languages that separate words with spaces or case changes. Chinese, Japanese and Korean need a dictionary instead: `segment(chinese | japanese | korean)`, documented under [DEFINE ANALYZER](/docs/reference/query-language/statements/define/analyzer#segmentlanguage). Korean attaches grammatical particles to the word they follow, so `한국어를` only becomes searchable as `한국어` once it is segmented:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	'한국어',
+	'를',
+	'배우',
+	'고',
+	'있',
+	'습니다'
+]'''
+
+*/
+DEFINE ANALYZER example_korean TOKENIZERS blank,segment(korean);
+search::analyze("example_korean", "한국어를 배우고 있습니다");
+```
+
+```surql title="Output"
+[
+	'한국어',
+	'를',
+	'배우',
+	'고',
+	'있',
+	'습니다'
+]
+```
+
+## Step 2 - Normalise and enrich tokens (filters)
+
+Filters answer: *what should each token look like before indexing?*
+
+Some examples of filters are `ascii`, `snowball` and `ngram`. `ascii` removes accents, and `snowball` reduces each word to its stem, as shown above. `ngram` splits each token into every run of characters between two lengths, so `ngram(1, 3)` turns `apple` into `a`, `ap`, `app`, `p`, `pp`, `ppl` and so on. An index built with it matches part of a word, such as `ppl` in `apple`. Its relative `edgengram` keeps only the runs at the start of each token, which suits a search that runs as the user types.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE ANALYZER example_ascii TOKENIZERS class FILTERS ascii;
+search::analyze("example_ascii", "résumé café");
+
+DEFINE ANALYZER english_snowball TOKENIZERS class FILTERS
+  snowball(english);
+DEFINE ANALYZER german_snowball TOKENIZERS class FILTERS
+  snowball(german);
+
+RETURN [
+    search::analyze("english_snowball",
+      "Looking at some running cats"),
+    search::analyze("german_snowball",
+      "Sollen wir was trinken gehen?")
+];
+
+DEFINE ANALYZER example_ngram TOKENIZERS class FILTERS ngram(1, 3);
+search::analyze("example_ngram", "apple banana");
+```
+
+## Custom dictionaries with `mapper(path)`
+
+The `mapper(path)` filter rewrites tokens using a tab-separated file: canonical form first, variant second, one pair per line. That supports lemmatisation beyond what stemming alone catches, or normalising arbitrary phrasing (for example mapping multilingual error strings to a single code).
+
+The server reads the dictionary from the **host filesystem** when you define the analyzer. Configure [`SURREAL_FILE_ALLOWLIST`](/docs/reference/server/environment-variables#file-config) so the path lies under an allowed directory, without which no filesystem paths are permitted. See [DEFINE ANALYZER - `mapper(path)`](/docs/reference/query-language/statements/define/analyzer#mapperpath) for startup examples.
+
+Point `path` at a dictionary file under your allowlist. Here is a very short example dictionary:
+
+```text
+drive	driven
+drive	drives
+swim	swam
+```
+
+An analyzer making use of this dictionary can be defined as follows:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE ANALYZER lemme_english TOKENIZERS blank,
+  class FILTERS lowercase,
+  mapper('/path/to/lemmatization-en.txt');
+
+RETURN [
+    search::analyze("lemme_english", "He drove and swam"),
+];
+```
+
+## Using an analyzer in an index
+
+A [full-text index](/docs/reference/query-language/statements/define/indexes#full-text-search-fulltext-index) makes a field searchable. Its `FULLTEXT ANALYZER` clause names the analyzer that turns the field's text into tokens. The example below indexes the `body` and `title` fields of an `article` table:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE ANALYZER my_analyzer
+  TOKENIZERS class
+  FILTERS lowercase, ascii;
+
+DEFINE INDEX body_index 
+  ON TABLE article
+  FIELDS body
+  FULLTEXT ANALYZER my_analyzer;
+
+DEFINE INDEX title_index
+  ON TABLE article
+  FIELDS title 
+  FULLTEXT ANALYZER my_analyzer;
+```
+
+A full-text index covers a single field, so two fields need two indexes. Listing both fields in one index is a parse error:
+
+```surql
+/**[test]
+
+[test.results]
+parsing-error = true
+
+*/
+DEFINE ANALYZER my_analyzer
+  TOKENIZERS class
+  FILTERS lowercase, ascii;
+
+DEFINE INDEX body_index 
+  ON TABLE article 
+  FIELDS body, title 
+  FULLTEXT ANALYZER my_analyzer;
+```
+
+```text title="Error output"
+Parse error: Expected one column, found 2
+ --> [7:16]
+  |
+7 | FIELDS body, title
+  |              ^^^^^
+```
+
+## Several indexes on one field
+
+A field can carry more than one full-text index, each with its own analyzer. This suits a field that needs both exact word matching and stemmed matching, for example. The query planner picks one of the indexes on its own, so name the one to use with a [`WITH INDEX`](/docs/reference/query-language/clauses/with) clause.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[]"
+
+[[test.results]]
+value = "[{ id: article:one }]"
+
+*/
+DEFINE ANALYZER simple TOKENIZERS class FILTERS lowercase;
+DEFINE ANALYZER english TOKENIZERS class FILTERS lowercase, snowball(english);
+
+DEFINE INDEX body_simple ON article FIELDS body FULLTEXT ANALYZER simple;
+DEFINE INDEX body_english ON article FIELDS body FULLTEXT ANALYZER english;
+
+CREATE article:one SET body = 'Running dogs';
+
+SELECT id FROM article WITH INDEX body_simple WHERE body @@ 'run';
+//- []
+
+SELECT id FROM article WITH INDEX body_english WHERE body @@ 'run';
+//- [{ id: article:one }]
+```
+
+The `english` analyzer stems `Running` to `run`, so only the index built with it matches the query term.

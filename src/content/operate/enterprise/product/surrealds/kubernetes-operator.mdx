@@ -39,7 +39,7 @@ Node ids start at 1. Each node is its own StatefulSet with one replica, because 
 - **A StorageClass with `volumeBindingMode: WaitForFirstConsumer`.** The operator creates each volume before its pod, and a class that binds at once can create the volume in a zone other than the pod's.
 - **An object store bucket** and credentials that can read, write, list and delete in it. See [What a deployment needs](/docs/operate/enterprise/product/surrealds#what-a-deployment-needs). On Amazon EKS, Azure AKS or Google GKE, also see [AWS, Azure and Google Cloud](/docs/operate/enterprise/product/surrealds/cloud-providers).
 - **A licence key, or a licence file for nodes without internet access.** See [Licensing](/docs/operate/enterprise/product/licensing).
-- **`openssl`**, to make the TLS certificates.
+- **`openssl`** to make the TLS certificates, or **[cert-manager](https://cert-manager.io/)** to issue them. See [Take the TLS certificates from cert-manager](#take-the-tls-certificates-from-cert-manager).
 - **The [Surreal CLI](/docs/reference/cli/db)**, to connect when the group is running.
 - **Optional: Gateway API.** Only needed if you publish the group with [`spec.routes`](#publish-the-group-through-a-gateway).
 
@@ -187,6 +187,8 @@ Keep `ca.key` outside the cluster in a safe place. You need it to make certifica
 
 Each node trusts its peers by their exact certificates, not only by the certificate authority. A new certificate for an existing node therefore changes that node's identity for its peers. The script uses a ten-year validity for this reason. Do not replace the certificate of an existing node without guidance from SurrealDB support.
 
+To have cert-manager issue and renew the certificates instead of this script, skip this step and see [Take the TLS certificates from cert-manager](#take-the-tls-certificates-from-cert-manager). Choose before you create the group: a group cannot move between the two kinds of TLS Secret later.
+
 ### 3. Store the root credentials
 
 The root user is the first user of the database. The Secret keys are `username` and `password` by default.
@@ -321,7 +323,7 @@ Each route takes either `hostnames` or `matches`, not both. If the Gateway API i
 
 The operator applies a change to one node at a time, in node order, and continues to the next node only after the previous node is ready again. Changes that restart nodes this way include the image, `spec.env`, probes, `extraAnnotations`, and the contents of the TLS, object store credentials, root credentials and licence file Secrets. While nodes wait for their turn, the `StatefulSetReady` condition reports `RollingConfig`.
 
-These fields cannot change after the group exists: `spec.shale.s3` (all of it), `spec.shale.scope`, `spec.shale.tlsSecretRef` and the zone of each node. A change to one of them sets `SpecValid=False`.
+These fields cannot change after the group exists: `spec.shale.s3` (all of it), `spec.shale.scope`, `spec.shale.tlsSecretRef`, `spec.shale.nodeTlsSecrets.nameTemplate`, the choice between those two, and the zone of each node. A change to one of them sets `SpecValid=False`.
 
 ### Add nodes
 
@@ -352,7 +354,7 @@ Set `spec.replicas` to `0` to stop every node. The volumes and the object store 
 
 Raise `spec.shale.volumeClaimTemplate.resources.requests.storage`. The StorageClass must allow volume expansion. The operator refuses to shrink a volume.
 
-A node keeps up to `SURREALDS_LOG_DISK_BYTES` of its log on its volume, and drops segments that the object store already holds once it has more. The node's default is 4 GiB. From SurrealDB 4.1, the operator sets the budget to half of the smallest node volume when that is more than 4 GiB, so a larger volume gives the log more room. The operator writes it as `SHALE_LOG_DISK_BYTES`, the older spelling of the same variable. The size of a volume is the capacity that its PersistentVolumeClaim reports, or else its storage request. If the size of any node's volume cannot be read, the operator sets nothing and every node keeps its default. A `spec.env` entry for `SURREALDS_LOG_DISK_BYTES` overrides the operator's value. A node reads the budget when its pod starts, so a grown volume takes effect at the next start of each pod, and growing a volume does not restart a pod.
+A node keeps up to `SURREALDS_LOG_DISK_BYTES` of its log on its volume, and drops segments that the object store already holds once it has more. The node's default is 4 GiB, whatever the size of the volume. To give the log more room on a larger volume, set `SURREALDS_LOG_DISK_BYTES` in `spec.env`. A node reads the budget when its pod starts, so a change restarts the nodes one at a time.
 
 ### Delete the group
 
@@ -360,7 +362,61 @@ A node keeps up to `SURREALDS_LOG_DISK_BYTES` of its log on its volume, and drop
 kubectl -n surrealds delete surrealds surrealds
 ```
 
-This deletes every resource the operator created for the group, including the PersistentVolumeClaims. The operator never deletes data in the object store. To remove the database completely, delete the bucket prefix yourself.
+This deletes every resource the operator created for the group. By default it also deletes the PersistentVolumeClaims that the operator created. Set `spec.deletionPolicy: Retain` before the delete to keep every claim, or `Delete` to delete every claim of the group, including one that existed before the group. The operator never deletes data in the object store. To remove the database completely, delete the bucket prefix yourself.
+
+## Take the TLS certificates from cert-manager
+
+From chart 0.16.0 (operator 0.2.0), `spec.shale.nodeTlsSecrets` takes the Secrets that cert-manager writes, one for each node, in place of the single TLS Secret from step 2. Set it instead of `spec.shale.tlsSecretRef` when you create the group. A group cannot move between the two later.
+
+Create one cert-manager `Certificate` for each node id. The certificate of node `<id>` carries the DNS name `shale-<id>`, because a node checks its peer by that name, and its private key is in PKCS#8 format:
+
+```yaml title="surrealds-certificates.yaml"
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: surrealds-shale-1
+  namespace: surrealds
+spec:
+  secretName: surrealds-shale-1-tls
+  commonName: shale-1
+  dnsNames: [shale-1]
+  usages: [server auth, client auth]
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8}
+  duration: 8760h
+  renewBefore: 720h
+  issuerRef: {kind: Issuer, name: surrealds-ca}
+# Repeat for shale-2, shale-3 and every other node id.
+```
+
+Then name the Secrets in the `SurrealDS` resource, with `{id}` in place of the node id:
+
+```yaml
+spec:
+  shale:
+    nodeTlsSecrets:
+      nameTemplate: surrealds-shale-{id}-tls
+      peerIdentity: Name
+```
+
+Every Secret must hold `tls.crt`, `tls.key` and `ca.crt`. Without `caSecretRef`, every node's `ca.crt` must be the same, because a node trusts only the CA that it mounts. A missing key sets `SpecValid=False` with the reason `TLSSecretIncomplete`, and different CAs set it with `TLSCAMismatch`.
+
+To move to a new CA, set `caSecretRef` to a Secret that holds both CAs (trust-manager can write one), let the group restart, issue the certificates again from the new CA, and then remove the old CA from the bundle. `caSecretRef` can change on a running group.
+
+### What a renewal restarts
+
+`peerIdentity` decides how a node recognises its peers, and so what a renewed certificate restarts:
+
+| `peerIdentity` | A node accepts a peer's certificate when | A renewed certificate restarts |
+| --- | --- | --- |
+| `Certificate` (default) | it is the exact certificate that the node mounted for that peer | every node, one at a time |
+| `Name` | the CA verifies it and it carries the peer's name `shale-<id>` | only the node whose certificate changed |
+
+A change to the CA, or to `peerIdentity` itself, still restarts every node one at a time.
+
+`Name` has two requirements:
+
+- **SurrealDB Enterprise 4.1.1 or later** in `spec.image`. An earlier image ignores the setting and keeps checking exact certificates, so a renewal that restarts one node leaves its peers unable to accept it until they restart too.
+- **A CA for this group only.** Under `Name`, any certificate that the CA issues for `shale-<id>` is node `<id>`. A CA shared with another group lets a node of one group connect as a node of the other. Use one cert-manager `Issuer` and CA for each group.
 
 ## Status and troubleshooting
 
@@ -403,7 +459,8 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 | `image` | Required | A SurrealDB Enterprise image, 4.0.0 or later. |
 | `replicas` | `3` | The number of nodes. `0` pauses the group. |
 | `imagePullPolicy`, `imagePullSecrets` | - | Passed to the pods. |
-| `serviceAccountName` | - | The pods' ServiceAccount. If not set, the operator creates `surrealdb-sa`. The operator also manages a ServiceAccount that you name here: it applies `serviceAccountAnnotations` to it, and deletes it when you delete the group. |
+| `serviceAccountName` | - | The pods' ServiceAccount. If not set, the operator creates `surrealdb-sa`. With `createServiceAccount` left at `true`, the operator also manages a ServiceAccount that you name here and applies `serviceAccountAnnotations` to it. |
+| `createServiceAccount` | `true` | Set `false` to use the ServiceAccount in `serviceAccountName` as it is, for example one that Terraform created. The operator then does not create or change it, `serviceAccountAnnotations` is not allowed, and a missing account sets `SpecValid=False` (`ServiceAccountMissing`). Chart 0.16.0 and later. |
 | `serviceAccountAnnotations` | - | Annotations for the ServiceAccount, for example for workload identity. |
 | `licenseFile.secretRef.name` | - | A Secret that holds a [licence file](/docs/operate/enterprise/product/licensing#run-offline-with-a-licence-file), for nodes without internet access. Needs an image of 4.0.1 or later. The operator mounts the file read-only and sets `SURREAL_LICENSE_FILE`. |
 | `licenseFile.key` | `license.lic` | The key of the licence file in that Secret. |
@@ -412,6 +469,15 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 | `scheduling` | - | `nodeSelector`, `tolerations`, `affinity` and `topologySpreadConstraints` for the pods. Do not use the `topology.kubernetes.io/zone` key here: the operator sets it. |
 | `env` | - | Extra environment variables, as Kubernetes `EnvVar` entries, so `valueFrom` works. Variables that the operator sets itself are refused. |
 | `extraLabels`, `extraPodLabels`, `extraAnnotations` | - | Labels and annotations for the created resources, for the pods, or for both. |
+| `podAnnotations` | - | Annotations for the node pods only. Keys under `operator.surrealdb.com/` are refused. Chart 0.16.0 and later. |
+| `priorityClassName` | - | The priority class of the node pods. A class that does not exist sets `SpecValid=False` (`PriorityClassMissing`). Chart 0.16.0 and later. |
+| `terminationGracePeriodSeconds` | `15` | The seconds a node pod has to stop before it is killed. Chart 0.16.0 and later. |
+| `podSecurity` | `profile: Standard` | The node pods' security settings: `profile` (`Standard` or `Restricted`), and `podSecurityContext`, `securityContext` and `automountServiceAccountToken` to replace what the profile sets. `Restricted` adds a read-only root file system and does not mount a service account token. Chart 0.16.0 and later. |
+| `extraVolumes`, `extraVolumeMounts`, `extraContainers`, `extraInitContainers` | - | Volumes, mounts, sidecars and init containers added to every node pod. Names and paths that the operator uses are refused. Chart 0.16.0 and later. |
+| `telemetry.otlp` | - | An OpenTelemetry collector that every node sends traces, metrics and log records to over OTLP/gRPC: `endpoint`, and optional `headersSecretRef` (`name`, `key`), `traces`, `metrics` and `resourceAttributes`. Chart 0.16.0 and later. |
+| `caBundle` | - | The CA certificates that the nodes trust for outbound TLS, such as to the object store or the collector, from `configMapRef` or `secretRef` (`name`, `key`). It replaces the CA certificates in the image, so include the public roots if a node also connects to a public endpoint. Peer TLS between nodes does not use it. Chart 0.16.0 and later. |
+| `service` | - | The client Service: `type` (`ClusterIP`, `NodePort` or `LoadBalancer`) and `annotations`, for example for an internal load balancer. If not set, it is a `ClusterIP` Service. Chart 0.16.0 and later. |
+| `deletionPolicy` | - | What deleting the `SurrealDS` does to the node volumes' PersistentVolumeClaims: `Retain` keeps every claim, `Delete` deletes every claim of the group. If not set, the claims that the operator created are deleted. Chart 0.16.0 and later. |
 | `rootCredentials.secretRef.name` | - | The Secret with the root user. |
 | `rootCredentials.usernameKey`, `rootCredentials.passwordKey` | `username`, `password` | The keys in that Secret. |
 | `importScript` | - | SurrealQL that each node runs at every start. A change restarts the nodes. |
@@ -430,7 +496,10 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 | `s3.region` | - | The S3 region. It is not allowed with `gcs`. |
 | `s3.account` | - | The Azure storage account. If not set, the node reads `AZURE_STORAGE_ACCOUNT_NAME`. It is not allowed with `gcs`. |
 | `s3.credentialsSecretRef.name` | - | A Secret whose keys become environment variables of the nodes. |
-| `tlsSecretRef.name` | Required | The TLS Secret: `ca.crt`, and `node-<id>.crt` and `node-<id>.key` for every node. |
+| `tlsSecretRef.name` | - | The TLS Secret: `ca.crt`, and `node-<id>.crt` and `node-<id>.key` for every node. Set this or `nodeTlsSecrets`. |
+| `nodeTlsSecrets.nameTemplate` | - | The name of each node's TLS Secret, with `{id}` in place of the node id, for example `db-shale-{id}-tls`. Set this or `tlsSecretRef`. See [Take the TLS certificates from cert-manager](#take-the-tls-certificates-from-cert-manager). Chart 0.16.0 and later. |
+| `nodeTlsSecrets.caSecretRef` | - | A Secret (`name`, and `key` with the default `ca.crt`) whose CA certificates every node trusts in place of its own `ca.crt`. |
+| `nodeTlsSecrets.peerIdentity` | `Certificate` | `Certificate` or `Name`. See [What a renewal restarts](#what-a-renewal-restarts). |
 | `volumeClaimTemplate` | Required | `storageClassName` and `resources.requests.storage` for each node's commit log volume. |
 | `zones` | - | The zone of each node, in node order: the first entry is node 1. A zone can repeat. If not set, the operator reads zones from the Kubernetes nodes. |
 | `scope` | `1` | The scope number. Keep the default. |

@@ -1,12 +1,15 @@
 import { Box, Divider, Group, Title } from "@mantine/core";
 import { Eyebrow } from "@surrealdb/ui";
 import { Fragment } from "react";
+import { usePageContext } from "vike-react/usePageContext";
 import { PageContentActions } from "~/components/ContentActions";
 import { PageAside, PageAsideCollapse } from "~/components/PageAside";
+import { ReadingStatus } from "~/components/ReadingStatus";
 import { RelatedContent } from "~/components/RelatedContent";
 import type { PageData } from "~/utils/data";
 import { CopyPageMenu } from "../CopyPageMenu";
 import { Footer } from "../Footer";
+import { InstallSkillsButton } from "../InstallSkillsButton";
 import { useMobilePageNavigation } from "./mobile-menu";
 import { PageNavigation } from "./page-navigation";
 import { Shell, ShellPanel } from "./shell";
@@ -36,6 +39,7 @@ export function DefaultLayout({
     // Below `lg` the rail is reached from the top bar's menu, which shows this
     // page's part of the docs below the sections.
     useMobilePageNavigation(data.navigation, data.startNavigation);
+    const { urlPathname } = usePageContext();
 
     return (
         <Shell
@@ -103,8 +107,22 @@ export function DefaultLayout({
                                     >
                                         {data.title}
                                     </Title>
+                                    {data.contentHash && (
+                                        <ReadingStatus
+                                            key={urlPathname}
+                                            path={urlPathname}
+                                            hash={data.contentHash}
+                                        />
+                                    )}
                                 </Box>
-                                <CopyPageMenu />
+                                <Group
+                                    gap="xs"
+                                    wrap="nowrap"
+                                    flex="none"
+                                >
+                                    <InstallSkillsButton />
+                                    <CopyPageMenu />
+                                </Group>
                             </Group>
                             {/*
                              * The frontmatter description is deliberately not
