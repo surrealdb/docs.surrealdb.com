@@ -1370,6 +1370,40 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/learn/data-models/graph/social-network-patterns",
+            destination:
+                "/docs/learn/data-models/graph/knowledge-graph-and-social-network-patterns#strength-of-a-relationship",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/graph/knowledge-graph-patterns",
+            destination:
+                "/docs/learn/data-models/graph/knowledge-graph-and-social-network-patterns",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/vector-search/vector-indexes",
+            destination: "/docs/learn/data-models/vector-search/choosing-and-tuning-vector-indexes",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/vector-search/embedding-pipelines",
+            destination: "/docs/learn/data-models/vector-search/overview#embeddings",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/full-text-search/analyzers-and-tokenizers",
+            destination:
+                "/docs/learn/data-models/full-text-search/analyzers-tokenizers-and-indexes",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/full-text-search/search-indexes",
+            destination:
+                "/docs/learn/data-models/full-text-search/analyzers-tokenizers-and-indexes#using-an-analyzer-in-an-index",
+            statusCode: 301,
+        },
+        {
             source: "/learn/data-models/document/nested-objects-and-arrays",
             destination: "/docs/learn/data-models/document/overview#nested-objects-and-arrays",
             statusCode: 301,

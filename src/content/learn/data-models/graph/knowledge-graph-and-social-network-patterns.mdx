@@ -1,0 +1,721 @@
+---
+position: 6
+title: Knowledge graph and social network patterns
+description: Model entities and typed relationships as a knowledge graph, rank ties in a social graph with weighted or counted edges, and find fraud patterns such as stars, new payees and loops in a payment graph.
+---
+
+# Knowledge graph and social network patterns
+
+A knowledge graph models a domain as entities, such as people, products, documents and concepts, connected by typed relationships:
+
+-   `document -> cites -> regulation`
+-   `person -> works_at -> organisation`
+-   `symptom -> associated_with -> condition`
+
+A query can follow these relationships over one hop or many, read the metadata stored on each relationship, and combine the result with full-text or vector search. In SurrealDB the entities are records, and the relationships are graph edges created with [`RELATE`](/docs/reference/query-language/statements/relate). An edge is a record of its own, so it can hold fields that describe the relationship.
+
+A social network is a knowledge graph in which most entities are people or accounts, and edges such as follows, likes, friendships and messages often carry a timestamp or a weight. A payment network has the same shape, with accounts as entities and payments as edges, and the shape of the graph around an account can show fraud that no single payment shows.
+
+## Entities and typed relationships
+
+A typical pattern looks like this:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE person SCHEMAFULL;
+DEFINE TABLE organisation SCHEMAFULL;
+
+DEFINE TABLE works_at SCHEMAFULL
+  TYPE RELATION
+  FROM person
+  TO organisation;
+
+-- Require relationship-specific data on each edge
+DEFINE FIELD role        ON works_at TYPE string;
+DEFINE FIELD started_at  ON works_at TYPE datetime;
+```
+
+Relationships can then be created using a `RELATE` statement:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+RELATE person:alice->works_at->organisation:acme
+  SET role = "Engineer",
+      started_at = time::now();
+```
+
+This lets you query both the connection and the context of the connection.
+
+## Designing entities and edges
+
+### Use stable, explicit identities
+
+Use clear table types (`person`, `document`, `clause`) and stable record IDs so relationships remain meaningful over time.
+
+### Map out queries ahead of time and give thought to edge names
+
+Mapping out queries ahead of time can help make a decision between how coarse- or fine-grained records and edges should be.
+
+For example, you might want to use a single `wrote` edge to connect a `person` or similar record to their writing:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE person:alice SET name = 'Alice';
+CREATE blog:one SET title = 'Modelling a graph';
+CREATE comment:one SET text = 'Thanks, this helped!';
+RELATE person:alice->wrote->blog:one;
+RELATE person:alice->wrote->comment:one;
+
+SELECT *,
+  ->wrote->blog AS blogs,
+  ->wrote->comment AS comments
+FROM person;
+
+SELECT *,
+  ->wrote->(blog, comment) AS all_written
+FROM person;
+```
+
+The more generic the type, the greater the chance that you may need to use a filter.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE person:alice SET name = 'Alice';
+CREATE item:one SET title = 'Modelling a graph';
+CREATE item:two SET text = 'Thanks, this helped!';
+RELATE person:alice->wrote->item:one SET type = 'blog';
+RELATE person:alice->wrote->item:two SET type = 'comment';
+
+SELECT *,
+  ->(wrote WHERE type = "blog")->item AS blogs,
+  ->(wrote WHERE type = "comment")->item AS comments
+FROM person;
+```
+
+A more fine-grained approach with separate blogged and commented edges can be more effective for knowledge-graph and AI use cases, because the relationship semantics are explicit in the graph itself rather than inferred from filters or record types.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE person:alice SET name = 'Alice';
+CREATE blog:one SET title = 'Modelling a graph';
+CREATE comment:one SET text = 'Thanks, this helped!';
+RELATE person:alice->blogged->blog:one;
+RELATE person:alice->commented->comment:one;
+
+SELECT *,
+  ->blogged->blog AS blogs,
+  ->commented->comment AS comments
+FROM person;
+```
+
+As multiple edges can always be combined into a single query, you can make your logic as fine-grained as you can conceptually manage without needing to worry about this having an effect on the queries you put together. The only extra addition to such queries is that of the names of the edge tables involved.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE person:alice SET name = 'Alice';
+CREATE blog:one SET title = 'Modelling a graph';
+CREATE comment:one SET text = 'Thanks, this helped!';
+RELATE person:alice->blogged->blog:one;
+RELATE person:alice->commented->comment:one;
+
+SELECT *,
+  ->(blogged, commented)->(blog, comment) AS all_written
+FROM person;
+```
+
+## Strength of a relationship
+
+In a social graph, the strength of a tie can be stored on its edge, or derived from repeated interactions, without adding a field to either profile.
+
+### Weight on the edge record
+
+These examples use a small `npc` population and random pairwise interactions. Each `knows` edge accumulates a `greeted` counter whenever two NPCs interact again.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Define the edge table before the loop reads from it
+DEFINE TABLE knows TYPE RELATION;
+
+-- Create 4 'npc' records
+CREATE |npc:1..5|;
+
+FOR $npc IN SELECT * FROM npc {
+    -- Give each npc 20 random interactions
+    FOR $_ IN 0..20 {
+      -- Looks for a random NPC, use array::complement to filter out self
+      LET $counterpart = rand::enum(array::complement((SELECT *
+        FROM npc), [$npc]));
+      -- See if they have a relation yet
+      LET $existing = SELECT * FROM knows WHERE in = $npc.id
+        AND out = $counterpart.id;
+      -- If relation exists, increase 'greeted' by one
+      IF !!$existing {
+        UPDATE $existing SET greeted += 1;
+      -- Otherwise create the relation and set 'greeted' to 1
+      } ELSE {
+        RELATE $npc->knows->$counterpart SET greeted = 1;
+      }  
+    };
+};
+
+SELECT 
+	id, 
+	->knows.{ like_strength: greeted, with: out } AS relations
+	FROM npc;
+```
+
+```surql title="Which NPC each NPC likes the most"
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+[
+	{
+		id: npc:1,
+		relations: [
+			{
+				like_strength: 8,
+				with: npc:3
+			},
+			{
+				like_strength: 8,
+				with: npc:4
+			},
+			{
+				like_strength: 4,
+				with: npc:2
+			}
+		]
+	},
+	{
+		id: npc:2,
+		relations: [
+			{
+				like_strength: 10,
+				with: npc:1
+			},
+			{
+				like_strength: 4,
+				with: npc:3
+			},
+			{
+				like_strength: 6,
+				with: npc:4
+			}
+		]
+	},
+	{
+		id: npc:3,
+		relations: [
+			{
+				like_strength: 6,
+				with: npc:2
+			},
+			{
+				like_strength: 3,
+				with: npc:4
+			},
+			{
+				like_strength: 11,
+				with: npc:1
+			}
+		]
+	},
+	{
+		id: npc:4,
+		relations: [
+			{
+				like_strength: 7,
+				with: npc:1
+			},
+			{
+				like_strength: 6,
+				with: npc:3
+			},
+			{
+				like_strength: 7,
+				with: npc:2
+			}
+		]
+	}
+]
+```
+
+### Counting parallel edges instead
+
+If each interaction is its own edge record, **aggregate** to find the strongest ties:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Create 4 'npc' records
+CREATE |npc:1..5|;
+
+FOR $npc IN SELECT * FROM npc {
+    -- Give each npc 20 random interactions
+    FOR $_ IN 0..20 {
+      -- Looks for a random NPC, use array::complement to filter out self
+      LET $counterpart = rand::enum(array::complement((SELECT *
+        FROM npc), [$npc]));
+      RELATE $npc->greeted->$counterpart;
+    };
+};
+
+SELECT 
+	count() AS like_strength, 
+	in AS npc, 
+	out AS counterpart
+FROM greeted
+GROUP BY npc, counterpart;
+```
+
+```surql title="Which NPC each NPC likes the most"
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+[
+	{
+		counterpart: npc:2,
+		like_strength: 6,
+		npc: npc:1
+	},
+	{
+		counterpart: npc:3,
+		like_strength: 9,
+		npc: npc:1
+	},
+	{
+		counterpart: npc:4,
+		like_strength: 5,
+		npc: npc:1
+	},
+	{
+		counterpart: npc:1,
+		like_strength: 9,
+		npc: npc:2
+	},
+	{
+		counterpart: npc:3,
+		like_strength: 6,
+		npc: npc:2
+	},
+	{
+		counterpart: npc:4,
+		like_strength: 5,
+		npc: npc:2
+	},
+	{
+		counterpart: npc:1,
+		like_strength: 10,
+		npc: npc:3
+	},
+	{
+		counterpart: npc:2,
+		like_strength: 7,
+		npc: npc:3
+	},
+	{
+		counterpart: npc:4,
+		like_strength: 3,
+		npc: npc:3
+	},
+	{
+		counterpart: npc:1,
+		like_strength: 6,
+		npc: npc:4
+	},
+	{
+		counterpart: npc:2,
+		like_strength: 4,
+		npc: npc:4
+	},
+	{
+		counterpart: npc:3,
+		like_strength: 10,
+		npc: npc:4
+	}
+]
+```
+
+### Friendship and symmetric ties
+
+For mutual “friend” relations where direction should not matter, combine [unique indexes on sorted endpoints](/docs/learn/data-models/graph/advanced-relations-and-traversals#one-edge-for-each-pair) with [`<->` traversal](/docs/learn/data-models/graph/advanced-relations-and-traversals#querying-both-directions) so you query both orientations consistently.
+
+## Patterns in a payment graph
+
+Fraud is rarely one suspicious payment. It shows in how accounts connect: one card that pays many accounts at once, a new account that receives several large payments, or money that moves through a chain of accounts and returns to where it started. With accounts as records and payments as edges, each of these is a short graph query.
+
+### One payer, many payees
+
+A card that pays many different accounts in a short time forms a star in the graph. The example below has one card that pays four accounts within a day, and one that pays two accounts weeks apart. A condition on the `pays` edge keeps only the payments in the window, and the count of those edges is the number of payees:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: card:one, payees: 4 }, { id: card:two, payees: 0 }]"
+
+*/
+-- Setup
+CREATE card:one, card:two;
+CREATE |account:1..7|;
+RELATE card:one->pays->[account:1, account:2, account:3, account:4]
+	SET amount = 400, at = d'2026-03-02T10:00:00Z';
+RELATE card:two->pays->account:5 SET amount = 60, at = d'2026-02-03T09:00:00Z';
+RELATE card:two->pays->account:6 SET amount = 85, at = d'2026-02-21T17:00:00Z';
+
+LET $start = d'2026-03-02T00:00:00Z';
+SELECT id, count(->(pays WHERE at >= $start AND at < $start + 1d)) AS payees
+FROM card;
+```
+
+```surql title="Output"
+[
+	{ id: card:one, payees: 4 },
+	{ id: card:two, payees: 0 }
+]
+```
+
+### Several large payments to a new account
+
+A mule account is often new and receives several large payments soon after it opens. Summing the `amount` of the incoming `sent` edges finds the accounts that received the most:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: account:new, payments: 3, total: 47000 }]"
+
+*/
+-- Setup
+CREATE account:new SET created_at = d'2026-03-02T08:00:00Z';
+CREATE account:a, account:b, account:c SET created_at = d'2024-01-01T00:00:00Z';
+RELATE account:a->sent->account:new SET amount = 15000, at = d'2026-03-02T09:00:00Z';
+RELATE account:b->sent->account:new SET amount = 20000, at = d'2026-03-02T11:00:00Z';
+RELATE account:c->sent->account:new SET amount = 12000, at = d'2026-03-02T15:00:00Z';
+RELATE account:a->sent->account:b SET amount = 300, at = d'2026-03-02T16:00:00Z';
+
+SELECT id, count(<-sent) AS payments, math::sum(<-sent.amount) AS total
+FROM account
+WHERE math::sum(<-sent.amount) > 20000;
+```
+
+```surql title="Output"
+[{ id: account:new, payments: 3, total: 47000 }]
+```
+
+To look at those payments, a [marker](/docs/learn/data-models/graph/creating-and-traversing-relations#reading-edge-fields-along-a-path) names each `sent` edge on the way back to the sender. Each result then holds the sender, the amount, and how long after the account opened the payment arrived:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ after: 1h, amount: 15000, from: account:a }, { after: 3h, amount: 20000, from: account:b }, { after: 7h, amount: 12000, from: account:c }]"
+
+*/
+-- Setup from the example above
+CREATE account:new SET created_at = d'2026-03-02T08:00:00Z';
+CREATE account:a, account:b, account:c SET created_at = d'2024-01-01T00:00:00Z';
+RELATE account:a->sent->account:new SET amount = 15000, at = d'2026-03-02T09:00:00Z';
+RELATE account:b->sent->account:new SET amount = 20000, at = d'2026-03-02T11:00:00Z';
+RELATE account:c->sent->account:new SET amount = 12000, at = d'2026-03-02T15:00:00Z';
+RELATE account:a->sent->account:b SET amount = 300, at = d'2026-03-02T16:00:00Z';
+
+(account:new<-($s = sent)<-account.{
+	from: id,
+	amount: $s.amount,
+	after: $s.at - account:new.created_at
+}).sort();
+```
+
+```surql title="Output"
+[
+	{ after: 1h, amount: 15000, from: account:a },
+	{ after: 3h, amount: 20000, from: account:b },
+	{ after: 7h, amount: 12000, from: account:c }
+]
+```
+
+### Money that returns to its sender
+
+Money that passes through a few accounts and comes back to the first one forms a loop. A [recursive query](/docs/learn/data-models/graph/recursive-traversals) can collect every account that a chain of payments reaches, and an account that appears in its own result is part of a loop. In the example below, Ana, Ben and Cai pass money in a circle, while the payments from Dev to Eve to Fay go one way:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[account:ana, account:ben, account:cai]"
+
+*/
+-- Setup
+CREATE account:ana, account:ben, account:cai, account:dev, account:eve, account:fay;
+RELATE account:ana->sent->account:ben SET amount = 9000, at = d'2026-03-02T10:00:00Z';
+RELATE account:ben->sent->account:cai SET amount = 8500, at = d'2026-03-02T14:00:00Z';
+RELATE account:cai->sent->account:ana SET amount = 8000, at = d'2026-03-03T09:00:00Z';
+RELATE account:dev->sent->account:eve SET amount = 120, at = d'2026-03-01T12:00:00Z';
+RELATE account:eve->sent->account:fay SET amount = 60, at = d'2026-03-04T12:00:00Z';
+
+SELECT VALUE id FROM account WHERE id IN id.{1..4+collect}(->sent->account);
+```
+
+```surql title="Output"
+[account:ana, account:ben, account:cai]
+```
+
+The range `1..4` limits the search to loops of up to four payments. To see the route of one loop, `+shortest` finds the shortest path from an account back to itself:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[account:ben, account:cai, account:ana]"
+
+*/
+-- Setup from the example above
+CREATE account:ana, account:ben, account:cai, account:dev, account:eve, account:fay;
+RELATE account:ana->sent->account:ben SET amount = 9000, at = d'2026-03-02T10:00:00Z';
+RELATE account:ben->sent->account:cai SET amount = 8500, at = d'2026-03-02T14:00:00Z';
+RELATE account:cai->sent->account:ana SET amount = 8000, at = d'2026-03-03T09:00:00Z';
+RELATE account:dev->sent->account:eve SET amount = 120, at = d'2026-03-01T12:00:00Z';
+RELATE account:eve->sent->account:fay SET amount = 60, at = d'2026-03-04T12:00:00Z';
+
+account:ana.{..+shortest=account:ana}->sent->account;
+```
+
+```surql title="Output"
+[account:ben, account:cai, account:ana]
+```
+
+The blog post [Fraud detection with SurrealDB](https://surrealdb.com/blog/fraud-detection-with-surrealdb) adds events that refuse a payment as it is created, live queries that alert an analyst, and a scoring model called for each new payment.
+
+## See also
+
+- [Sample industry schemas](/docs/learn/schema-management/sample-industry-schemas) - these patterns applied in real-world schemas.
