@@ -1370,6 +1370,18 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/learn/data-models/graph/social-network-patterns",
+            destination:
+                "/docs/learn/data-models/graph/knowledge-graph-and-social-network-patterns#strength-of-a-relationship",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/graph/knowledge-graph-patterns",
+            destination:
+                "/docs/learn/data-models/graph/knowledge-graph-and-social-network-patterns",
+            statusCode: 301,
+        },
+        {
             source: "/learn/data-models/document/nested-objects-and-arrays",
             destination: "/docs/learn/data-models/document/overview#nested-objects-and-arrays",
             statusCode: 301,
