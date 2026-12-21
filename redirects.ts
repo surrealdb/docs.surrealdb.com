@@ -1382,6 +1382,16 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/learn/data-models/vector-search/vector-indexes",
+            destination: "/docs/learn/data-models/vector-search/choosing-and-tuning-vector-indexes",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/vector-search/embedding-pipelines",
+            destination: "/docs/learn/data-models/vector-search/overview#embeddings",
+            statusCode: 301,
+        },
+        {
             source: "/learn/data-models/full-text-search/analyzers-and-tokenizers",
             destination:
                 "/docs/learn/data-models/full-text-search/analyzers-tokenizers-and-indexes",
