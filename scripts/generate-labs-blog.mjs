@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { labSchema } from "../src/utils/schema.ts";
 
-const BLOG_API = "https://api.surrealdb.com/api/website/v1/blogs";
+const BLOG_API = "https://service-api.surrealdb.com/api/website/v1/blogs";
 const OUTPUT_FILE = "src/data/labs-blog.json";
 const AUTHORS_FILE = "src/data/labs-blog-authors.json";
 const CATEGORIES = ["tutorials", "engineering"];

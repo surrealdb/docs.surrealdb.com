@@ -5,15 +5,16 @@ import {
     Box,
     CheckboxIndicator,
     Group,
+    Image,
     Paper,
     Text,
     Title,
     UnstyledButton,
 } from "@mantine/core";
-import { Icon, iconArrowUpRight, iconSurreal, Spacer } from "@surrealdb/ui";
+import { CodeBlock, Icon, iconArrowUpRight, iconSurreal, Spacer } from "@surrealdb/ui";
 import { memo } from "react";
 import placeholderAvatar from "~/assets/img/labs-authors/placeholder.png";
-import { labAgeOpacity } from "~/utils/labs";
+import { labAgeOpacity, snippetLanguage } from "~/utils/labs";
 import classes from "./style.module.scss";
 
 const AUTHOR_AVATARS = import.meta.glob<string>("../../assets/img/labs-authors/*.{jpg,png}", {
@@ -39,6 +40,8 @@ export interface LabCardItem {
           };
     topics: string[];
     languages?: string[];
+    snippet?: string;
+    image?: string;
 }
 
 export interface LabCardProps {
@@ -77,10 +80,20 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
         <Paper
             className={classes.root}
             style={{ "--lab-age-opacity": labAgeOpacity(item.date) }}
-            radius={0}
             p="lg"
             data-selected={selected || undefined}
         >
+            {item.image && (
+                <Image
+                    src={item.image}
+                    alt=""
+                    loading="lazy"
+                    radius="sm"
+                    mb="xs"
+                    style={{ aspectRatio: "16 / 9" }}
+                />
+            )}
+
             <Group
                 gap="sm"
                 wrap="nowrap"
@@ -96,14 +109,7 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                     miw={0}
                     mih={22}
                 >
-                    {onSelect && (
-                        <CheckboxIndicator
-                            variant="surreal"
-                            className={classes.tick}
-                            checked={selected}
-                            color="var(--docs-accent)"
-                        />
-                    )}
+                    {onSelect && <CheckboxIndicator checked={selected} />}
                     {/* Same kicker treatment as the nav dropdowns' section
                         labels, so the format reads as an eyebrow rather
                         than competing with the title. */}
@@ -129,10 +135,9 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                                 // A solid tag in the product accent, not Mantine
                                 // violet: Lilac on the Database docs, with white
                                 // text as on every accent fill.
-                                color="var(--docs-accent)"
-                                c="var(--docs-accent-contrast)"
+                                color="var(--surreal-accent)"
+                                c="var(--surreal-accent-contrast)"
                                 size="md"
-                                radius={0}
                             >
                                 {topic}
                             </Badge>
@@ -163,6 +168,16 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                 >
                     {description}
                 </Text>
+            )}
+
+            {item.snippet && (
+                // The whole card is a link or a button, so the copy button is hidden.
+                <CodeBlock
+                    mt="xs"
+                    value={item.snippet}
+                    lang={snippetLanguage(item.languages)}
+                    copyCodeProps={{ display: "none" }}
+                />
             )}
 
             <Spacer />
@@ -205,7 +220,7 @@ export const LabCard = memo(function LabCard({ item, onSelect, selected = false 
                             fz="xs"
                             lh={1.3}
                             lineClamp={1}
-                            c="slate"
+                            c="dimmed"
                         >
                             {authorRole}
                         </Text>

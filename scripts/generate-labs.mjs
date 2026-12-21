@@ -94,6 +94,7 @@ try {
             author,
             topics: entry.topics ?? [],
             languages: entry.languages,
+            snippet: typeof entry.snippet === "string" ? entry.snippet.trimEnd() : entry.snippet,
         });
         if (!parsed.success) {
             throw new Error(

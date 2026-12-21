@@ -10,9 +10,11 @@ Most fields are stored: you write a value and it stays on the record until you c
 
 ## Compared to `VALUE` and normal storage
 
-* `VALUE` on a field sets what gets stored (often normalising input); it runs on write, not on every read in the same way a computed field does.
-* `COMPUTED` stores an expression, as opposed to set data.
+* `VALUE` sets the value that gets stored, often by normalising the input. It runs when a record is written, and a read returns the stored result.
+* `COMPUTED` takes an expression and evaluates it each time the field is read, and nothing is stored. Any expression works, from a traversal or a subquery to a literal such as `COMPUTED 8`, although a constant is better written as a `DEFAULT`.
 * You cannot mark `id` or nested paths (for example `meta.score`) as computed - only top-level field names.
+
+A `VALUE` clause also does not run during an import. An import starts with `OPTION IMPORT`, which turns off field processing, so each record is written exactly as the file gives it. An export already holds the value that `VALUE` produced when the record was first written, so a field such as `created ON user TYPE datetime VALUE time::now()` keeps its original time instead of the time of the import. The same option turns off type checks, so an import file written by hand that leaves out such a field is accepted, and the record has no `created` until it is next written. A computed field is not affected, because it is not stored and is evaluated again when the imported record is read. See [`surreal db import`](/docs/reference/cli/db/commands/import).
 
 For everything else about field definitions - types, `ASSERT`, `DEFAULT`, permissions - see [Fields and validation](/docs/learn/schema-management/tables-and-fields/fields-and-validation) and the [`DEFINE FIELD`](/docs/reference/query-language/statements/define/field) reference.
 
@@ -115,11 +117,66 @@ UPDATE person:ada SET name = "Augusta Ada King";
 SELECT title, author_name FROM book:one;
 ```
 
+## A record made of computed fields
+
+A record does not need to hold any stored fields apart from its `id`. A table whose fields are all computed gives a record that answers a question about the rest of the database, such as a summary for a dashboard:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "{ id: stats:current, latest_post: 'Second', posts: 2, users: 2 }"
+
+*/
+DEFINE TABLE stats SCHEMAFULL;
+DEFINE FIELD users ON stats COMPUTED count(SELECT * FROM user);
+DEFINE FIELD posts ON stats COMPUTED count(SELECT * FROM post);
+DEFINE FIELD latest_post ON stats COMPUTED
+    (SELECT VALUE title FROM post ORDER BY created_at DESC LIMIT 1)[0];
+
+CREATE stats:current;
+CREATE user:ada, user:bo;
+CREATE post:1 SET title = 'Hello', created_at = d'2026-01-01';
+CREATE post:2 SET title = 'Second', created_at = d'2026-02-01';
+
+SELECT * FROM ONLY stats:current;
+```
+
+```surql title="Output"
+{ id: stats:current, latest_post: 'Second', posts: 2, users: 2 }
+```
+
+Each read of `stats:current` runs the three subqueries again, so the record is always current, and an application reads one record instead of sending three queries. The subqueries read every record of `user` and `post` each time, so on a large table use a [table view](/docs/reference/query-language/statements/define/table#pre-computed-table-views) instead, which keeps a count up to date as records are written.
+
 ## When to use computed fields
 
 Use them when:
 
-* The result is cheap enough to evaluate on read and you want zero staleness.
+* The result is fast enough to evaluate on every read and you want zero staleness. For a computed field that follows graph edges or record references, [`INLINE EDGES` and `INLINE REFERENCES`](/docs/reference/query-language/statements/define/table#using-inline-edges-and-inline-references-to-cache-adjacency) on the table keep a cache of each record's edges and references, so the traversal costs less on each read.
 * The logic is purely relative to the record and its graph.
 
 Computed fields may not always be the best option. They should not be used when:
@@ -129,6 +186,4 @@ Computed fields may not always be the best option. They should not be used when:
 
 ## See also
 
-* [Closures](/docs/learn/schema-management/computed-data/closures) - small anonymous functions in expressions.
-* [Record links](/docs/reference/query-language/language-primitives/record-links) - storing and traversing record IDs.
-* [Reactive patterns](/docs/learn/schema-management/events-and-triggers/reactive-patterns) - when updates should flow from writes instead of reads.
+* [Automatic behaviour](/docs/learn/schema-management/events-and-triggers/automatic-behaviour) - when updates should flow from writes instead of reads.

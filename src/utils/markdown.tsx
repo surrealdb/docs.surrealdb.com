@@ -6,7 +6,6 @@ import {
     mergeMarkdownComponents,
     parseMarkdownTree,
 } from "@surrealdb/ui";
-import { AgentBanner } from "~/components/AgentBanner";
 import { AgentPicker } from "~/components/AgentPicker";
 import { AgentPrompt } from "~/components/AgentPrompt";
 import { Boxes } from "~/components/Boxes";
@@ -14,6 +13,16 @@ import { CodeSetup } from "~/components/CodeSetup";
 import { CodeWithOutput } from "~/components/CodeWithOutput";
 import { DemoEmbed } from "~/components/DemoEmbed";
 import { Details } from "~/components/Details";
+import {
+    AgentCard,
+    AgentTiles,
+    HomeHero,
+    HomeRow,
+    HomeSection,
+    HomeTile,
+    HomeTiles,
+    SdkTiles,
+} from "~/components/DocsHome";
 import { Edition } from "~/components/Edition";
 import { FolderCards } from "~/components/FolderCards";
 import { IconBox } from "~/components/IconBox";
@@ -342,12 +351,20 @@ export function resolveImageDescriptor(node: MediaDescriptor): MediaDescriptor {
 
 export function registerMarkdownComponents(): MarkdownComponents {
     return mergeMarkdownComponents({
-        AgentBanner: { component: AgentBanner, block: true },
+        // The docs home: its hero, its rows, and what goes in them.
+        HomeHero: { component: HomeHero, block: true },
+        HomeRow: { component: HomeRow, block: true, preserveNewlines: false },
+        HomeTiles: { component: HomeTiles, block: true, preserveNewlines: false },
+        HomeTile: { component: HomeTile, block: true },
+        HomeSection: { component: HomeSection, block: true },
+        SdkTiles: { component: SdkTiles, block: true },
+        AgentTiles: { component: AgentTiles, block: true },
         AgentPicker: { component: AgentPicker, block: true },
         QueryMethods: { component: QueryMethods, block: true },
         StatementPicker: { component: StatementPicker, block: true },
         SdkCards: { component: SdkCards, block: true },
         AgentPrompt: { component: AgentPrompt, block: true },
+        AgentCard: { component: AgentCard, block: true },
         IconBox: { component: IconBox, block: true },
         Boxes: { component: Boxes, block: true, preserveNewlines: false },
         SectionCards: { component: SectionCards, block: true, preserveNewlines: false },

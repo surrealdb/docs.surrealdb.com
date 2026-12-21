@@ -11,7 +11,7 @@ import {
     brandVSCode,
     brandZedDark,
     brandZedLight,
-    pictoWindsurfSolid,
+    pictoWindsurf,
 } from "@surrealdb/ui";
 import classes from "./style.module.scss";
 
@@ -37,7 +37,7 @@ const AGENT_BRANDS: Record<string, string | ThemedMark> = {
     "github-copilot": { light: brandGithubDark, dark: brandGithubLight },
     vscode: brandVSCode,
     // The kit publishes no Windsurf brand mark, so this one stays on its picto.
-    windsurf: pictoWindsurfSolid,
+    windsurf: pictoWindsurf,
     zed: { light: brandZedDark, dark: brandZedLight },
 };
 

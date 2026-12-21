@@ -1,0 +1,313 @@
+---
+position: 2
+title: File storage patterns
+description: "Patterns for files in SurrealDB: link records to files with the file<bucket> type, read file metadata in a computed field, delete a file with its record, keep temporary data in a memory bucket, and set bucket permissions."
+---
+
+# File storage patterns
+
+The examples on this page build on the methods in [Working with files](/docs/learn/schema-management/files/working-with-files) and show how files fit into a schema: linking a record to a file, cleaning up files, keeping temporary data in a bucket, and controlling who can use a bucket. Every example uses a memory bucket, so it runs on any server without further setup.
+
+## Link a record to a file
+
+A field can hold a file pointer. The type `file<covers>` accepts only pointers into the `covers` bucket, so a record cannot link to a file in a bucket that the application did not intend:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = true
+
+*/
+DEFINE BUCKET covers BACKEND "memory";
+DEFINE BUCKET drafts BACKEND "memory";
+
+DEFINE TABLE book SCHEMAFULL;
+DEFINE FIELD title ON book TYPE string;
+DEFINE FIELD cover ON book TYPE option<file<covers>>;
+
+CREATE book:dune SET title = "Dune", cover = f"covers:/dune.png";
+CREATE book:emma SET title = "Emma", cover = f"drafts:/emma.png";
+```
+
+```surql title="Error output"
+"Couldn't coerce value for field `cover` of `book:emma`: Expected `none | file<covers>` but found `f\"drafts:/emma.png\"`"
+```
+
+A file pointer only names a key, so storing one does not check that a file exists at that key. Call `.exists()` on the field when that matters.
+
+## Read file metadata in a computed field
+
+A [computed field](/docs/learn/schema-management/computed-data/computed-fields) can call a method on the file a record links to. Here `cover_size` reads the size of the cover each time the record is read. The `.?` operator stops the path when a book has no cover, so `cover_size` is `NONE` instead of an error:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{ cover_size: 18, title: 'Dune' },
+	{ cover_size: NONE, title: 'Emma' }
+]'''
+
+*/
+DEFINE BUCKET covers BACKEND "memory";
+
+DEFINE TABLE book SCHEMAFULL;
+DEFINE FIELD title ON book TYPE string;
+DEFINE FIELD cover ON book TYPE option<file<covers>>;
+DEFINE FIELD cover_size ON book COMPUTED cover.?.head().size;
+
+f"covers:/dune.png".put("PNG bytes for Dune");
+CREATE book:dune SET title = "Dune", cover = f"covers:/dune.png";
+CREATE book:emma SET title = "Emma";
+
+SELECT title, cover_size FROM book;
+```
+
+```surql title="Output"
+[
+	{ cover_size: 18, title: 'Dune' },
+	{ cover_size: NONE, title: 'Emma' }
+]
+```
+
+## Delete a file with its record
+
+Deleting a record does not delete the file it links to. An [event](/docs/learn/schema-management/events-and-triggers/defining-events) can do that, so a bucket does not fill up with files that no record uses:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[]"
+
+*/
+DEFINE BUCKET covers BACKEND "memory";
+
+DEFINE TABLE book SCHEMAFULL;
+DEFINE FIELD title ON book TYPE string;
+DEFINE FIELD cover ON book TYPE option<file<covers>>;
+DEFINE EVENT remove_cover ON book
+    WHEN $event = "DELETE" AND $before.cover != NONE
+    THEN $before.cover.delete();
+
+f"covers:/dune.png".put("PNG bytes for Dune");
+CREATE book:dune SET title = "Dune", cover = f"covers:/dune.png";
+
+DELETE book:dune;
+file::list("covers");
+```
+
+```surql title="Output"
+[]
+```
+
+## Keep temporary data in a memory bucket
+
+A memory bucket can also hold data that does not need to last, on a server that keeps its records on disk. A shopping cart during a single session is one example. The functions below encode a cart as bytes with [`encoding::cbor::encode`](/docs/reference/query-language/functions/database-functions/encoding#encodingcborencode), store it under the user's key, and decode it back into an object when it is read:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "{ items: ['shirt1'] }"
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "{ items: ['shirt1', 'deck_of_cards'] }"
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "false"
+
+*/
+DEFINE BUCKET shopping_carts BACKEND "memory";
+
+DEFINE FUNCTION fn::save_cart($user: string, $cart: object) {
+    type::file("shopping_carts", $user).put(encoding::cbor::encode($cart));
+};
+
+DEFINE FUNCTION fn::get_cart($user: string) -> object {
+    encoding::cbor::decode(type::file("shopping_carts", $user).get())
+};
+
+DEFINE FUNCTION fn::delete_cart($user: string) {
+    type::file("shopping_carts", $user).delete();
+};
+
+fn::save_cart("user_24567", { items: ["shirt1"] });
+fn::get_cart("user_24567");
+//- { items: ['shirt1'] }
+
+-- The user adds an item, and the cart is saved over the old one
+fn::save_cart("user_24567", { items: ["shirt1", "deck_of_cards"] });
+fn::get_cart("user_24567");
+//- { items: ['shirt1', 'deck_of_cards'] }
+
+-- The session is over, so the cart is deleted
+fn::delete_cart("user_24567");
+type::file("shopping_carts", "user_24567").exists();
+//- false
+```
+
+## Set permissions on a bucket
+
+A bucket's permissions are `FULL` unless the definition says otherwise:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+{
+	accesses: {},
+	analyzers: {},
+	apis: {},
+	buckets: {
+		my_bucket: "DEFINE BUCKET my_bucket BACKEND 'memory' PERMISSIONS FULL"
+	},
+	compatibility: 4,
+	configs: {},
+	extensions: {},
+	functions: {},
+	models: {},
+	params: {},
+	sequences: {},
+	tables: {},
+	types: {},
+	users: {}
+}'''
+
+*/
+DEFINE BUCKET my_bucket BACKEND "memory";
+INFO FOR DB;
+```
+
+```surql title="Output"
+{
+	accesses: {},
+	analyzers: {},
+	apis: {},
+	buckets: {
+		my_bucket: "DEFINE BUCKET my_bucket BACKEND 'memory' PERMISSIONS FULL"
+	},
+	compatibility: 4,
+	configs: {},
+	extensions: {},
+	functions: {},
+	models: {},
+	params: {},
+	sequences: {},
+	tables: {},
+	types: {},
+	users: {}
+}
+```
+
+A `PERMISSIONS` clause controls who can use the files in a bucket. Three parameters are available in the clause:
+
+- `$action`: the action to be executed (`put`, `get`, `head`, `delete`, `copy`, `rename`, `exists`, `list`, `presign_get`, `presign_put`)
+- `$file`: the [file pointer](/docs/reference/query-language/language-primitives/data-types/files) of the file to be accessed
+- `$target`: the target file pointer in a copy or rename
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE BUCKET admin_bucket BACKEND "memory"
+    PERMISSIONS WHERE $auth.admin = true;
+```
+
+The [`DEFINE BUCKET` reference](/docs/reference/query-language/statements/define/bucket) describes the clause in full.

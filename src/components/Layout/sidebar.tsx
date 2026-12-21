@@ -10,7 +10,7 @@ import {
     Text,
 } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
-import { Icon, iconChevronDown } from "@surrealdb/ui";
+import { Eyebrow, Icon, iconChevronDown } from "@surrealdb/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { usePageContext } from "vike-react/usePageContext";
 import {
@@ -19,44 +19,31 @@ import {
     type NavLink as NavLinkItem,
     type NavSection,
 } from "~/utils/navigation";
-import { ProductSwitcherSegmented } from "./product-switcher";
-import { getProductFromPath } from "./products";
+import { useReadHash } from "~/utils/reading";
+import { RailHeading, RailModel, RailOverview } from "./rail";
 import classes from "./style.module.scss";
 
 /**
- * Left inset shared by every sidebar block. The nav links add their own 8px
- * on top, so the label sits just inside the blocks above it rather than
- * flush with them.
+ * Left inset of the rail's blocks. The rail pads its own edge, so the blocks
+ * inside it need none of their own.
  */
-export const SIDEBAR_INSET = 24;
+export const SIDEBAR_INSET = 0;
 
 export interface SidebarPaneProps extends BoxProps {
     children: React.ReactNode;
-    /** Stays above the scrolling listing, so it is in view wherever the listing is scrolled to. */
-    header?: React.ReactNode;
 }
 
 /**
- * Scrollable column for a shell rail. The listing is the one scroll container,
- * and anything given as the `header` stays pinned above it. Shared by the docs
- * tree and the labs filter rail so both panes scroll and fade identically.
+ * A rail's middle, shared by the docs tree and the labs filters so both set
+ * their blocks the same way, in the rail and in the menu drawer alike.
  */
-export function SidebarPane({ children, header, ...props }: SidebarPaneProps) {
+export function SidebarPane({ children, ...props }: SidebarPaneProps) {
     return (
         <Stack
-            pb="sm"
-            gap={0}
+            gap="xl"
             {...props}
         >
-            {header}
-            <Stack
-                gap={0}
-                flex={1}
-                className={classes.sidebarScroll}
-                data-sidebar-scroll
-            >
-                {children}
-            </Stack>
+            {children}
         </Stack>
     );
 }
@@ -113,24 +100,26 @@ export function SidebarSectionHeading({
         <Group
             align="center"
             gap="sm"
-            mt={compact ? 0 : "lg"}
-            mb={compact ? 4 : "sm"}
-            px="sm"
+            mt={compact ? 0 : "md"}
+            mb={compact ? 2 : "xs"}
+            px={14}
+            py={compact ? 7 : 0}
             wrap="nowrap"
         >
             {eyebrow ? (
-                <Text
+                <Eyebrow
                     component="h3"
-                    className={classes.navSectionLabel}
                     flex={1}
+                    m={0}
                 >
                     {label}
-                </Text>
+                </Eyebrow>
             ) : (
                 <Text
                     component="h3"
-                    fz={small ? 14 : 16}
-                    fw={500}
+                    fz="sm"
+                    fw={small ? 400 : 500}
+                    c="var(--surreal-text-primary)"
                     flex={1}
                 >
                     {label}
@@ -138,6 +127,29 @@ export function SidebarSectionHeading({
             )}
             {trailing}
         </Group>
+    );
+}
+
+/**
+ * A dot on a link to a page that changed since the reader read it. Pages the
+ * reader has not read get none, so the dots stay rare enough to notice.
+ */
+function UpdatedDot({ link }: { link: NavLinkItem }) {
+    const readAt = useReadHash(link.path);
+
+    if (!link.hash || !readAt || readAt === link.hash) return null;
+
+    return (
+        <Box
+            component="span"
+            role="img"
+            aria-label="Updated since you read it"
+            title="Updated since you read it"
+            w={6}
+            h={6}
+            bg="orange"
+            bdrs="50%"
+        />
     );
 }
 
@@ -192,9 +204,9 @@ function SidebarNavBranch({
                     className={classes.sidebarNavLink}
                     label={link.title}
                     href={docsHref(link.path)}
+                    rightSection={<UpdatedDot link={link} />}
                     aria-current={active ? "page" : undefined}
                     active={active}
-                    py="xs"
                     flex={1}
                 />
                 <ActionIcon
@@ -252,9 +264,9 @@ function SidebarNavLink({ link }: { link: NavLinkItem }) {
             className={classes.sidebarNavLink}
             label={link.title}
             href={docsHref(link.path)}
+            rightSection={<UpdatedDot link={link} />}
             aria-current={active ? "page" : undefined}
             active={active}
-            py="xs"
         />
     );
 }
@@ -272,6 +284,7 @@ export function SidebarSection({ section }: { section: NavSection }) {
             <SidebarSectionHeading
                 href={target ? docsHref(target.path) : undefined}
                 active={landing ? normalize(urlPathname) === normalize(landing.path) : false}
+                trailing={landing && <UpdatedDot link={landing} />}
             >
                 {section.title}
             </SidebarSectionHeading>
@@ -324,6 +337,8 @@ interface SidebarDisclosureProps {
     start?: boolean;
     /** Sets it as a part of a group, with a smaller heading and no rail. */
     small?: boolean;
+    /** The page the heading is, when it has no row of its own, for its updated dot. */
+    landing?: NavLinkItem;
     children: React.ReactNode;
 }
 
@@ -341,6 +356,7 @@ function SidebarDisclosure({
     current,
     start = false,
     small = false,
+    landing,
     children,
 }: SidebarDisclosureProps) {
     const [opened, setOpened] = useState(current || start);
@@ -376,22 +392,25 @@ function SidebarDisclosure({
                 href={href}
                 active={active}
                 trailing={
-                    <ActionIcon
-                        variant="transparent"
-                        className={classes.sidebarToggle}
-                        size="sm"
-                        onClick={toggle}
-                        aria-expanded={opened}
-                        aria-controls={bodyId}
-                        aria-label={`${opened ? "Close" : "Open"} ${title}`}
-                    >
-                        <Icon
-                            path={iconChevronDown}
+                    <>
+                        {landing && <UpdatedDot link={landing} />}
+                        <ActionIcon
+                            variant="transparent"
+                            className={classes.sidebarToggle}
                             size="sm"
-                            className={classes.sidebarChevron}
-                            data-open={opened || undefined}
-                        />
-                    </ActionIcon>
+                            onClick={toggle}
+                            aria-expanded={opened}
+                            aria-controls={bodyId}
+                            aria-label={`${opened ? "Close" : "Open"} ${title}`}
+                        >
+                            <Icon
+                                path={iconChevronDown}
+                                size="sm"
+                                className={classes.sidebarChevron}
+                                data-open={opened || undefined}
+                            />
+                        </ActionIcon>
+                    </>
                 }
             >
                 {title}
@@ -423,10 +442,13 @@ function SidebarLeaf({
     title,
     path,
     small = false,
+    landing,
 }: {
     title: string;
     path: string;
     small?: boolean;
+    /** The page the row is, for its updated dot. */
+    landing?: NavLinkItem;
 }) {
     const { urlPathname } = usePageContext();
 
@@ -436,6 +458,7 @@ function SidebarLeaf({
             small={small}
             href={docsHref(path)}
             active={normalize(urlPathname) === normalize(path)}
+            trailing={landing && <UpdatedDot link={landing} />}
         >
             {title}
         </SidebarSectionHeading>
@@ -459,6 +482,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
             <SidebarLeaf
                 title={group.title}
                 path={group.landing?.path ?? group.path}
+                landing={group.landing}
             />
         );
     }
@@ -472,6 +496,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
             }
             current={groupContains(group, urlPathname)}
             start={start}
+            landing={group.landing}
         >
             {group.links.map((link) => (
                 <SidebarNavLink
@@ -492,6 +517,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
                             small
                             title={section.title}
                             path={section.landing.path}
+                            landing={section.landing}
                         />
                     );
                 }
@@ -509,6 +535,7 @@ function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boole
                         }
                         current={sectionContains(section, urlPathname)}
                         start={index === startPart && section.links.length <= START_OPEN_MAX_ROWS}
+                        landing={section.landing}
                     >
                         {section.links.map((link) => (
                             <SidebarNavLink
@@ -556,63 +583,49 @@ export interface SidebarProps extends BoxProps {
     versionSelector?: React.ReactNode;
 }
 
+/**
+ * The rail's middle on a documentation page: the model switch, the sections of
+ * the product's docs and the topics of the current section.
+ */
 export function Sidebar({ navigation, groups, versionSelector, ...props }: SidebarProps) {
     const { urlPathname } = usePageContext();
-    const product = getProductFromPath(urlPathname);
     const nav = useRevealCurrentPage(urlPathname);
     // With no group holding the current page, as on a hub page, the first group
     // is the place to start.
     const startGroup = groups?.some((group) => groupContains(group, urlPathname)) ? -1 : 0;
 
     return (
-        <SidebarPane
-            {...props}
-            header={
-                <>
-                    {/* The product switch and the version menu are controls, not
-                        navigation within this product's docs, so they stay above
-                        the listing. */}
-                    <Box
-                        px={SIDEBAR_INSET}
-                        mb="md"
-                    >
-                        <ProductSwitcherSegmented current={product} />
-                    </Box>
-                    {versionSelector && (
-                        <Box
-                            px={SIDEBAR_INSET}
-                            mt="sm"
-                            mb="md"
-                        >
-                            {versionSelector}
-                        </Box>
-                    )}
-                </>
-            }
-        >
-            <Stack
-                gap={groups ? 2 : "lg"}
+        <SidebarPane {...props}>
+            <RailModel />
+            {versionSelector}
+            <RailOverview />
+            <Box
                 component="nav"
+                aria-label="Topics"
                 ref={nav}
-                px={SIDEBAR_INSET}
+                className={classes.railTopics}
             >
-                {groups
-                    ? groups.map((group, index) => (
-                          <SidebarGroup
-                              key={group.path}
-                              group={group}
-                              start={
-                                  index === startGroup && groupRows(group) <= START_OPEN_MAX_ROWS
-                              }
-                          />
-                      ))
-                    : navigation.map((section) => (
-                          <SidebarSection
-                              key={section.title}
-                              section={section}
-                          />
-                      ))}
-            </Stack>
+                <RailHeading>Topics</RailHeading>
+                <Stack gap={groups ? 2 : "lg"}>
+                    {groups
+                        ? groups.map((group, index) => (
+                              <SidebarGroup
+                                  key={group.path}
+                                  group={group}
+                                  start={
+                                      index === startGroup &&
+                                      groupRows(group) <= START_OPEN_MAX_ROWS
+                                  }
+                              />
+                          ))
+                        : navigation.map((section) => (
+                              <SidebarSection
+                                  key={section.title}
+                                  section={section}
+                              />
+                          ))}
+                </Stack>
+            </Box>
         </SidebarPane>
     );
 }
