@@ -40,6 +40,7 @@ export const COUNTERPART_PAGES: CounterpartPair[] = [
     { surrealdb: "/reference/python", "agent-memory": "/agent-memory/reference/sdk-python" },
     { surrealdb: "/reference/kotlin", "agent-memory": "/agent-memory/reference/sdk-kotlin" },
     { surrealdb: "/reference/swift", "agent-memory": "/agent-memory/reference/sdk-swift" },
+    { surrealdb: "/reference/dotnet", "agent-memory": "/agent-memory/reference/sdk-dotnet" },
 
     { surrealdb: "/reference/cli", "agent-memory": "/agent-memory/reference/cli" },
     { surrealdb: "/operate/instances", "agent-memory": "/agent-memory/operate/cloud" },
