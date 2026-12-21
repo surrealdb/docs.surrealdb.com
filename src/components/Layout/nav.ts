@@ -595,6 +595,11 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
                         href: "/docs/agent-memory/reference/sdk-swift",
                         description: "Swift SDK reference.",
                     },
+                    {
+                        label: ".NET",
+                        href: "/docs/agent-memory/reference/sdk-dotnet",
+                        description: ".NET SDK reference.",
+                    },
                 ],
             },
             {
