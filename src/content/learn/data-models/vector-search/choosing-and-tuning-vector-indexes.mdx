@@ -1,0 +1,232 @@
+---
+position: 3
+title: Choosing and tuning vector indexes
+description: "Choose brute force, HNSW, or DISKANN vector indexes, tune DIMENSION and distance metrics, and use the query cheat sheet with vector::distance::knn()."
+---
+
+# Choosing and tuning vector indexes
+
+The [similarity search](/docs/learn/data-models/vector-search/similarity-search) page uses an HNSW index with its default settings. This page compares the ways SurrealDB can find the nearest vectors, from brute force with no index to the HNSW and DISKANN indexes, and the settings that tune each index.
+
+The simplest way to search through your vector embeddings is the [brute force approach](/docs/reference/query-language/statements/define/indexes#brute-force-method).
+
+Brute force search compares a query vector against all vectors in the dataset to find the closest match. As this is a brute-force approach, you do not create an index for this approach.
+
+The brute force approach for finding the nearest neighbour is generally preferred in the following use cases:
+
+- Small datasets / limited query vectors: For applications with small datasets, the overhead of building and maintaining an index might outweigh its benefits. In such cases, the brute force approach is optimal.
+- Guaranteed accuracy: Since the brute force method compares the query vector against every vector in the dataset, it guarantees finding the exact nearest vectors based on the chosen distance metric (like Euclidean, Manhattan, etc.).
+- Benchmarking models: The brute force approach can be used as a reference to help benchmark the performance of other approximate alternatives like HNSW or DISKANN.
+
+While brute force can give you exact results, it's computationally expensive for large datasets.
+
+In most cases, you do not need a 100% exact match, and you can give it up for faster, high-dimensional searches to find the approximate nearest neighbour to a query vector.
+
+Vector indexes provide this kind of approximate search.
+
+## HNSW and DISKANN
+
+SurrealDB offers two **approximate** graph indexes for k-nearest-neighbour search:
+
+| Index | Best for | Storage |
+| --- | --- | --- |
+| [HNSW](https://en.wikipedia.org/wiki/Hierarchical_navigable_small_world) ([`DEFINE INDEX … HNSW`](/docs/reference/query-language/statements/define/indexes#hnsw-hierarchical-navigable-small-world)) | Low-latency ANN when the graph fits comfortably in memory with headroom for the bounded vector cache | In-memory hot graph + persistence |
+| [DISKANN](https://arxiv.org/abs/1907.01668) ([`DEFINE INDEX … DISKANN`](/docs/reference/query-language/statements/define/indexes#diskann-disk-based-approximate-nearest-neighbours)) | Very large corpora where RAM cannot hold the full graph - full-precision vectors and graph stay in the key-value store and are paged through a bounded cache | Key-value-backed graph + bounded in-memory cache (64-bit platforms and WebAssembly builds) |
+
+Both are [proximity graph](/docs/reference/query-language/statements/define/indexes#hnsw-hierarchical-navigable-small-world)-style indexes. Queries use the same [`<|K, …|>` KNN operator shapes](/docs/reference/query-language/language-primitives/operators#knn); the optimiser picks the index when distances and types line up.
+
+## Vector search cheat sheet
+
+- **HNSW** - efficient in-memory approximation for high dimensions or large in-RAM datasets.
+- **DISKANN** - disk-oriented approximation for embeddings that exceed practical memory for a pure HNSW graph.
+- **Brute force** - when you do not define an index, when you want exact nearest neighbours, or when you pass an explicit distance function to the query that does not route to your index.
+
+### HNSW index
+
+| Parameter     | Default   | Options                 | Description   |
+| ------------- | --------- | ----------------------- | ------------- |
+| DIMENSION     |           |                         | Size of the vector
+| DIST          | EUCLIDEAN | EUCLIDEAN, COSINE, MANHATTAN | Distance function
+| TYPE          | F32       | F64, F32, I64, I32, I16 | Vector type
+| EFC           | 150       |                         | EF construction
+| M             | 12        |                         | Max connections per element
+| M0            | 24        |                         | Max connections in the lowest layer
+| LM            | 0.40242960438184466f |              | Multiplier for level generation. This value is automatically calculated with a value considered as optimal.
+| EXTEND_CANDIDATES | off   |                         | Also consider the neighbours of each candidate when choosing links
+| KEEP_PRUNED_CONNECTIONS | off |                       | Fill unused links with discarded candidates
+
+An HNSW index stores its graph in layers. Every vector is in layer 0, and each higher layer holds a smaller sample of the layer below, with links that span longer distances. `M` limits the links per node in the upper layers and `M0` in layer 0. A search enters at the top, walks towards the query in each layer and drops to the next, then keeps the `EF` nearest nodes it finds in layer 0 and returns the `K` nearest of them:
+
+<img src="~/assets/img/diagrams/light/hnsw-layers-light.webp" darkSrc="~/assets/img/diagrams/hnsw-layers.webp" alt="Three panels for the layers of a small HNSW graph. Layer 2 has three nodes; the search starts at the entry point and moves one step towards the query. Layer 1 has eight nodes; the search continues from where layer 2 ended and moves one step closer. Layer 0 holds every node with more links; the search walks to the nodes nearest the query, keeps the six nearest it finds as EF, and returns the two nearest as K." />
+
+Examples:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- User statement:
+DEFINE INDEX hnsw_idx ON pts FIELDS point HNSW DIMENSION 4;
+-- Defaults to:
+DEFINE INDEX OVERWRITE hnsw_idx ON pts FIELDS point HNSW DIMENSION 4
+    DIST EUCLIDEAN
+    TYPE F32
+    EFC 150
+    M 12
+    M0 24
+    LM 0.40242960438184466f;
+-- Users are strongly suggested not to set an LM value, as
+-- it is computed based on other parameters. Only users
+-- completely versed in the field should manually set it
+```
+
+### DISKANN index
+
+| Parameter  | Default   | Options | Description |
+| ---------- | --------- | ------- | ----------- |
+| DIMENSION  |           |         | Vector dimension |
+| DIST       | EUCLIDEAN | EUCLIDEAN, COSINE, INNER_PRODUCT, COSINE_NORMALIZED | Distance (narrower set than HNSW) |
+| TYPE       | F32       | F32, F16, I8, U8 | Element encoding (`COSINE_NORMALIZED` requires `F32` or `F16`) |
+| DEGREE     | 64        | > 0     | Target maximum graph degree |
+| L_BUILD    | 100       | > 0     | Construction search-list size |
+| ALPHA      | 1.2       |         | DiskANN pruning parameter |
+| HASHED_VECTOR | off    |         | Optional hash-stabilised vector keys |
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE INDEX diskann_idx
+  ON pts FIELDS point DISKANN DIMENSION 4 DIST COSINE TYPE F32;
+```
+
+DISKANN keeps its graph and full-precision vectors in the key-value store and answers queries through a bounded in-memory cache, so resident memory is bounded by the cache rather than by the dataset. Each vector is stored at the chosen `TYPE`, and a search first compares a compact code of each vector: an 8-bit code for `F32` and `F16` vectors, or a sign-bit code with [`QUANTIZER BINARY`](/docs/reference/query-language/statements/define/indexes#binary-quantisation). The cache is shared across all DISKANN indexes. It defaults to one eighth of the available memory, with a floor of 256 MiB. You can cap it with [`SURREAL_DISKANN_CACHE_SIZE`](/docs/reference/server/environment-variables#cache-config).
+
+DISKANN is available on 64-bit platforms and in WebAssembly builds, including the [Wasm engine](/docs/reference/javascript/engines/wasm) in a browser. Other 32-bit platforms, such as 32-bit x86 and 32-bit Arm, use HNSW instead. See [`DEFINE INDEX` → DISKANN](/docs/reference/query-language/statements/define/indexes#diskann-disk-based-approximate-nearest-neighbours) for the full memory model.
+
+### Querying
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE INDEX hnsw_idx ON pts FIELDS point HNSW DIMENSION 4;
+
+LET $vector = [2,3,4,5];
+SELECT
+    id,
+    vector::distance::knn() as dist  -- distance from $vector
+                                     -- knn reuses the value computed during
+                                     -- the query, in this case the euclidean
+                                     -- distance
+FROM pts
+WHERE point
+    <|2,40|>  -- return the 2 nearest, searching 40 candidates, using the
+              -- distance function defined in the index: euclidean
+    $vector;
+```
+
+With a DISKANN index defined on `point`, the same `<|K, EF|>` approximate form applies; the second number bounds the dynamic candidate list for search (see the [KNN operator](/docs/reference/query-language/language-primitives/operators#knn)).
+
+| Functions                                 |     |
+| ------------------------------------------------ | --- |
+| `vector::distance::knn()`                        | reuses the value computed during the query
+| `vector::distance::chebyshev(point, $vec)`    |
+| `vector::distance::cosine(point, $vec)`       | `1 - vector::similarity::cosine(point, $vec)`
+| `vector::distance::euclidean(point, $vec)`    |
+| `vector::distance::hamming(point, $vec)`      |
+| `vector::distance::manhattan(point, $vec)`    |
+| `vector::distance::minkowski(point, $vec, 3)` | third argument is 𝑝
+| `vector::distance::mahalanobis(point, $vec, $cov)` | third argument is the covariance matrix, not an index distance
+| `vector::similarity::cosine(point, $vec)`     |
+| `vector::similarity::jaccard(point, $vec)`    |
+| `vector::similarity::pearson(point, $vec)`    |
+| `vector::similarity::spearman(point, $vec)`   |
+
+**WHERE statement**
+
+<table>
+    <thead>
+        <tr>
+            <th scope="col">Query</th>
+            <th scope="col">HNSW index</th>
+            <th scope="col">DISKANN index</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td scope="row" data-label="Query"><code>&lt;|2, EUCLIDEAN|></code></td>
+            <td scope="row" data-label="HNSW index">brute force method</td>
+            <td scope="row" data-label="DISKANN index">brute force method</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Query"><code>&lt;|2, COSINE|></code></td>
+            <td scope="row" data-label="HNSW index">brute force method</td>
+            <td scope="row" data-label="DISKANN index">brute force method</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Query"><code>&lt;|2, MANHATTAN|></code></td>
+            <td scope="row" data-label="HNSW index">brute force method</td>
+            <td scope="row" data-label="DISKANN index">brute force method</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Query"><code>&lt;|2, MINKOWSKI, 3|></code></td>
+            <td scope="row" data-label="HNSW index">brute force method, where the third value is 𝑝</td>
+            <td scope="row" data-label="DISKANN index">brute force method, where the third value is 𝑝</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Query"><code>&lt;|2, CHEBYSHEV|></code></td>
+            <td scope="row" data-label="HNSW index">brute force method</td>
+            <td scope="row" data-label="DISKANN index">brute force method</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Query"><code>&lt;|2, HAMMING|></code></td>
+            <td scope="row" data-label="HNSW index">brute force method</td>
+            <td scope="row" data-label="DISKANN index">brute force method</td>
+        </tr>
+        <tr>
+            <td scope="row" data-label="Query"><code>&lt;|2, 10|></code></td>
+            <td scope="row" data-label="HNSW index">uses the index and its distance function, where the second value is the effort</td>
+            <td scope="row" data-label="DISKANN index">uses the index and its distance function, where the second value bounds the candidate list</td>
+        </tr>
+    </tbody>
+</table>
+
+The effort is the second number in `<|K, N|>`. For HNSW and DISKANN, it tells the engine how far to search along the graph. Both algorithms are approximate and may miss some vectors. A query with only `K`, as in `<|2|>`, is refused: give it an effort or a distance. The effort form needs an HNSW or DISKANN index on the field. A query that uses it on a field with no such index fails with an error.
+
+**ORDER BY statement**
+
+An HNSW or DISKANN index also answers `ORDER BY vector::distance::<metric>(point, $vec) LIMIT K` when the function matches the distance the index was defined with, so `ORDER BY vector::distance::euclidean(point, $vec) LIMIT 2` uses the `hnsw_idx` index above. The search width is the larger of `K` and the index's `EFC` for HNSW or `L_BUILD` for DISKANN. See [ordering by distance](/docs/learn/data-models/vector-search/similarity-search#ordering-by-distance) for the conditions.
+
+### Distance under JACCARD and PEARSON
+
+A KNN query on an index defined with `DIST JACCARD` or `DIST PEARSON` ranks records by the distance `1 - similarity`, so the nearest vector comes first.
+
+Rebuilding an HNSW or DISKANN index also makes KNN queries with a selective filter faster, as the rebuilt index lets those queries score candidates from the index. The upgrade page lists which indexes to rebuild and when: see [upgrading from 3.3 to 4.0](/docs/operate/upgrading/3x-to-4x).
+
+### Notes
+
+- Verify index utilisation in queries using the [`EXPLAIN FULL` clause](/docs/reference/query-language/statements/select#the-explain-clause). E.g: `SELECT id FROM pts WHERE point <|10,40|> [2,3,4,5] EXPLAIN FULL;`
+- 𝑝 values: (more about 𝑝 in [Minkowski distance](https://en.wikipedia.org/wiki/Minkowski_distance))
+  - 2<sup>0</sup> = 1 → manhattan/diamond ◇
+  - 2<sup>1</sup> = 2 → euclidean/circle ○
+  - 2<sup>2</sup> = 4 → squircle ▢
+  - 2<sup>∞</sup> = ∞ → square □

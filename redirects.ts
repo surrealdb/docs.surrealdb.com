@@ -115,8 +115,16 @@ function legacySurrealdbTreeRedirects(): Redirect[] {
         // The old "Start" page covered running the server; its successor is the
         // Running section index.
         ["surrealdb/introduction/start", "running/overview", "exact"],
-        ["surrealdb/introduction/concepts", "learn/data-models/architecture", "exact"],
-        ["surrealdb/introduction/architecture", "learn/data-models/architecture", "exact"],
+        [
+            "surrealdb/introduction/concepts",
+            "operate/self-hosted/deployment-models#the-query-engine-and-the-storage-engine",
+            "exact",
+        ],
+        [
+            "surrealdb/introduction/architecture",
+            "operate/self-hosted/deployment-models#the-query-engine-and-the-storage-engine",
+            "exact",
+        ],
         ["surrealdb/introduction", "what-is-surrealdb", "prefix"],
         // SurrealQL nested under the product prefix → the query language
         // reference, whose slugs mirror the old tree.
@@ -1196,8 +1204,14 @@ function agentMemoryRedirects(): Redirect[] {
  */
 function overviewConsolidationRedirects(): Redirect[] {
     const moves: [string, string][] = [
-        ["/architecture", "/docs/learn/data-models/architecture"],
-        ["/concepts", "/docs/learn/data-models/architecture"],
+        [
+            "/architecture",
+            "/docs/operate/self-hosted/deployment-models#the-query-engine-and-the-storage-engine",
+        ],
+        [
+            "/concepts",
+            "/docs/operate/self-hosted/deployment-models#the-query-engine-and-the-storage-engine",
+        ],
         ["/transactions-and-isolation", "/docs/learn/querying/concepts-and-guides/transactions"],
         // Runnable SurrealQL examples belong beside the pages that teach the
         // language, next to the GraphQL and GQL pages of the same name.
@@ -1322,6 +1336,10 @@ function stutteringPathRedirects(): Redirect[] {
             "learn/schema-management/schema-design",
         ],
         ["build/integrations/agent-rules/agent-rules", "integrate/integrations/agent-rules"],
+        [
+            "learn/schema-management/schema-design/sample-industry-schemas",
+            "learn/schema-management/sample-industry-schemas",
+        ],
     ];
 
     return moves.map(([from, to]) => ({
@@ -1332,13 +1350,74 @@ function stutteringPathRedirects(): Redirect[] {
 }
 
 /**
- * Two more pages folded for the same reason. `blink` became a section of the
- * demos index it sat under; `ai-agents/ai-frameworks` was a middleman that
+ * Pages folded for the same reason. `reactive-patterns` became
+ * `automatic-behaviour`, which covers events, computed fields and the other
+ * definitions that act on their own; `blink` became a section of the demos
+ * index it sat under; `ai-agents/ai-frameworks` was a middleman that
  * listed the frameworks and then told the reader to start from the integrations
  * overview instead, so it now redirects to that overview directly.
  */
 function shortPageFoldRedirects(): Redirect[] {
     return [
+        {
+            source: "/learn/data-models/graph/creating-relations",
+            destination: "/docs/learn/data-models/graph/creating-and-traversing-relations",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/graph/graph-traversal",
+            destination: "/docs/learn/data-models/graph/creating-and-traversing-relations",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/graph/social-network-patterns",
+            destination:
+                "/docs/learn/data-models/graph/knowledge-graph-and-social-network-patterns#strength-of-a-relationship",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/graph/knowledge-graph-patterns",
+            destination:
+                "/docs/learn/data-models/graph/knowledge-graph-and-social-network-patterns",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/vector-search/vector-indexes",
+            destination: "/docs/learn/data-models/vector-search/choosing-and-tuning-vector-indexes",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/vector-search/embedding-pipelines",
+            destination: "/docs/learn/data-models/vector-search/overview#embeddings",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/full-text-search/analyzers-and-tokenizers",
+            destination:
+                "/docs/learn/data-models/full-text-search/analyzers-tokenizers-and-indexes",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/full-text-search/search-indexes",
+            destination:
+                "/docs/learn/data-models/full-text-search/analyzers-tokenizers-and-indexes#using-an-analyzer-in-an-index",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/document/nested-objects-and-arrays",
+            destination: "/docs/learn/data-models/document/overview#nested-objects-and-arrays",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/document/common-patterns",
+            destination: "/docs/learn/data-models/document/mongodb-and-couchbase",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/schema-management/events-and-triggers/reactive-patterns",
+            destination: "/docs/learn/schema-management/events-and-triggers/automatic-behaviour",
+            statusCode: 301,
+        },
         {
             source: "/explore/tutorials/demos/blink",
             destination: "/learn/tutorials/demos/overview#blink-note-taking-app",
@@ -1368,6 +1447,28 @@ function shortPageFoldRedirects(): Redirect[] {
             source: "/learn/schema-management/multi-tenancy/choosing-a-layout",
             destination:
                 "/docs/learn/schema-management/multi-tenancy/namespace-and-database-architecture#the-three-layouts",
+            statusCode: 301,
+        },
+        // Architecture was a data models page about the engine: its query and
+        // storage layers are a section of Deployment models, and the levels of a
+        // deployment have their own page under multi-tenancy.
+        {
+            source: "/learn/data-models/architecture",
+            destination:
+                "/docs/operate/self-hosted/deployment-models#the-query-engine-and-the-storage-engine",
+            statusCode: 301,
+        },
+        // The Files pages run from using files to running storage: the bucket
+        // backends and presigned URLs share the last page, for whoever sets up
+        // the server.
+        {
+            source: "/learn/schema-management/files/buckets",
+            destination: "/docs/learn/schema-management/files/storage-backends",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/schema-management/files/presigned-urls",
+            destination: "/docs/learn/schema-management/files/storage-backends#presigned-urls",
             statusCode: 301,
         },
     ];

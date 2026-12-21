@@ -22,6 +22,9 @@ export interface CounterpartPair {
  * `bun run check:links` fails when a path here is not a page.
  */
 export const COUNTERPART_PAGES: CounterpartPair[] = [
+    // The home pages.
+    { surrealdb: "/", "agent-memory": "/agent-memory", exact: true },
+
     // Section hubs. Their pages differ between the products, so only the hub
     // itself matches.
     { surrealdb: "/learn", "agent-memory": "/agent-memory/learn", exact: true },
@@ -37,6 +40,7 @@ export const COUNTERPART_PAGES: CounterpartPair[] = [
     { surrealdb: "/reference/python", "agent-memory": "/agent-memory/reference/sdk-python" },
     { surrealdb: "/reference/kotlin", "agent-memory": "/agent-memory/reference/sdk-kotlin" },
     { surrealdb: "/reference/swift", "agent-memory": "/agent-memory/reference/sdk-swift" },
+    { surrealdb: "/reference/dotnet", "agent-memory": "/agent-memory/reference/sdk-dotnet" },
 
     { surrealdb: "/reference/cli", "agent-memory": "/agent-memory/reference/cli" },
     { surrealdb: "/operate/instances", "agent-memory": "/agent-memory/operate/cloud" },

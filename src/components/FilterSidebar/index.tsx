@@ -2,7 +2,6 @@ import { Box, type BoxProps, Checkbox, Stack } from "@mantine/core";
 import { memo } from "react";
 import { SIDEBAR_INSET, SidebarPane, SidebarSectionHeading } from "~/components/Layout/sidebar";
 import { labFormats, labLanguages, labOrigins, labStages, labTopics } from "~/utils/labs";
-import classes from "./style.module.scss";
 
 export interface FilterSidebarProps extends BoxProps {
     originFilter: string[];
@@ -41,7 +40,6 @@ function FilterSection({ title, value, onChange, options }: FilterSectionProps) 
                             key={option}
                             value={option}
                             label={option}
-                            classNames={{ input: classes.checkboxInput }}
                         />
                     ))}
                 </Stack>

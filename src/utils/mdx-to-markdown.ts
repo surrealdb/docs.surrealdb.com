@@ -1,5 +1,12 @@
 import type { SdkVersionMap } from "~/lib/versions";
-import { AGENTS, SETUP_PROMPT } from "~/utils/agents";
+import {
+    AGENT_MEMORY_SETUP_PROMPT,
+    AGENT_MEMORY_SETUPS,
+    AGENT_MEMORY_SKILLS_COMMAND,
+    AGENTS,
+    SETUP_PROMPT,
+    SKILLS_COMMAND,
+} from "~/utils/agents";
 import { QUERY_METHODS } from "~/utils/query-methods";
 import { SDKS } from "~/utils/sdks";
 import { PICKER_QUESTIONS, PICKER_START, PICKER_STATEMENTS } from "~/utils/statement-picker";
@@ -237,9 +244,61 @@ function surrealistMini(attrs: Record<string, string>): string {
     return parts.length > 0 ? `\n\n${parts.join("\n\n")}\n` : "";
 }
 
+/**
+ * Renders a `<DemoEmbed>` as links to the pages it frames. The frame is
+ * interactive and has no text of its own, so the links are what is left to
+ * keep: each page opens on its own, and the page around the embed already
+ * states the same facts in text.
+ */
+function demoEmbed(attrs: Record<string, string>): string {
+    let pages: { label?: string; src?: string }[] = [];
+
+    try {
+        const parsed: unknown = JSON.parse(attrs.pages ?? "[]");
+        if (Array.isArray(parsed)) pages = parsed;
+    } catch {
+        // Malformed pages just mean no links to keep.
+    }
+
+    const items = pages
+        .filter((page) => page.src)
+        .map((page) => `- [${page.label ?? attrs.title ?? page.src}](${page.src})`);
+
+    return items.length > 0
+        ? `\n\nInteractive view${items.length > 1 ? "s" : ""}:\n\n${items.join("\n")}\n\n`
+        : "";
+}
+
 /** Renders a prompt for an agent as a labelled block, so it can be copied as it stands. */
 function agentPrompt(text: string): string {
     return `\n\nAgent prompt:\n\n\`\`\`text\n${text}\n\`\`\`\n\n`;
+}
+
+/** Renders the docs home's hero as its lede, its two ways in, and the setup prompt. */
+function homeHero(attrs: Record<string, string>): string {
+    const links = [
+        [attrs.primarylabel, attrs.primaryhref],
+        [attrs.secondarylabel, attrs.secondaryhref],
+    ]
+        .filter(([label, href]) => label && href)
+        .map(([label, href]) => `- [${label}](${href})`)
+        .join("\n");
+
+    return `\n\n${attrs.description ?? ""}\n\n${links}${agentPrompt(SETUP_PROMPT)}Setup steps for each agent: [Agent setup](/docs/agents)\n\n`;
+}
+
+/**
+ * Renders an `<AgentCard>` as its prompt, the skills command and the setup page
+ * of each agent it names.
+ */
+function agentCard(attrs: Record<string, string>): string {
+    const memory = attrs.product === "agent-memory";
+    const agents = AGENTS.flatMap((agent) => {
+        const href = memory ? AGENT_MEMORY_SETUPS[agent.id]?.href : `/docs/agents/${agent.id}`;
+        return href ? [`- [${agent.name}](${href})`] : [];
+    });
+
+    return `${agentPrompt(memory ? AGENT_MEMORY_SETUP_PROMPT : SETUP_PROMPT)}Agent skills:\n\n\`\`\`bash\n${memory ? AGENT_MEMORY_SKILLS_COMMAND : SKILLS_COMMAND}\n\`\`\`\n\nSetup for each agent:\n\n${agents.join("\n")}\n\n`;
 }
 
 /** Renders the agent picker as the list of setup pages it links to. */
@@ -441,17 +500,38 @@ export function flattenMdxComponents(
     // introduce is not itself a candidate for rewriting.
     out = out.replace(tag("IconBox"), (_match, raw: string) => iconBox(parseAttrs(raw)));
     out = out.replace(tag("ShowcaseCard"), (_match, raw: string) => showcaseCard(parseAttrs(raw)));
+    out = out.replace(tag("DemoEmbed"), (_match, raw: string) => demoEmbed(parseAttrs(raw)));
     out = out.replace(tag("SurrealistMini"), (_match, raw: string) =>
         surrealistMini(parseAttrs(raw)),
     );
+    // The docs home. `HomeTiles` goes first: `tag("HomeTile")` would match it too.
+    out = out.replace(wrapper("HomeTiles"), "");
+    out = out.replace(tag("HomeHero"), (_match, raw: string) => homeHero(parseAttrs(raw)));
+    out = out.replace(tag("HomeRow"), (_match, raw: string) => {
+        const attrs = parseAttrs(raw);
+        return `\n\n## ${attrs.title ?? ""}\n\n${attrs.description ?? ""}\n\n`;
+    });
+    out = out.replace(/<\/HomeRow>/g, "");
+    out = out.replace(tag("HomeSection"), (_match, raw: string) => {
+        const attrs = parseAttrs(raw);
+        const heading = attrs.href ? `[${attrs.title}](${attrs.href})` : attrs.title;
+        return `\n\n### ${heading ?? ""}\n\n${attrs.description ?? ""}\n\n`;
+    });
+    out = out.replace(/<\/HomeSection>/g, "");
+    out = out.replace(tag("HomeTile"), (_match, raw: string) => iconBox(parseAttrs(raw)));
     out = out.replace(
-        tag("AgentBanner"),
+        tag("SdkTiles"),
+        () => `${sdkCards()}[All SDKs and community libraries](/docs/languages)\n\n`,
+    );
+    out = out.replace(
+        tag("AgentTiles"),
         () =>
-            `${agentPrompt(SETUP_PROMPT)}Setup steps for each agent: [Agent setup](/docs/agents)\n\n`,
+            `${agentPicker().trimEnd()}\n- [Any MCP client](/docs/integrate/ai-agents/mcp) - Any agent that speaks MCP can use the SurrealDB MCP server.\n\n[Agent setup guide](/docs/agents)\n\n`,
     );
     out = out.replace(tag("AgentPrompt"), (_match, raw: string) =>
         agentPrompt(parseAttrs(raw).text ?? SETUP_PROMPT),
     );
+    out = out.replace(tag("AgentCard"), (_match, raw: string) => agentCard(parseAttrs(raw)));
     out = out.replace(tag("AgentPicker"), agentPicker);
     out = out.replace(tag("QueryMethods"), queryMethods);
     out = out.replace(tag("SdkCards"), sdkCards);

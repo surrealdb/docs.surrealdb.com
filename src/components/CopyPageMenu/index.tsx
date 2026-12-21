@@ -1,5 +1,5 @@
-import { Button, Loader, Menu, Stack, Text, ThemeIcon } from "@mantine/core";
-import { useClipboard } from "@mantine/hooks";
+import { Button, Loader, Menu, Stack, Text } from "@mantine/core";
+import { useClipboard, useMediaQuery } from "@mantine/hooks";
 import {
     Icon,
     iconAI,
@@ -32,6 +32,9 @@ function markdownUrl(): string {
 export function CopyPageMenu() {
     const { copy, copied } = useClipboard();
     const [isFetching, setIsFetching] = useState(false);
+    // On a touch screen a tap also counts as hovering, which would open the
+    // menu again on the tap meant to close it, so there the menu follows taps.
+    const canHover = useMediaQuery("(hover: hover)", true);
 
     const handleCopyMarkdown = useStable(async () => {
         setIsFetching(true);
@@ -92,26 +95,23 @@ export function CopyPageMenu() {
 
     return (
         <Menu
-            shadow="md"
-            width={280}
+            width={320}
             withinPortal
-            trigger="click-hover"
+            classNames={{ dropdown: classes.dropdown, item: classes.item }}
+            trigger={canHover ? "click-hover" : "click"}
             transitionProps={{
                 transition: "scale-y",
             }}
         >
             <Menu.Target>
-                {/* The chevron sits in its own compartment behind a rule, as on
-                    the reference docs, rather than floating inside the label. */}
                 <Button
-                    size="xs"
-                    radius={999}
-                    className={classes.copyButton}
+                    variant="light"
+                    flex="none"
                     leftSection={leftSection}
                     rightSection={
                         <Icon
                             path={iconChevronDown}
-                            size="xs"
+                            size="sm"
                         />
                     }
                 >
@@ -120,15 +120,11 @@ export function CopyPageMenu() {
             </Menu.Target>
             <Menu.Dropdown>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
-                            <Icon
-                                path={iconCopy}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconCopy}
+                            size="md"
+                        />
                     }
                     onClick={handleCopyMarkdown}
                 >
@@ -148,15 +144,11 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
-                            <Icon
-                                path={iconText}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconText}
+                            size="md"
+                        />
                     }
                     rightSection={
                         <Icon
@@ -182,15 +174,11 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
-                            <Icon
-                                path={iconAI}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconAI}
+                            size="md"
+                        />
                     }
                     onClick={handleCopySetupPrompt}
                     data-cta="docs_page_menu_setup_prompt"
@@ -211,15 +199,11 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
-                            <Icon
-                                path={iconChatGPT}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconChatGPT}
+                            size="md"
+                        />
                     }
                     rightSection={
                         <Icon
@@ -247,15 +231,11 @@ export function CopyPageMenu() {
                     </Stack>
                 </Menu.Item>
                 <Menu.Item
-                    className={classes.menuItem}
                     leftSection={
-                        <ThemeIcon>
-                            <Icon
-                                path={iconClaude}
-                                opacity={1}
-                                size="lg"
-                            />
-                        </ThemeIcon>
+                        <Icon
+                            path={iconClaude}
+                            size="md"
+                        />
                     }
                     rightSection={
                         <Icon
