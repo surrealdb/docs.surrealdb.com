@@ -1382,6 +1382,18 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/learn/data-models/full-text-search/analyzers-and-tokenizers",
+            destination:
+                "/docs/learn/data-models/full-text-search/analyzers-tokenizers-and-indexes",
+            statusCode: 301,
+        },
+        {
+            source: "/learn/data-models/full-text-search/search-indexes",
+            destination:
+                "/docs/learn/data-models/full-text-search/analyzers-tokenizers-and-indexes#using-an-analyzer-in-an-index",
+            statusCode: 301,
+        },
+        {
             source: "/learn/data-models/document/nested-objects-and-arrays",
             destination: "/docs/learn/data-models/document/overview#nested-objects-and-arrays",
             statusCode: 301,

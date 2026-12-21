@@ -347,6 +347,8 @@ chronological, version-gated syntax keeps its `<Since>` marker, and statement
 choice (`CREATE`/`INSERT`/`UPSERT`) is never swapped - those differ on
 existing records.
 
+**One form through a run of examples.** Where an example builds on the one before it, adding a clause or a query to the same data, it writes the same thing the same way. A guide that creates its records with `CREATE ... SET` and then loads the next batch with `INSERT INTO ... VALUES` gives the reader a second syntax to learn that the step is not about, and no sentence explains why it changed. Keep the form the run started with, and when a later step does need another form, such as `CONTENT` for a value held in a parameter, say in a sentence why. Examples that stand on their own, such as two unrelated events on one page, can each use whichever form suits them.
+
 **Section order.** Within a page, order sections from the most common task to
 the most specialised, so a reader who stops early has read what they are most
 likely to need. The opening paragraph, `Requirements` and syntax stay at the
