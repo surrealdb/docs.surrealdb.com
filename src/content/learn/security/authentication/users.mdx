@@ -12,7 +12,23 @@ SurrealDB has two kinds of user, and they exist for different purposes: one admi
 - [System users](#system-users): Created by the SurrealDB administrator and used for managing and consuming the database. Use them for operators and back-end services.
 - [Record users](#record-users): Used for consuming the database within permissions logic, they allow custom signup and signin. Use them for the people who use your application, who sign up and sign in for themselves.
 
+A client that has not signed in is a [guest](#guests). A guest has no identity, so it is not a third kind of user, but it can still reach the parts of a database that you open to everyone.
+
+| Task | Uses | Section |
+| --- | --- | --- |
+| Give an operator or a back-end service access | `DEFINE USER` with a role | [System users](#system-users) |
+| Let people sign up and sign in to an application | `DEFINE ACCESS ... TYPE RECORD` | [Record users](#record-users) |
+| Sign in from an SDK or over HTTP | `signin` and `signup` | [Sign in as a record user](#sign-in-as-a-record-user) |
+| Let a user reset a forgotten password | A one-time token checked in `SIGNIN` | [Reset a forgotten password](#reset-a-forgotten-password) |
+| Serve data to clients that have not signed in | `DEFINE API`, `--allow-guests` | [Guests](#guests) |
+| Read who is signed in from a query | `$session`, `$token`, `$auth` | [Parameters](#parameters) |
+| Decide how long a sign-in lasts | `DURATION FOR TOKEN`, `FOR SESSION` | [Expiration](#expiration) |
+
 To build an app in which each person sees only their own data, follow the complete example in [Per-user data access](/docs/learn/security/authorization/permissions-and-row-level-security).
+
+This video covers system users and their roles, record users and their access clauses, JWT verification, and session and token expiration:
+
+<YouTube code="cGAxH9FezUY" />
 
 ## System users
 
@@ -60,37 +76,58 @@ DEFINE USER birthday_bot ON ROOT PASSWORD "botpassword9!" ROLES VIEWER;
 DEFINE USER clumsy_ceo ON ROOT PASSWORD "password" ROLES VIEWER COMMENT "Don't let the CEO have more than VIEWER access";
 ```
 
-This explainer video covers the user groups SurrealDB authenticates as, and the roles a system user can hold:
+### Sign in as the root user
 
-<YouTube code="cGAxH9FezUY" />
+<Tabs syncKey="language">
+<TabItem label="JavaScript">
+```ts
+import { Surreal } from "surrealdb";
 
-### Sign in using the new user
-
-Examples using the JavaScript SDK or a raw HTTP request.
-
-#### JavaScript SDK
-
-```javascript title="JavaScript example"
 const db = new Surreal();
-db.connect('ws://localhost:8000/rpc', {
-	namespace: 'main',
-	database: 'main',
-});
+await db.connect("ws://localhost:8000");
 
-db.signin({
-	username: 'john',
-	password: 'VerySecurePassword!',
+await db.signin({
+	username: "john",
+	password: "VerySecurePassword!",
 });
 ```
+</TabItem>
+<TabItem label="Python">
+```python
+from surrealdb import Surreal
 
-#### HTTP request
+db = Surreal("ws://localhost:8000")
+db.connect()
 
+db.signin({
+    "username": "john",
+    "password": "VerySecurePassword!",
+})
+```
+</TabItem>
+<TabItem label="Rust">
+```rust
+use surrealdb::engine::any::connect;
+use surrealdb::opt::auth::Root;
+
+let db = connect("ws://localhost:8000").await?;
+
+db.signin(Root {
+    username: "john".into(),
+    password: "VerySecurePassword!".into(),
+})
+.await?;
+```
+</TabItem>
+<TabItem label="HTTP">
 ```bash
 curl -X POST \
 	-H "Accept: application/json" \
 	-d '{"user":"john", "pass":"VerySecurePassword!"}' \
 	http://localhost:8000/signin
 ```
+</TabItem>
+</Tabs>
 
 ### Example: Define a database-level user
 
@@ -108,39 +145,66 @@ error = false
 DEFINE USER mary ON DATABASE PASSWORD "VerySecurePassword!" ROLES EDITOR;
 ```
 
-### Sign in using the new user
+### Sign in as the database user
 
-Examples using the JavaScript SDK or a raw HTTP request.
+A database user is defined on one database, so each example names that namespace and database along with the credentials.
 
-Notice how we need to pass along `NS` and `DB` properties here, to let SurrealDB know where the user is defined.
+<Tabs syncKey="language">
+<TabItem label="JavaScript">
+```ts
+import { Surreal } from "surrealdb";
 
-#### JavaScript SDK
-
-```javascript title="JavaScript example"
 const db = new Surreal();
-db.connect('ws://localhost:8000/rpc', {
-	namespace: 'main',
-	database: 'main',
-});
+await db.connect("ws://localhost:8000");
 
-db.signin({
-	// Because we are signin in a database user, we need to let SurrealDB know on which database this user is located.
-	namespace: 'main',
-	database: 'main',
-
-	username: 'mary',
-	password: 'VerySecurePassword!',
+await db.signin({
+	namespace: "main",
+	database: "main",
+	username: "mary",
+	password: "VerySecurePassword!",
 });
 ```
+</TabItem>
+<TabItem label="Python">
+```python
+from surrealdb import Surreal
 
-#### HTTP request
+db = Surreal("ws://localhost:8000")
+db.connect()
 
+db.signin({
+    "namespace": "main",
+    "database": "main",
+    "username": "mary",
+    "password": "VerySecurePassword!",
+})
+```
+</TabItem>
+<TabItem label="Rust">
+```rust
+use surrealdb::engine::any::connect;
+use surrealdb::opt::auth::Database;
+
+let db = connect("ws://localhost:8000").await?;
+
+db.signin(Database {
+    namespace: "main".into(),
+    database: "main".into(),
+    username: "mary".into(),
+    password: "VerySecurePassword!".into(),
+})
+.await?;
+```
+</TabItem>
+<TabItem label="HTTP">
 ```bash
 curl -X POST \
 	-H "Accept: application/json" \
 	-d '{"NS":"main", "DB":"main", "user":"mary", "pass":"VerySecurePassword!"}' \
 	http://localhost:8000/signin
 ```
+</TabItem>
+</Tabs>
 
 ## Record users
 
@@ -150,14 +214,19 @@ Thanks to this, SurrealDB is able to offer mechanisms to define your own signin 
 
 Record users are defined with the [DEFINE ACCESS](/docs/reference/query-language/statements/define/access) statement of `TYPE RECORD`.
 
-A record access is configured with the following specific clauses:
+A record access method takes these clauses, all of them optional:
 
-- `SIGNUP`: Defines the logic for when a user signs up as a record user. Usually creates a new record in a table.
-- `SIGNIN`: Defines the logic for when a user signs in as a record user. Usually checks credentials against table records.
+- `SIGNUP`: the query that runs when a user signs up. It usually creates a record in a table, and the record it returns becomes the signed-in user.
+- `SIGNIN`: the query that runs when a user signs in. It usually checks the credentials against a record and returns it.
+- `AUTHENTICATE`: an expression that runs after every sign-up, sign-in and token authentication. It can refuse the user with `THROW`, or return a different record to sign in as.
+- `CONTEXT`: a value that is attached to the session when the user signs in, which permission clauses read as `$session.data`.
+- `WITH JWT`: the algorithm and key that SurrealDB signs its own tokens with, or the key or URL that verifies tokens from another issuer.
+- `WITH REFRESH`: issues a refresh token with each sign-in, which the client can exchange for a new access token.
+- `DURATION`: how long the access token, the refresh token and the session last.
+
+The example below uses only `SIGNUP` and `SIGNIN`. The [DEFINE ACCESS ... TYPE RECORD](/docs/reference/query-language/statements/define/access/record) page has an example of each of the others.
 
 By default, record users have no permissions. They don't use the Role-Based Access Control (RBAC) system and can only access data if allowed by a `PERMISSIONS` clause, which is defined on every data resource (i.e. tables and fields) and defaults to `NONE`.
-
-To learn more about creating a record user, refer to the [DEFINE ACCESS ... TYPE RECORD](/docs/reference/query-language/statements/define/access/record) documentation.
 
 ### Example: Setup record authentication
 
@@ -203,7 +272,7 @@ DEFINE FIELD password ON user TYPE string;
 DEFINE INDEX email ON user FIELDS email UNIQUE;
 ```
 
-##### Define the user record access
+#### Define the user record access
 
 Defining the `user` record access allows users to sign in and sign up by using the table and fields defined in the previous step.
 
@@ -233,83 +302,173 @@ DEFINE ACCESS user ON DATABASE TYPE RECORD
 	);
 ```
 
-### Sign up as a user record
+### Sign up as a record user
 
 Now that the record access is defined, we can start using it.
 
-Examples using the JavaScript SDK or a raw HTTP request.
+<Tabs syncKey="language">
+<TabItem label="JavaScript">
+```ts
+import { Surreal } from "surrealdb";
 
-#### JavaScript SDK
-
-```js title="JavaScript example"
 const db = new Surreal();
-db.connect('ws://localhost:8000/rpc', {
-	namespace: 'main',
-	database: 'main',
-});
+await db.connect("ws://localhost:8000");
 
-db.signup({
-	namespace: 'main',
-	database: 'main',
-
-	// Provide the name of the access method
-	access: 'user',
-
-	// Provide the variables used by the signup query
+await db.signup({
+	namespace: "main",
+	database: "main",
+	// The name of the access method
+	access: "user",
+	// The parameters that the SIGNUP clause reads
 	variables: {
-    	name: 'John Doe',
-    	email: 'john.doe@example.com',
-    	password: 'VerySecurePassword!',
-	}
+		name: "John Doe",
+		email: "john.doe@example.com",
+		password: "VerySecurePassword!",
+	},
 });
 ```
-#### HTTP request
+</TabItem>
+<TabItem label="Python">
+```python
+from surrealdb import Surreal
 
+db = Surreal("ws://localhost:8000")
+db.connect()
+
+db.signup({
+    "namespace": "main",
+    "database": "main",
+    # The name of the access method
+    "access": "user",
+    # The parameters that the SIGNUP clause reads
+    "variables": {
+        "name": "John Doe",
+        "email": "john.doe@example.com",
+        "password": "VerySecurePassword!",
+    },
+})
+```
+</TabItem>
+<TabItem label="Rust">
+```rust
+use surrealdb::engine::any::connect;
+use surrealdb::opt::auth::Record;
+use surrealdb::types::SurrealValue;
+
+// The parameters that the SIGNUP clause reads
+#[derive(SurrealValue)]
+struct SignUp {
+    name: String,
+    email: String,
+    password: String,
+}
+
+let db = connect("ws://localhost:8000").await?;
+
+db.signup(Record {
+    namespace: "main".into(),
+    database: "main".into(),
+    access: "user".into(),
+    params: SignUp {
+        name: "John Doe".into(),
+        email: "john.doe@example.com".into(),
+        password: "VerySecurePassword!".into(),
+    },
+})
+.await?;
+```
+</TabItem>
+<TabItem label="HTTP">
 ```bash
 curl -X POST \
 	-H "Accept: application/json" \
 	-d '{"NS":"main", "DB":"main", "AC":"user", "name":"John Doe", "email":"john.doe@example.com", "password":"VerySecurePassword!"}' \
 	http://localhost:8000/signup
 ```
+</TabItem>
+</Tabs>
 
 ### Sign in as a record user
 
 Once a user has signed up, it can now sign in when needed. A sign-in authenticates the session it is made on. To sign in several users over one WebSocket connection, the JavaScript SDK can open a separate session for each user with `db.newSession()`. See [Multiple sessions](/docs/reference/javascript/concepts/multiple-sessions).
 
-Examples using the JavaScript SDK or a raw HTTP request.
+<Tabs syncKey="language">
+<TabItem label="JavaScript">
+```ts
+import { Surreal } from "surrealdb";
 
-#### JavaScript SDK
-
-```js title="JavaScript example"
 const db = new Surreal();
-db.connect('ws://localhost:8000/rpc', {
-	namespace: 'main',
-	database: 'main',
-});
+await db.connect("ws://localhost:8000");
 
-db.signin({
-	namespace: 'main',
-	database: 'main',
-
-	// Provide the name of the access method
-	access: 'user',
-
-	// Provide the variables used by the signin query
+await db.signin({
+	namespace: "main",
+	database: "main",
+	// The name of the access method
+	access: "user",
+	// The parameters that the SIGNIN clause reads
 	variables: {
-    	email: 'john.doe@example.com',
-    	password: 'VerySecurePassword!',
-	}
+		email: "john.doe@example.com",
+		password: "VerySecurePassword!",
+	},
 });
 ```
+</TabItem>
+<TabItem label="Python">
+```python
+from surrealdb import Surreal
 
-#### HTTP request
+db = Surreal("ws://localhost:8000")
+db.connect()
 
+db.signin({
+    "namespace": "main",
+    "database": "main",
+    # The name of the access method
+    "access": "user",
+    # The parameters that the SIGNIN clause reads
+    "variables": {
+        "email": "john.doe@example.com",
+        "password": "VerySecurePassword!",
+    },
+})
+```
+</TabItem>
+<TabItem label="Rust">
+```rust
+use surrealdb::engine::any::connect;
+use surrealdb::opt::auth::Record;
+use surrealdb::types::SurrealValue;
+
+// The parameters that the SIGNIN clause reads
+#[derive(SurrealValue)]
+struct SignIn {
+    email: String,
+    password: String,
+}
+
+let db = connect("ws://localhost:8000").await?;
+
+db.signin(Record {
+    namespace: "main".into(),
+    database: "main".into(),
+    access: "user".into(),
+    params: SignIn {
+        email: "john.doe@example.com".into(),
+        password: "VerySecurePassword!".into(),
+    },
+})
+.await?;
+```
+</TabItem>
+<TabItem label="HTTP">
 ```bash
 curl -X POST \
 	-H "Accept: application/json" \
 	-d '{"NS":"main", "DB":"main", "AC":"user", "email":"john.doe@example.com", "password":"VerySecurePassword!"}' \
 	http://localhost:8000/signin
 ```
+</TabItem>
+</Tabs>
 
 ### Reset a forgotten password
 
@@ -456,6 +615,39 @@ An error occurred: This reset link is not valid or has expired
 
 After the reset, the old password no longer signs in, and the new password signs in with `email` and `pass` as usual.
 
+## Guests
+
+A guest is a client that has not signed in. It has no identity, so `$auth` and the other values of a signed-in session are empty, and what it can reach depends only on how the server is started and on the `PERMISSIONS` clauses of the database.
+
+- A `DEFINE API` endpoint is open to guests unless its `PERMISSIONS` clause says otherwise, because the permissions of an endpoint default to `FULL`.
+- A query from a guest is refused unless the server is started with `--allow-guests`, as described in [Guest access](/docs/learn/security/authorization/capabilities#guest-access). With it, a guest can run queries, and each table, field and function lets the guest in only as far as its `PERMISSIONS` clause allows.
+
+So a database can have one system user for administration and no other users at all. Visitors call the endpoints defined with `DEFINE API`, and cannot run queries of their own:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE API "/opening-hours" FOR get THEN {
+	{ status: 200, body: 'Mon-Fri 08:00-18:00' }
+};
+```
+
+A request with no credentials then gets the response from the endpoint:
+
+```bash
+curl http://localhost:8000/api/main/main/opening-hours
+```
+
+```text title="Output"
+Mon-Fri 08:00-18:00
+```
+
+The body of an endpoint runs without table permission checks by default, so it can return records that a guest could not select directly. Set a [`PERMISSIONS` clause](/docs/reference/query-language/statements/define/api#permissions) on every endpoint that should not be public.
+
 ## Sessions
 
 Whenever authentication is performed with any kind of user against SurrealDB, a session is established between the client and the SurrealDB server with which the connection was established. These sessions exist only in memory on the server for the duration of the connection, whether it is a single request through the [HTTP REST API](/docs/reference/protocols/http-protocol) or through multiple requests in the same connection using the [WebSocket API](/docs/reference/protocols/rpc-protocol) and any of the [SDKs](/docs/languages) that use it.
@@ -475,7 +667,7 @@ In the following example, you can see the result of the `SELECT * FROM $session`
 	"ac": "user",
 	"db": "main",
 	"exp": null,
-	"id": "example-client",
+	"id": "7f0c0a52-6f3f-4a0e-9f47-2a0c0b6a1c11",
 	"ip": "127.0.0.1",
 	"ns": "main",
 	"or": "http://www.example.com",
@@ -494,25 +686,26 @@ In the following example, you can see the result of the `SELECT * FROM $session`
 }
 ```
 
-On the root of the object, you will find the following fields:
+The keys at the top level of the object are:
 
-- `ip`: The IP address that established the connection with SurrealDB.
-- `exp`: The time at which the session will expire.
-  - Will be `NONE` or `null` when the session does not expire.
-- `ns`: The name of the currently selected namespace.
-  - Will be `NONE` or `null` when no namespace is selected.
-- `db`: The name of the currently selected database.
-  - Will be `NONE` or `null` when no database is selected.
-- `rd`: The record identifier of the currently authenticated record user.
-  - Will be `NONE` or `null` when unauthenticated or authenticated as a system user.
-- `ac`: The name of the access method that was used to authenticate.
-  - Will be `NONE` or `null` when not authenticated with an access method.
-- `or`: The value of the `Origin` header of the HTTP request.
-  - This header is usually set by browsers to identify the site that originated the request.
-- `id`: The value of the `surreal-id` header of the HTTP request.
-  - This value can be set by clients to identify their individual sessions to the server.
-- `tk`: An object containing the claims present in the authentication token used to establish the session.
-  - Will be `NONE` or `null` when not authenticated.
+- `ip`: the IP address of the client.
+- `exp`: the time at which the session expires.
+- `ns` and `db`: the namespace and database that the session uses.
+- `rd`: the record that a record user signed in as.
+- `ac`: the access method that the session signed in with.
+- `or`: the `Origin` header of the HTTP request, which browsers set to the site that sent it.
+- `id`: a unique ID for the session.
+- `tk`: the claims of the token that authenticated the session.
+
+The [Session parameters](/docs/reference/server/system-information#session-parameters) reference lists the type of each key and when it is `NONE`.
+
+SurrealDB reads these values whenever a statement runs. The `ns` and `db` decide where each statement runs, so after a client signs in and selects a database, `CREATE person` writes to that database. If the `person` table does not exist yet, the statement defines it there, when the user has permission to define tables. The namespace and database themselves are created by a `USE` statement or by the `use` call of an SDK, when the user has permission to define them. The `surreal-ns` and `surreal-db` headers of an HTTP request do not create them, so a request that names a database that does not exist fails.
+
+Your own definitions can read the session as well:
+
+- A field defined with `VALUE $auth` stores the record user who wrote the record, as shown in [Auth](#auth) below.
+- A `PERMISSIONS` clause can compare `$access` or `$session.ac` to let users of one access method in and keep others out.
+- An `AUTHENTICATE` clause or an event can read `$session.ip`, for example to refuse sign-ins from an address or to log where each sign-in came from.
 
 The values stored in the session parameter can be accessed through the [`session::*` family of functions](/docs/reference/query-language/functions/database-functions/session).
 
@@ -538,16 +731,11 @@ In this example, you can see the result of the `SELECT * FROM $token` query in a
 
 Whenever authentication is done directly using a token, this object will contain the claims contained in that token.
 
-When that token is issued by SurrealDB after successful authentication, the object will usually contain the following fields:
+A token that SurrealDB issues after a sign-in also holds these claims:
 
-- `NS`: The name of the namespace the user is authenticated in.
-  - Will be `NONE` or `null` when the user is authenticated at the root level.
-- `DB`: The name of the database the user is authenticated in.
-  - Will be `NONE` or `null` when the user is authenticated at the root or namespace level.
-- `ID`: The record identifier of the currently authenticated record user.
-  - Will not be present when not authenticated as a record user.
-- `AC`: The name of the access method that is used to authenticate.
-  - Will be `NONE` or `null` when authenticating without an access method.
+- `NS` and `DB`: the namespace and database that the user signed in to.
+- `ID`: the user name of a system user, or the record ID of a record user.
+- `AC`: the access method that the user signed in with.
 
 The following fields correspond to claims defined in the standard JWT implementation described in [RFC 7519](https://datatracker.ietf.org/doc/html/rfc7519):
 

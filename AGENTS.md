@@ -373,7 +373,7 @@ instead", is about a different subject and goes last.
 
 **See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
 
-In Learn, Integrate and Operate, a `## See also` list never links a page in the same section, meaning the same folder. The sidebar and Previous and Next already lead there, so such a link points at a page the reader reaches anyway. What a See also is for is the page in another part of the docs, such as the reference for a clause that a guide has explained. When removing the same-section links leaves none, the page has no See also. `bun run check:content` warns about each such link.
+In Learn, Integrate and Operate, a `## See also` list never links a page in the same section, meaning the same collection, such as `learn/security` with its `authentication` and `authorization` folders. The sidebar holds that collection's group open and Previous and Next lead through it, so such a link points at a page the reader reaches anyway. What a See also is for is the page in another part of the docs, such as the reference for a clause that a guide has explained. When removing the same-section links leaves none, the page has no See also. `bun run check:content` warns about each such link.
 
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
