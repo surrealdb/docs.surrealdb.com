@@ -1389,6 +1389,11 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/learn/security/authorization/tokens-and-jwts",
+            destination: "/docs/learn/security/authentication/tokens-and-jwts",
+            statusCode: 301,
+        },
+        {
             source: "/learn/data-models/vector-search/embedding-pipelines",
             destination: "/docs/learn/data-models/vector-search/overview#embeddings",
             statusCode: 301,

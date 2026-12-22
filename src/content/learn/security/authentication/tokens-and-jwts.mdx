@@ -1,5 +1,5 @@
 ---
-position: 2
+position: 3
 title: Tokens & JWTs
 description: "How SurrealDB authenticates clients with JWTs, DEFINE ACCESS TYPE JWT, symmetric and asymmetric verification, claims as session variables, and RECORD access for database-managed sign-in."
 ---
@@ -24,12 +24,18 @@ The figure below follows one token from the identity provider through each check
 
 <img src="~/assets/img/diagrams/light/conn-jwt-idp-light.webp" darkSrc="~/assets/img/diagrams/conn-jwt-idp.webp" alt="A user signs in with an identity provider, which returns a signed JWT that carries ns, db and ac claims, added by a hook of the provider such as an Auth0 action, a Cognito pre-token lambda or an Authorizer script. The app sends the token to SurrealDB with authenticate() or a Bearer header. SurrealDB finds the access method that ns, db and ac name, verifies the signature with the method's key or with the keys published at its JWT URL, and checks exp and nbf. It then runs AUTHENTICATE, which checks claims such as the audience and returns the user record, and starts a session with $token set to the claims, $access to the access method and $auth to the user record. Table PERMISSIONS then apply to every query, so SELECT * FROM user returns only that user's record. If any check fails, the token is refused with 401." />
 
-### Firebase and Supabase
+## Tokens from an identity provider
 
-Firebase Authentication and Supabase Auth also issue JWTs that SurrealDB can verify, in the same way as the [identity provider guide](/docs/learn/tutorials/walkthroughs/identity-provider-integration) shows for Auth0, AWS Cognito and Authorizer. Two things have to be in place:
+Any identity provider that issues JWTs can sign users in to SurrealDB, provided that its tokens meet two requirements:
 
-- **SurrealDB claims in the token.** SurrealDB uses the `ns`, `db` and `ac` claims to find the access method that verifies the token, and refuses a token without them. Add them as custom claims: in Firebase with the Admin SDK's `setCustomUserClaims()`, and in Supabase with a Custom Access Token Hook. The namespaced form (`https://surrealdb.com/ns` and so on) is also accepted.
-- **The provider's signing keys.** Point the access method at the provider's JWKS URL, and check the issuer and audience in `AUTHENTICATE`.
+- **SurrealDB claims in the token.** SurrealDB uses the `ns`, `db` and `ac` claims to find the access method that verifies the token, and refuses a token without them. Add them as custom claims with the hook that the provider offers for this, such as an Auth0 action or a Cognito pre-token generation lambda. The namespaced form (`https://surrealdb.com/ns` and so on) is also accepted.
+- **The provider's signing keys.** Point the access method at the JWKS URL where the provider publishes its public keys, and check the issuer and audience in `AUTHENTICATE`.
+
+The [identity provider guide](/docs/learn/tutorials/walkthroughs/identity-provider-integration) sets up Auth0, AWS Cognito and Authorizer from start to finish. Firebase and Supabase need only the settings below.
+
+### Firebase
+
+Firebase Authentication adds custom claims with the Admin SDK's `setCustomUserClaims()`, and signs its tokens with Google's rotating keys. The issuer and the audience both name your project:
 
 ```surql
 /**[test]
@@ -37,11 +43,7 @@ Firebase Authentication and Supabase Auth also issue JWTs that SurrealDB can ver
 [[test.results]]
 error = false
 
-[[test.results]]
-error = false
-
 */
--- Firebase: tokens are signed with Google's rotating keys
 DEFINE ACCESS firebase ON DATABASE TYPE RECORD
     WITH JWT URL "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
     AUTHENTICATE {
@@ -51,8 +53,19 @@ DEFINE ACCESS firebase ON DATABASE TYPE RECORD
         };
         RETURN type::record("user", $token.sub);
     };
+```
 
--- Supabase: projects with asymmetric signing keys publish a JWKS
+### Supabase
+
+Supabase Auth adds custom claims with a Custom Access Token Hook. A project with asymmetric signing keys publishes them as a JWKS:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
 DEFINE ACCESS supabase ON DATABASE TYPE RECORD
     WITH JWT URL "https://<YOUR_PROJECT_REF>.supabase.co/auth/v1/.well-known/jwks.json"
     AUTHENTICATE {
@@ -63,7 +76,9 @@ DEFINE ACCESS supabase ON DATABASE TYPE RECORD
     };
 ```
 
-A Supabase project that still signs tokens with the legacy shared JWT secret uses `WITH JWT ALGORITHM HS256 KEY "<YOUR_JWT_SECRET>"` instead of the URL.
+A project that still signs tokens with the legacy shared JWT secret uses `WITH JWT ALGORITHM HS256 KEY "<YOUR_JWT_SECRET>"` instead of the URL.
+
+## Choosing an approach
 
 Keep token lifetimes and key rotation in mind: short-lived access tokens and explicit issuer/audience checks reduce the impact of a leaked JWT, and asymmetric verification lets SurrealDB trust keys published via JWKS when your provider rotates them.
 

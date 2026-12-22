@@ -336,10 +336,10 @@ const experimentalRows = data.experimental.map(
 const page = `---
 title: Protocol names by version
 description: Every RPC method, CBOR tag, HTTP route name and experimental feature name that SurrealDB ${newest} knows, with the release that added each one and the release that removed it.
-position: 7
+position: 8
 ---
 
-This page lists the names that a client and a server agree on, in every stable release from ${FIRST}: the [RPC methods](/docs/reference/protocols/rpc-protocol), the CBOR tags of the [CBOR protocol](/docs/reference/protocols/cbor-protocol), and the names that a [capability](/docs/learn/security/authorization/capabilities) takes. It is generated from the server source at each release, so it changes when a release adds or removes a name. An SDK can compare it with its own list to see what a server release changed.
+This page lists the names that a client and a server agree on, in every stable release from ${FIRST}: the [RPC methods](/docs/reference/protocols/rpc-protocol), the CBOR tags of the [CBOR protocol](/docs/reference/protocols/cbor-protocol), and the names that a [capability](/docs/reference/server/capabilities) takes. It is generated from the server source at each release, so it changes when a release adds or removes a name. An SDK can compare it with its own list to see what a server release changed.
 
 ## RPC methods
 

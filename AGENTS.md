@@ -1036,7 +1036,7 @@ bun run generate:function-page
 
 ### Capabilities names
 
-The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the guide's route names table or its `--allow-experimental` option lacks a name, or lists one the release does not accept. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
+The [capabilities reference](src/content/reference/server/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the route names table or the experimental features table lacks a name, or lists one the release does not accept. The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) in Learn shows when to use each kind of capability and links to the reference for the names. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
 
 ## Deployment targets
 
