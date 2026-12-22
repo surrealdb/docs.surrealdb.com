@@ -1384,6 +1384,11 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/learn/security/authentication/summary",
+            destination: "/docs/learn/security",
+            statusCode: 301,
+        },
+        {
             source: "/learn/data-models/vector-search/embedding-pipelines",
             destination: "/docs/learn/data-models/vector-search/overview#embeddings",
             statusCode: 301,
