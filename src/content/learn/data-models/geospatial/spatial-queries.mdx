@@ -1,22 +1,28 @@
 ---
 position: 3
 title: Spatial queries
-description: Combine geometry fields with SurrealQL SELECTs and geo functions to answer contains, intersects, and distance-style questions over location data.
+description: "Ask spatial questions in SurrealQL with INSIDE, OUTSIDE, CONTAINS and INTERSECTS, measure shapes with geo::area, geo::centroid and geo::hull, speed queries up with a SPATIAL index, and combine spatial and ordinary filters."
 ---
 
 # Spatial queries
 
-Geospatial workloads usually start with a question in plain language, such as "which stores are inside this polygon?", "which trips cross this corridor?", or "which assets are within 10 km of this point?". They are then translated into **spatial relationships** between stored geometries.
+A spatial query asks how geometries relate to each other: which cafés are inside a park, whether a route crosses it, or how large it is. SurrealQL answers these questions with four operators and a few `geo::` functions, in the same `WHERE` clauses and projections as any other condition. The examples on this page use the map of central Edinburgh from the [geometry types](/docs/learn/data-models/geospatial/geometry-types) page.
 
-## Relationships you model most often
+| Question | SurrealQL |
+| --- | --- |
+| Is this geometry inside that one? | `INSIDE`, `OUTSIDE` |
+| Does this area hold that geometry? | `CONTAINS` |
+| Do the two geometries cross or overlap? | `INTERSECTS` |
+| How large is an area, and where is its centre? | `geo::area()`, `geo::centroid()` |
+| What area surrounds a set of points? | `geo::hull()` |
 
-- **Contains / within**: Is a point inside a polygon, or is one region inside another?
-- **Intersects**: Do two geometries share any area or touch along an edge?
-- **Touches / disjoint**: Boundary contact only, or no overlap at all?
+How far apart two places are, and which records are nearest, is covered on the [distance and proximity](/docs/learn/data-models/geospatial/distance-and-proximity) page.
 
-SurrealDB exposes these ideas through geometry values and the [`geo::`](/docs/reference/query-language/functions/database-functions/geo) function family.
+## Inside and outside
 
-```surql title="Example of geo:: function"
+`INSIDE` is true when the geometry on its left is completely inside the one on its right. The park below has a loch cut out of it as a hole, so the kiosk on the water is not inside the park, although the park's outer boundary surrounds it:
+
+```surql
 /**[test]
 
 [[test.results]]
@@ -28,14 +34,263 @@ error = false
 [[test.results]]
 error = false
 
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['Abbey Strand Café']"
+
 */
-let $london = (-0.04592553673505285, 51.555282574465764);
-let $harare = (30.463880214538577, -17.865161568822085);
-RETURN geo::distance($london, $harare);
+-- Setup
+CREATE park:holyrood SET area = {
+	type: "Polygon",
+	coordinates: [
+		[[-3.1750, 55.9530], [-3.1540, 55.9530], [-3.1540, 55.9390], [-3.1750, 55.9390]],
+		[[-3.1630, 55.9526], [-3.1610, 55.9526], [-3.1610, 55.9518], [-3.1630, 55.9518]]
+	]
+};
+CREATE cafe:castle SET name = "Castle Rock Café", location = (-3.2008, 55.9486);
+CREATE cafe:abbey SET name = "Abbey Strand Café", location = (-3.1720, 55.9500);
+CREATE cafe:loch SET name = "Loch Kiosk", location = (-3.1620, 55.9522);
+
+SELECT VALUE name FROM cafe WHERE location INSIDE park:holyrood.area;
 ```
 
-Exact operators available to your version are documented alongside geometry types and index definitions. A [`SPATIAL` index](/docs/reference/query-language/statements/define/indexes#spatial-index) answers the spatial operators and `geo::distance` radius conditions without a scan of the whole table. Use [`EXPLAIN`](/docs/reference/query-language/clauses/explain) to confirm that a query uses it.
+```surql title="Output"
+['Abbey Strand Café']
+```
 
-## Tip: combine with non-spatial filters
+`OUTSIDE` is the opposite, and returns the café near the castle and the kiosk on the loch:
 
-As location queries are rarely done in isolation, you can combine spatial predicates with ordinary fields to form queries for tasks like "coffee shops in this polygon that are open now", instead of returning every record in the table.
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['Castle Rock Café', 'Loch Kiosk']"
+
+*/
+-- Setup from the example above
+CREATE park:holyrood SET area = {
+	type: "Polygon",
+	coordinates: [
+		[[-3.1750, 55.9530], [-3.1540, 55.9530], [-3.1540, 55.9390], [-3.1750, 55.9390]],
+		[[-3.1630, 55.9526], [-3.1610, 55.9526], [-3.1610, 55.9518], [-3.1630, 55.9518]]
+	]
+};
+CREATE cafe:castle SET name = "Castle Rock Café", location = (-3.2008, 55.9486);
+CREATE cafe:abbey SET name = "Abbey Strand Café", location = (-3.1720, 55.9500);
+CREATE cafe:loch SET name = "Loch Kiosk", location = (-3.1620, 55.9522);
+
+SELECT VALUE name FROM cafe WHERE location OUTSIDE park:holyrood.area;
+```
+
+```surql title="Output"
+['Castle Rock Café', 'Loch Kiosk']
+```
+
+## Contains
+
+`CONTAINS` asks the same question from the other side: the area goes on the left and the geometry it holds goes on the right. Use it when the area is the record a query returns, such as finding which park a visitor is standing in:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['Holyrood Park']"
+
+*/
+-- Setup from the examples above
+CREATE park:holyrood SET name = "Holyrood Park", area = {
+	type: "Polygon",
+	coordinates: [
+		[[-3.1750, 55.9530], [-3.1540, 55.9530], [-3.1540, 55.9390], [-3.1750, 55.9390]],
+		[[-3.1630, 55.9526], [-3.1610, 55.9526], [-3.1610, 55.9518], [-3.1630, 55.9518]]
+	]
+};
+
+LET $visitor = (-3.1700, 55.9450);
+SELECT VALUE name FROM park WHERE area CONTAINS $visitor;
+```
+
+```surql title="Output"
+['Holyrood Park']
+```
+
+## Intersects
+
+`INTERSECTS` is true when two geometries share any point, by crossing, overlapping or touching. It is the question to ask of a line, which is rarely completely inside an area. The Royal Mile starts at the castle, outside the park, and ends at the palace, just inside it, so it intersects the park and is not inside it:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "true"
+
+[[test.results]]
+value = "false"
+
+*/
+-- Setup from the examples above
+CREATE park:holyrood SET area = {
+	type: "Polygon",
+	coordinates: [
+		[[-3.1750, 55.9530], [-3.1540, 55.9530], [-3.1540, 55.9390], [-3.1750, 55.9390]],
+		[[-3.1630, 55.9526], [-3.1610, 55.9526], [-3.1610, 55.9518], [-3.1630, 55.9518]]
+	]
+};
+CREATE route:royal_mile SET path = {
+	type: "LineString",
+	coordinates: [[-3.2008, 55.9486], [-3.1880, 55.9500], [-3.1722, 55.9527]]
+};
+
+route:royal_mile.path INTERSECTS park:holyrood.area;
+//- true
+
+route:royal_mile.path INSIDE park:holyrood.area;
+//- false
+```
+
+## Measuring and deriving shapes
+
+`geo::area()` returns the area of a polygon in square metres, and `geo::centroid()` returns the point at its centre. The area does not include the hole:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+{
+	centre: (-3.1645136798905606f, 55.94596607387141f),
+	square_km: 2f
+}'''
+
+*/
+-- Setup from the examples above
+CREATE park:holyrood SET area = {
+	type: "Polygon",
+	coordinates: [
+		[[-3.1750, 55.9530], [-3.1540, 55.9530], [-3.1540, 55.9390], [-3.1750, 55.9390]],
+		[[-3.1630, 55.9526], [-3.1610, 55.9526], [-3.1610, 55.9518], [-3.1630, 55.9518]]
+	]
+};
+
+SELECT
+	(geo::area(area) / 1000000).round() AS square_km,
+	geo::centroid(area) AS centre
+FROM ONLY park:holyrood;
+```
+
+```surql title="Output"
+{
+	centre: (-3.1645136798905606f, 55.94596607387141f),
+	square_km: 2f
+}
+```
+
+`geo::hull()` goes the other way, from points to an area: it returns the smallest polygon that surrounds a set of points. This turns the locations of a set of records into an area that the operators above can use, such as the area that a team's deliveries covered in a day:
+
+```surql
+/**[test]
+
+[[test.results]]
+value = '''
+{
+	type: 'Polygon',
+	coordinates: [[[-3.15f, 55.94f], [-3.17f, 55.96f], [-3.2f, 55.94f], [-3.15f, 55.94f]]]
+}'''
+
+*/
+geo::hull([(-3.20, 55.94), (-3.15, 55.94), (-3.17, 55.96), (-3.17, 55.945)]);
+```
+
+```surql title="Output"
+{
+	type: 'Polygon',
+	coordinates: [[[-3.15f, 55.94f], [-3.17f, 55.96f], [-3.2f, 55.94f], [-3.15f, 55.94f]]]
+}
+```
+
+The point `(-3.17, 55.945)` is inside the triangle formed by the other three, so the hull does not pass through it.
+
+## Indexing a geometry field
+
+Without an index, a spatial condition is checked against every record in the table. A [`SPATIAL` index](/docs/reference/query-language/statements/define/indexes#spatial-index) on the field lets `INSIDE`, `INTERSECTS` and a radius condition on `geo::distance()` read only the records near the area in the query:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE INDEX cafe_location ON cafe FIELDS location SPATIAL;
+```
+
+To check that a query uses the index, add [`EXPLAIN`](/docs/reference/query-language/clauses/explain) to it. A plan that uses the index shows the `IndexScan` operator with the index's name.
+
+## Combining spatial and ordinary conditions
+
+A spatial condition is one condition among others, so a query can filter on location and on any other field together. The query below finds the cafés in the park's area that are open now:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['Dunsapie Tea Room']"
+
+*/
+-- Setup
+CREATE cafe:abbey SET name = "Abbey Strand Café", location = (-3.1720, 55.9500), open = false;
+CREATE cafe:dunsapie SET name = "Dunsapie Tea Room", location = (-3.1610, 55.9460), open = true;
+CREATE cafe:castle SET name = "Castle Rock Café", location = (-3.2008, 55.9486), open = true;
+
+LET $park = {
+	type: "Polygon",
+	coordinates: [[[-3.1750, 55.9530], [-3.1540, 55.9530], [-3.1540, 55.9390], [-3.1750, 55.9390]]]
+};
+
+SELECT VALUE name FROM cafe WHERE open AND location INSIDE $park;
+```
+
+```surql title="Output"
+['Dunsapie Tea Room']
+```
