@@ -46,16 +46,23 @@ export function Shell({ rail, children }: ShellProps) {
 
 export interface ShellPanelProps {
     children: React.ReactNode;
+    /** A smaller panel for a strip of controls under the page, such as the feedback buttons. */
+    compact?: boolean;
 }
 
 /**
  * The content panel: one surface inset from the window and rounded on every
  * corner, on the canvas the rail and the page aside sit on.
  */
-export function ShellPanel({ children }: ShellPanelProps) {
+export function ShellPanel({ children, compact }: ShellPanelProps) {
     return (
         <Box className={classes.panel}>
-            <Box className={classes.panelInner}>{children}</Box>
+            <Box
+                className={classes.panelInner}
+                data-compact={compact || undefined}
+            >
+                {children}
+            </Box>
         </Box>
     );
 }
