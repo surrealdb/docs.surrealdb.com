@@ -1,5 +1,5 @@
 import { Button, Loader, Menu, Stack, Text } from "@mantine/core";
-import { useClipboard } from "@mantine/hooks";
+import { useClipboard, useMediaQuery } from "@mantine/hooks";
 import {
     Icon,
     iconAI,
@@ -32,6 +32,9 @@ function markdownUrl(): string {
 export function CopyPageMenu() {
     const { copy, copied } = useClipboard();
     const [isFetching, setIsFetching] = useState(false);
+    // On a touch screen a tap also counts as hovering, which would open the
+    // menu again on the tap meant to close it, so there the menu follows taps.
+    const canHover = useMediaQuery("(hover: hover)", true);
 
     const handleCopyMarkdown = useStable(async () => {
         setIsFetching(true);
@@ -95,7 +98,7 @@ export function CopyPageMenu() {
             width={320}
             withinPortal
             classNames={{ dropdown: classes.dropdown, item: classes.item }}
-            trigger="click-hover"
+            trigger={canHover ? "click-hover" : "click"}
             transitionProps={{
                 transition: "scale-y",
             }}

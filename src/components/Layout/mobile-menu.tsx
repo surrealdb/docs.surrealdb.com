@@ -36,3 +36,17 @@ export function useMobilePageNavigation(
         return () => register(null);
     }, [navigation, start, register]);
 }
+
+let keepMenuOpenOnce = false;
+
+/** Makes the next navigation leave the menu open, for a move the menu itself made. */
+export function keepMenuOpenForNextNavigation() {
+    keepMenuOpenOnce = true;
+}
+
+/** True once per call to `keepMenuOpenForNextNavigation`. */
+export function consumeKeepMenuOpen(): boolean {
+    const keep = keepMenuOpenOnce;
+    keepMenuOpenOnce = false;
+    return keep;
+}

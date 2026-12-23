@@ -1,25 +1,25 @@
 ---
 position: 3
 title: Aggregation queries
-description: Build downsampling with pre-computed table views, live queries, drop tables, and DEFINE EVENT for anomaly detection.
+description: Build downsampling with pre-computed table views and live queries, run DEFINE EVENT for anomaly detection, and use drop tables to keep only aggregates or trigger events without storing data.
 ---
 
 # Aggregation queries
 
-Time-series data is usually written at full resolution and read at a coarser one, which means aggregating as it arrives rather than on every query. Four SurrealDB features do that.
+Time-series data is usually written at full resolution and read at a coarser one, which means aggregating as it arrives rather than on every query. Three SurrealDB features do that, and a fourth decides whether the raw records are kept.
 
 ## Modelling metrics
 
 For doing metrics in SurrealDB you can choose one or combine:
 
-- **Pre-computed table views**
-- **Live queries**
-- **Drop tables**
-- **Custom events**
+- **Pre-computed table views**, which keep aggregates up to date as records arrive
+- **Live queries**, which send each change to a client as it happens
+- **Custom events**, which run SurrealQL when a record is written
+- **Drop tables**, which accept writes without storing them, so that only the views and the effects of the events remain
 
 ### Pre-computed table views
 
-Our [pre-computed table views](/docs/reference/query-language/statements/define/table#pre-computed-table-views) are most similar to event-based, incrementally updating, materialised views. Practically, this means our downsampled metrics will always be up to date as it incrementally updates in near real-time when we add more records to the sensor_readings table.
+[Pre-computed table views](/docs/reference/query-language/statements/define/table#pre-computed-table-views) are similar to materialised views that update incrementally. Each write to the source table updates the view in the same transaction, so the downsampled metrics below are always up to date with the `sensor_readings` table.
 
 ```surql
 /**[test]
@@ -84,7 +84,66 @@ SELECT * FROM daily_measurements_by_location;
 ]
 ```
 
-For real-time visualisation of our metrics we can then use [Live Queries](/docs/reference/query-language/statements/live-select) to stream real-time updates to our client, such as a BI dashboard or embedded analytics code.
+#### Keeping only the aggregates with a drop table
+
+A table defined with `DROP` accepts writes and stores nothing. Each write still updates the table views that read from the table, so a drop table suits high-frequency data where only the aggregates are needed. The raw readings below update the daily view, and the `sensor_readings` table stays empty:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[]"
+
+[[test.results]]
+value = "[{ avg_temperature_celsius: 29.299999999999997f, day: 13 }]"
+
+*/
+DEFINE TABLE sensor_readings DROP;
+
+DEFINE TABLE daily_measurements_by_location AS
+	SELECT
+		id[0] AS location,
+		time::day(id[2]) AS day,
+		math::mean(temperature_celsius) AS avg_temperature_celsius
+	FROM sensor_readings
+	GROUP BY location, day;
+
+CREATE sensor_readings:[
+	location:Longleat_House,
+	sensor:ARF8394AAA,
+	d'2025-04-13T08:00:00Z'
+] CONTENT { temperature_celsius: 28.4 };
+
+CREATE sensor_readings:[
+	location:Longleat_House,
+	sensor:ARF8394AAA,
+	d'2025-04-13T09:00:00Z'
+] CONTENT { temperature_celsius: 30.2 };
+
+SELECT * FROM sensor_readings;
+//- []
+
+SELECT avg_temperature_celsius, day FROM daily_measurements_by_location;
+//- [{ avg_temperature_celsius: 29.299999999999997f, day: 13 }]
+```
+
+A view on a drop table only sees the writes made after it was defined. The raw records are gone, so a view defined later, such as a weekly view added a month after the daily one, starts empty and cannot be filled from the past. Decide which aggregates you need before you drop the raw data, or keep the raw data for a while in a table that is not dropped.
+
+### Live queries
+
+A [live query](/docs/reference/query-language/statements/live-select) on a view sends each change to the aggregates to a client as it happens, such as a dashboard or embedded analytics code. The view updates as readings arrive, so the client receives the new averages without asking for them:
 
 ```surql
 /**[test]
@@ -95,27 +154,6 @@ error = false
 */
 LIVE SELECT * FROM daily_measurements_by_location;
 ```
-
-### Drop tables
-
-[Drop tables](/docs/reference/query-language/statements/define/table#example-usage) are tables that drop all writes once they have been written. A view can be defined on a table whether it is a `DROP` table or not, but `DROP` is recommended if you have no reason to directly query the table that provides the data for the aggregated view.
-
-```surql
-/**[test]
-
-[[test.results]]
-error = false
-
-*/
--- Drop all writes to the sensor_readings table.
--- We do not need these readings and can view them
--- via daily_measurements_by_location instead
-DEFINE TABLE sensor_readings DROP;
-```
-
-These tables can be very useful in a time series context if you want to capture very high-frequency data but only care about storing the aggregated downsampled metrics. They are typically used in combination with either the table views or custom events, such that the metrics are calculated then the underlying data is automatically dropped.
-
-Combining drop tables, table views and live queries gives an event-based, real-time solution that is easy to set up and covers capturing events, creating metrics, dropping stale data and live selects for visualisation.
 
 ### Custom events
 
@@ -184,10 +222,52 @@ THEN {
 };
 ```
 
+#### Events on a drop table
+
+An event on a drop table still runs for each write, so a drop table can also take data that only needs to trigger an action, such as an alert, a notification or a call to another service, without storing it. The table below keeps no readings, and its event creates an `alert` record for each reading above 30 degrees:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[]"
+
+[[test.results]]
+value = "[{ sensor: sensor:ARF8394AAA, temperature_celsius: 33.1f }]"
+
+*/
+DEFINE TABLE reading DROP;
+
+DEFINE EVENT high_temperature ON reading
+	WHEN $event = 'CREATE' AND $after.temperature_celsius > 30
+THEN {
+	CREATE alert SET
+		sensor = $after.sensor,
+		temperature_celsius = $after.temperature_celsius;
+};
+
+CREATE reading SET sensor = sensor:ARF8394AAA, temperature_celsius = 28.4;
+CREATE reading SET sensor = sensor:ARF8394AAA, temperature_celsius = 33.1;
+
+SELECT * FROM reading;
+//- []
+
+SELECT sensor, temperature_celsius FROM alert;
+//- [{ sensor: sensor:ARF8394AAA, temperature_celsius: 33.1f }]
+```
+
 ### Async events
 
 If you need an event to execute in the background out of the main transaction in which they are called, you can use an [async event](/docs/reference/query-language/statements/define/event#async-events). This can be useful for events that take a certain amount of time to process. The tradeoff is that your read data will not be consistent until the event or events have finished processing. This is what is known as *eventual consistency*.
-
-## See also
-
-- [IoT and telemetry patterns](/docs/learn/data-models/time-series/iot-and-telemetry-patterns) - raw event storage and complex record ID patterns.

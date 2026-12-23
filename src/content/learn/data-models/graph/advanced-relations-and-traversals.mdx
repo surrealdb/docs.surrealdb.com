@@ -1,0 +1,1468 @@
+---
+position: 3
+title: Advanced relations and traversals
+description: Choose between edge fields and edge tables, page through edges, understand how graph results flatten, model symmetric relations, store graph paths in schema fields, and handle duplicate IDs and edges created before their records.
+---
+
+# Advanced relations and traversals
+
+This page builds on [Creating and traversing relations](/docs/learn/data-models/graph/creating-and-traversing-relations) with the questions that come up once a graph holds real data: how to design the edge tables, how to page through many edges, how results flatten when paths are combined, and how to model relationships that are the same in both directions.
+
+## One edge table with fields, or one table per relationship
+
+The meaning of a relationship can be stored in the fields of an edge, in the name of its table, or partly in each. None of these is the right one in every case: each answers the same questions with a different query, and each makes a different kind of change easy.
+
+The three forms below store the same people. Ana is a close friend of Ben, a friend of Cai, a distant friend of Dev and a colleague of Eve. Each form then answers the same three questions: who are Ana's close friends, who are all her friends, and who does she know at all. A traversal returns edges in the order of their record IDs, which are random here, so the queries that return several people sort them.
+
+### All the meaning in fields
+
+A single `likes` table holds every relationship, and two fields say what kind it is and how strong it is, from `1` for a distant friend to `3` for a close one:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev, person:eve]"
+
+*/
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->likes->person:ben SET kind = 'friend', strength = 3;
+RELATE person:ana->likes->person:cai SET kind = 'friend', strength = 2;
+RELATE person:ana->likes->person:dev SET kind = 'friend', strength = 1;
+RELATE person:ana->likes->person:eve SET kind = 'colleague', strength = 2;
+
+-- Close friends
+person:ana->(likes WHERE kind = 'friend' AND strength = 3)->person;
+//- [person:ben]
+
+-- All friends
+(person:ana->(likes WHERE kind = 'friend')->person).sort();
+//- [person:ben, person:cai, person:dev]
+
+-- Everyone Ana knows
+(person:ana->likes->person).sort();
+//- [person:ben, person:cai, person:dev, person:eve]
+```
+
+The condition in parentheses is part of the path, so the query checks each edge as it walks it and never follows the edges that fail.
+
+The fields that hold the meaning can also come back with each person. A [marker](/docs/learn/data-models/graph/creating-and-traversing-relations#reading-edge-fields-along-a-path) such as `$l` names the edge that led to each person, so the destructuring can read its fields:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ id: person:ben, kind: 'friend', strength: 3 }, { id: person:cai, kind: 'friend', strength: 2 }, { id: person:dev, kind: 'friend', strength: 1 }, { id: person:eve, kind: 'colleague', strength: 2 }]"
+
+*/
+-- Setup from the example above
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->likes->person:ben SET kind = 'friend', strength = 3;
+RELATE person:ana->likes->person:cai SET kind = 'friend', strength = 2;
+RELATE person:ana->likes->person:dev SET kind = 'friend', strength = 1;
+RELATE person:ana->likes->person:eve SET kind = 'colleague', strength = 2;
+
+(person:ana->($l = likes)->person.{
+	id,
+	kind: $l.kind,
+	strength: $l.strength
+}).sort();
+```
+
+```surql title="Output"
+[
+	{ id: person:ben, kind: 'friend', strength: 3 },
+	{ id: person:cai, kind: 'friend', strength: 2 },
+	{ id: person:dev, kind: 'friend', strength: 1 },
+	{ id: person:eve, kind: 'colleague', strength: 2 }
+]
+```
+
+### Some of the meaning in the table name
+
+The kind of relationship moves into the table name, as `friends_with` and `works_with`, and the strength stays a field:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev, person:eve]"
+
+*/
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->friends_with->person:ben SET strength = 3;
+RELATE person:ana->friends_with->person:cai SET strength = 2;
+RELATE person:ana->friends_with->person:dev SET strength = 1;
+RELATE person:ana->works_with->person:eve;
+
+-- Close friends
+person:ana->(friends_with WHERE strength = 3)->person;
+//- [person:ben]
+
+-- All friends
+(person:ana->friends_with->person).sort();
+//- [person:ben, person:cai, person:dev]
+
+-- Everyone Ana knows
+(person:ana->(friends_with, works_with)->person).sort();
+//- [person:ben, person:cai, person:dev, person:eve]
+```
+
+A path can name several edge tables at once, separated by commas inside the parentheses.
+
+### All the meaning in table names
+
+Each kind and strength of relationship has a table of its own, and the edges hold no fields:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev]"
+
+[[test.results]]
+value = "[person:ben, person:cai, person:dev, person:eve]"
+
+*/
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->close_friends_with->person:ben;
+RELATE person:ana->friends_with->person:cai;
+RELATE person:ana->weak_friends_with->person:dev;
+RELATE person:ana->works_with->person:eve;
+
+-- Close friends
+person:ana->close_friends_with->person;
+//- [person:ben]
+
+-- All friends
+(person:ana->(close_friends_with, friends_with, weak_friends_with)->person).sort();
+//- [person:ben, person:cai, person:dev]
+
+-- Everyone Ana knows
+(person:ana->?->person).sort();
+//- [person:ben, person:cai, person:dev, person:eve]
+```
+
+The `?` in the last query matches an edge in any table.
+
+With the meaning in the table names, a marker gives it back as data: the table name of the edge that led to each person says how Ana knows them.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ as: 'close_friends_with', id: person:ben }, { as: 'friends_with', id: person:cai }, { as: 'weak_friends_with', id: person:dev }, { as: 'works_with', id: person:eve }]"
+
+*/
+-- Setup from the example above
+CREATE person:ana, person:ben, person:cai, person:dev, person:eve;
+RELATE person:ana->close_friends_with->person:ben;
+RELATE person:ana->friends_with->person:cai;
+RELATE person:ana->weak_friends_with->person:dev;
+RELATE person:ana->works_with->person:eve;
+
+(person:ana->($e = ?)->person.{ id, as: $e.id.tb() }).sort();
+```
+
+```surql title="Output"
+[
+	{ as: 'close_friends_with', id: person:ben },
+	{ as: 'friends_with', id: person:cai },
+	{ as: 'weak_friends_with', id: person:dev },
+	{ as: 'works_with', id: person:eve }
+]
+```
+
+### Choosing a form
+
+The paths below are the ones each form uses, grouped by question, in the order fields, some of each, and table names:
+
+```surql notest
+-- Close friends
+person:ana->(likes WHERE kind = 'friend' AND strength = 3)->person
+person:ana->(friends_with WHERE strength = 3)->person
+person:ana->close_friends_with->person
+
+-- All friends
+person:ana->(likes WHERE kind = 'friend')->person
+person:ana->friends_with->person
+person:ana->(close_friends_with, friends_with, weak_friends_with)->person
+
+-- Everyone Ana knows
+person:ana->likes->person
+person:ana->(friends_with, works_with)->person
+person:ana->?->person
+```
+
+The more of the meaning a table name holds, the fewer edges a narrow question reads. The query for close friends in the last form reads only the close friendships, while the `likes` query reads all of Ana's `likes` edges and checks the fields of each. A table of its own can also have its own [`TYPE RELATION`](/docs/learn/data-models/graph/creating-and-traversing-relations#define-relation-tables-for-type-safety-and-schema-visualisation) definition and its own fields.
+
+The more of the meaning the fields hold, the easier a relationship is to change. When Cai becomes a close friend, the `likes` form changes one field with `UPDATE`, while the last form deletes the `friends_with` edge and creates a `close_friends_with` one. A new kind of relationship in the `likes` form is a new value in a field, with no new table and no change to the queries that ask for everyone.
+
+The middle form is a common choice: the table name holds the kind of relationship, which rarely changes, and a field holds the degree, which does.
+
+### Fields that record a history
+
+A `WHERE` condition inside the arrows checks the [truthiness](/docs/reference/query-language/language-primitives/data-types/values#values-and-truthiness) of a value, so a field that is present and not empty passes. A field can then be an object that records when a relationship held, and one edge can keep the history of a relationship that changed over time:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[person:ben]"
+
+[[test.results]]
+value = "[]"
+
+*/
+CREATE person:ana, person:ben;
+RELATE person:ana->knows->person:ben SET
+    friends = { since: d'2015-06-01' },
+    dated = { from: d'2020-12-25', to: d'2023-12-25' },
+    married = { since: d'2024-03-01' };
+
+person:ana->(knows WHERE dated)->person;
+//- [person:ben]
+
+person:ana->(knows WHERE dated.to < d'2024-01-01')->person;
+//- [person:ben]
+
+person:ana->(knows WHERE engaged)->person;
+//- []
+```
+
+With a table for each stage instead, such as `friends_with`, `dating` and `married`, the history is kept as one edge for each stage, and a stage that ends is an edge that is deleted.
+
+## Paging through edges
+
+To return the edges in pages, put a full `SELECT` inside the parentheses. It takes `ORDER BY`, `LIMIT` and `START`: `LIMIT` sets the size of a page, `START` skips the pages before it, and `ORDER BY` keeps the order the same from one page to the next. The path then continues to the records at the far end. Here `user:ann` follows four users, returned two to a page in the order she followed them:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[user:bob, user:cleo]"
+
+[[test.results]]
+value = "[user:dev, user:eve]"
+
+*/
+CREATE user:ann, user:bob, user:cleo, user:dev, user:eve;
+RELATE user:ann->follows->user:bob SET since = d"2026-01-04";
+RELATE user:ann->follows->user:cleo SET since = d"2026-02-11";
+RELATE user:ann->follows->user:dev SET since = d"2026-03-20";
+RELATE user:ann->follows->user:eve SET since = d"2026-05-02";
+
+-- First page
+SELECT VALUE ->(
+    SELECT * FROM follows ORDER BY since LIMIT 2 START 0
+)->user FROM ONLY user:ann;
+//- [user:bob, user:cleo]
+
+-- Second page
+SELECT VALUE ->(
+    SELECT * FROM follows ORDER BY since LIMIT 2 START 2
+)->user FROM ONLY user:ann;
+//- [user:dev, user:eve]
+```
+
+Another way to get the next page is to continue from the last value of the page before, with a `WHERE` condition in place of `START`. Pages built this way stay correct when edges are added between requests, because a new edge does not move the edges after it into a different page:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[user:dev, user:eve]"
+
+*/
+-- Setup from the example above
+CREATE user:ann, user:bob, user:cleo, user:dev, user:eve;
+RELATE user:ann->follows->user:bob SET since = d"2026-01-04";
+RELATE user:ann->follows->user:cleo SET since = d"2026-02-11";
+RELATE user:ann->follows->user:dev SET since = d"2026-03-20";
+RELATE user:ann->follows->user:eve SET since = d"2026-05-02";
+
+-- The page after the one that ended with since = 2026-02-11
+SELECT VALUE ->(
+    SELECT * FROM follows
+    WHERE since > d"2026-02-11"
+    ORDER BY since LIMIT 2
+)->user FROM ONLY user:ann;
+```
+
+```surql title="Output"
+[user:dev, user:eve]
+```
+
+To page the records at the far end instead of the edges, put the whole path in `FROM`: `SELECT * FROM user:ann->follows->user ORDER BY id LIMIT 2 START 2`. The [graph clauses](/docs/reference/query-language/statements/relate#graph-clauses) section lists the other clauses a path can take.
+
+## Automatic flattening in graph queries
+
+When two lookups follow each other, or a filter follows a lookup, results can **flatten** in a way that mirrors the graph shape. This example builds a small org chart and walks up and down `works_for`:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE 
+	-- One president
+	person:president, 
+	-- Two managers
+	person:manager1, person:manager2,
+	-- Four employees
+	person:employee1, person:employee2, person:employee3, person:employee4;
+
+-- Employees work two to a manager, managers work two to a president
+RELATE [person:manager1, person:manager2]->works_for->person:president;
+RELATE [person:employee1, person:employee2]->works_for->person:manager1;
+RELATE [person:employee3, person:employee4]->works_for->person:manager2;
+
+[person:employee1, person:employee2, person:employee3, person:employee4]
+    ->works_for->person
+    ->works_for->person
+    <-works_for<-person
+    <-works_for<-person;
+```
+
+The result is four arrays, one for each starting employee. Each walk goes up to the president and back down, so each array holds all four employees:
+
+<img src="~/assets/img/diagrams/light/graph-flattening-light.webp" darkSrc="~/assets/img/diagrams/graph-flattening.webp" alt="An org chart with the president at the top, manager1 and manager2 below, and employee1 to employee4 at the bottom. The walk from employee1 goes up through manager1 to the president with ->works_for->person twice, then back down with <-works_for<-person twice, reaching both managers and all four employees. A side panel shows one output array per starting employee, each holding all four employees." />
+
+You can approximate the same with nested `SELECT` / `map`, but nesting grows quickly:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+CREATE 
+	-- One president
+	person:president, 
+	-- Two managers
+	person:manager1, person:manager2,
+	-- Four employees
+	person:employee1, person:employee2, person:employee3, person:employee4;
+
+-- Employees work two to a manager, managers work two to a president
+RELATE [person:manager1, person:manager2]->works_for->person:president;
+RELATE [person:employee1, person:employee2]->works_for->person:manager1;
+RELATE [person:employee3, person:employee4]->works_for->person:manager2;
+
+[person:employee1, person:employee2, person:employee3, person:employee4]
+	-- Each $p is a single record: an array<record>
+    .map(|$p| SELECT VALUE out FROM works_for WHERE in = $p.id)
+	-- Each $p is an array, so now you have to map each item inside that
+    .map(|$p| $p.map(|$p| SELECT VALUE out FROM works_for
+      WHERE in = $p.id))
+    -- Now an array<array<array<record>>>
+    .map(|$p| $p.map(|$p| $p.map(|$p| SELECT VALUE in FROM works_for
+      WHERE out = $p.id)))
+    -- Now an array<array<array<array<record>>>>
+    .map(|$p| $p.map(|$p| $p.map(|$p| $p.map(|$p| SELECT VALUE in
+      FROM works_for WHERE out = $p.id))));
+```
+
+Graph syntax keeps structure aligned with the traversal. Calling `flatten()` at each step produces a **flat** list of every record seen along the way instead:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+CREATE 
+	-- One president
+	person:president, 
+	-- Two managers
+	person:manager1, person:manager2,
+	-- Four employees
+	person:employee1, person:employee2, person:employee3, person:employee4;
+
+-- Employees work two to a manager, managers work two to a president
+RELATE [person:manager1, person:manager2]->works_for->person:president;
+RELATE [person:employee1, person:employee2]->works_for->person:manager1;
+RELATE [person:employee3, person:employee4]->works_for->person:manager2;
+
+[person:employee1, person:employee2, person:employee3, person:employee4]
+    .map(|$p| SELECT VALUE out FROM works_for WHERE in = $p.id).flatten()
+    .map(|$p| SELECT VALUE out FROM works_for WHERE in = $p.id).flatten()
+    .map(|$p| SELECT VALUE in FROM works_for WHERE out = $p.id).flatten()
+    .map(|$p| SELECT VALUE in FROM works_for WHERE out = $p.id).flatten();
+```
+
+Treat graph flattening as preserving the **shape** of the walk, not necessarily a single post-hoc array.
+
+### Grouping children under each parent
+
+A path that continues past a level gives the records at the end of the path, and the level in between is not part of the output. In the store below, `->has->category->has->item` gives every item in the store in one array, without the categories they belong to:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE store:local SET name = 'Local store';
+CREATE category:food SET name = 'Food';
+CREATE category:drinks SET name = 'Drinks';
+CREATE item:burger SET name = 'Burger';
+CREATE item:roll SET name = 'Roll';
+CREATE item:water SET name = 'Water';
+
+RELATE store:local->has->[category:food, category:drinks];
+RELATE category:food->has->[item:burger, item:roll];
+RELATE category:drinks->has->item:water;
+
+SELECT name, ->has->category->has->item.name AS items FROM store:local;
+```
+
+```surql title="Possible output"
+[
+	{
+		items: ['Roll', 'Burger', 'Water'],
+		name: 'Local store'
+	}
+]
+```
+
+To keep the items under their category, stop the path at `category` and continue from each category with `.{ }`, known as the [destructuring operator](/docs/reference/query-language/language-primitives/idioms#destructuring). The paths inside the braces start from the category:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		categories: [
+			{ items: ['Roll', 'Burger'], name: 'Food' },
+			{ items: ['Water'], name: 'Drinks' }
+		],
+		name: 'Local store'
+	}
+]'''
+
+*/
+-- Setup from the example above
+CREATE store:local SET name = 'Local store';
+CREATE category:food SET name = 'Food';
+CREATE category:drinks SET name = 'Drinks';
+CREATE item:burger SET name = 'Burger';
+CREATE item:roll SET name = 'Roll';
+CREATE item:water SET name = 'Water';
+
+RELATE store:local->has->[category:food, category:drinks];
+RELATE category:food->has->[item:burger, item:roll];
+RELATE category:drinks->has->item:water;
+
+SELECT name, ->has->category.{ name, items: ->has->item.name } AS categories FROM store:local;
+```
+
+```surql title="Output"
+[
+	{
+		categories: [
+			{ items: ['Roll', 'Burger'], name: 'Food' },
+			{ items: ['Water'], name: 'Drinks' }
+		],
+		name: 'Local store'
+	}
+]
+```
+
+A nested `SELECT` over the path gives the same result, and also allows a `WHERE`, `ORDER BY` or `LIMIT` for each level:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup from the example above
+CREATE store:local SET name = 'Local store';
+CREATE category:food SET name = 'Food';
+CREATE category:drinks SET name = 'Drinks';
+CREATE item:burger SET name = 'Burger';
+CREATE item:roll SET name = 'Roll';
+CREATE item:water SET name = 'Water';
+
+RELATE store:local->has->[category:food, category:drinks];
+RELATE category:food->has->[item:burger, item:roll];
+RELATE category:drinks->has->item:water;
+
+SELECT name, (
+    SELECT name, ->has->item.name AS items FROM ->has->category
+) AS categories FROM store:local;
+```
+
+The same approach works for record links, for example `categories.{ name, items: items.name }` for a store whose `categories` field holds record links to categories that each hold an `items` field.
+
+### Ranking records by shared connections
+
+A path through a shared record returns a record once for every route that reaches it, so the repeats count the connections. Going from a post to its tags and back to the posts with those tags, a post that shares two tags appears twice. Grouping the result and counting gives the related posts in order of how much they share:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{ shared: 2, title: 'B' },
+	{ shared: 1, title: 'D' }
+]'''
+
+*/
+CREATE post:a SET title = 'A';
+CREATE post:b SET title = 'B';
+CREATE post:c SET title = 'C';
+CREATE post:d SET title = 'D';
+CREATE tag:rust, tag:db, tag:web;
+RELATE post:a->tagged->[tag:rust, tag:db];
+RELATE post:b->tagged->[tag:rust, tag:db, tag:web];
+RELATE post:c->tagged->tag:web;
+RELATE post:d->tagged->tag:db;
+
+LET $post = post:a;
+SELECT title, count() AS shared
+FROM ($post->tagged->tag<-tagged<-post).filter(|$p| $p != $post)
+GROUP BY title
+ORDER BY shared DESC;
+```
+
+```surql title="Output"
+[
+	{ shared: 2, title: 'B' },
+	{ shared: 1, title: 'D' }
+]
+```
+
+<img src="~/assets/img/diagrams/light/graph-shared-connections-light.webp" darkSrc="~/assets/img/diagrams/graph-shared-connections.webp" alt="post:a is tagged rust and db. post:b is tagged rust, db and web, so the path from post:a reaches it twice. post:d is tagged db and is reached once. post:c is tagged only web, which post:a does not have, so it is not reached." />
+
+The `.filter()` removes the starting post, which the path also reaches through each of its own tags. A `SELECT` over an array of record IDs reads the records, so `title` is available to group by.
+
+## Symmetric relations
+
+Some relationships, such as friendship, partnership or sister cities, are the same in both directions, so it does not matter which record is `in` and which is `out`.
+
+### One edge for each pair
+
+A symmetric relationship usually needs at most one edge for each pair of records, whichever direction it was created in.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE person:one, person:two;
+
+-- Relate them like this?
+RELATE person:one->friends_with->person:two;
+-- Or like this?
+RELATE person:two->friends_with->person:one;
+```
+
+A field built from the sorted `in` and `out` values, with a **unique** index on it, allows only one edge for each pair:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE FIELD key 
+    ON TABLE friends_with
+    VALUE <string>array::sort([in, out]);
+DEFINE INDEX only_one_friendship 
+    ON TABLE friends_with
+    FIELDS key
+    UNIQUE;
+```
+
+Then a second `RELATE` from the other direction hits the index:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+CREATE person:one, person:two;
+RELATE person:one->friends_with->person:two;
+RELATE person:two->friends_with->person:one;
+```
+
+```surql title="Output of RELATE statements"
+-------- Query --------
+
+[
+	{
+		id: friends_with:dblidwpc44qqz5bvioiu,
+		in: person:one,
+		key: '[person:one, person:two]',
+		out: person:two
+	}
+]
+
+-------- Query --------
+
+"Database index `only_one_friendship` already contains
+'[person:one, person:two]',
+with record `friends_with:dblidwpc44qqz5bvioiu`"
+```
+
+### Querying both directions
+
+A `person` can be on either side of a `friends_with` edge. The `<->` operator traverses **both** directions on that edge table:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+CREATE person:one, person:two;
+RELATE person:one->friends_with->person:two;
+
+SELECT *, <->friends_with<->person AS friends FROM person;
+```
+
+Each record lists the other people in the relation, regardless of which side they were on:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+[
+	{
+		friends: [
+			person:one,
+			person:two
+		],
+		id: person:one
+	},
+	{
+		friends: [
+			person:one,
+			person:two
+		],
+		id: person:two
+	}
+]
+```
+
+To drop the current record’s own id from the list, use [`array::complement()`](/docs/reference/query-language/functions/database-functions/array#arraycomplement):
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		friends: [
+			person:two
+		],
+		id: person:one
+	},
+	{
+		friends: [
+			person:one
+		],
+		id: person:two
+	}
+]'''
+
+*/
+-- Setup
+CREATE person:one, person:two;
+RELATE person:one->friends_with->person:two;
+
+SELECT 
+	*, 
+	array::complement(<->friends_with<->person, [id]) AS friends
+FROM person;
+```
+
+```surql title="Output"
+[
+	{
+		friends: [
+			person:two
+		],
+		id: person:one
+	},
+	{
+		friends: [
+			person:one
+		],
+		id: person:two
+	}
+]
+```
+
+For more on this pattern, see the [`RELATE` statement](/docs/reference/query-language/statements/relate#bidirectional-relation-querying) and [Chapter 7 of Aeon's Surreal Renaissance](/learn/book/chapter-07#bidirectional-querying-when-a-relationship-is-equal).
+
+## Graph paths in schema fields
+
+Paths are not limited to `SELECT`; they can appear in [`DEFINE FIELD`](/docs/reference/query-language/statements/define/field):
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE FIELD employers
+  ON TABLE person VALUE SELECT VALUE <-employs<-company FROM ONLY $this;
+
+CREATE person:1, person:2, company:1;
+RELATE company:1->employs->person:1;
+person:1.*;
+```
+
+A plain `VALUE` field is computed when the record is created or updated; if the `RELATE` runs later, the field can be stale until an `UPDATE`:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		employers: [
+			company:1
+		],
+		id: person:1
+	}
+]'''
+
+*/
+-- Setup from the example above
+DEFINE FIELD employers
+  ON TABLE person VALUE SELECT VALUE <-employs<-company FROM ONLY $this;
+
+CREATE person:1, person:2, company:1;
+RELATE company:1->employs->person:1;
+
+UPDATE person:1;
+```
+
+```surql title="Output"
+[
+	{
+		employers: [
+			company:1
+		],
+		id: person:1
+	}
+]
+```
+
+A [computed field](/docs/reference/query-language/statements/define/field#restrictions-on-computed-fields) is recomputed on read:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+{
+	employers: [
+		company:1
+	],
+	id: person:1
+}'''
+
+*/
+DEFINE FIELD employers ON TABLE person COMPUTED <-employs<-company;
+
+CREATE person:1, person:2, company:1;
+RELATE company:1->employs->person:1;
+person:1.*;
+```
+
+```surql title="Output"
+{
+	employers: [
+		company:1
+	],
+	id: person:1
+}
+```
+
+## Duplicate record IDs
+
+Another way to ensure at most one edge between two records is to choose a specific ID. Because an `INSERT RELATION` statement only requires the `in` and `out` paths to be present, a statement like the one below will create a random ID for the edge such as `likes:3lmr630sb72awbzhh4cl`.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+-- 
+INSERT RELATION INTO likes {
+    in: person:one,
+    out:person:two
+};
+```
+
+If a specific ID is declared, then an attempt to insert a second edge will return an error.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = true
+
+*/
+INSERT RELATION INTO likes {
+    in: person:one,
+    out:person:two,
+    id: 1
+};
+
+INSERT RELATION INTO likes {
+    in: person:one,
+    out:person:two,
+    id: 1
+};
+```
+
+```surql title="Error output"
+'Database record `likes:1` already exists'
+```
+
+This can be used as an ad-hoc unique index, especially if the ID itself contains the IDs of the records being linked. The [`array::sort()`](/docs/reference/query-language/functions/database-functions/array#arraysort) function can also be used here for symmetric relations.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+LET $in = person:three;
+LET $out = person:four;
+
+INSERT RELATION INTO married_to {
+    in: $in,
+    out: $out,
+    id: [$in, $out].sort()
+};
+
+INSERT RELATION INTO married_to {
+    in: $out,
+    out: $in,
+    id: [$in, $out].sort()
+};
+```
+
+The final query returns the following error, thanks to the duplicate ID, despite the attempt to double the relation by putting `in` at the `out` field and vice versa.
+
+```surql title="Error output"
+'Database record `married_to:[person:four, person:three]` already exists'
+```
+
+A table defined as [`LIGHTWEIGHT`](/docs/reference/query-language/statements/define/table#using-lightweight-for-relations-without-properties) behaves this way without a chosen ID. A lightweight edge carries no fields, and its ID is made from its two endpoints, as in `follows:[person:one, person:two]`. Relating the same two records in the same direction a second time returns the edge that already exists. The ID keeps `in` before `out`, so a lightweight table is not symmetric, and relating the two records in the other direction creates a second edge:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[follows:[person:one, person:two], follows:[person:two, person:one]]"
+
+*/
+DEFINE TABLE follows TYPE RELATION IN person OUT person LIGHTWEIGHT;
+CREATE person:one, person:two;
+RELATE person:one->follows->person:two;
+-- Returns the same edge as the statement above
+RELATE person:one->follows->person:two;
+-- A second edge, in the other direction
+RELATE person:two->follows->person:one;
+
+SELECT VALUE id FROM follows;
+```
+
+```surql title="Output"
+[follows:[person:one, person:two], follows:[person:two, person:one]]
+```
+
+For friendship-oriented examples, see [Knowledge graph and social network patterns](/docs/learn/data-models/graph/knowledge-graph-and-social-network-patterns).
+
+## `RELATE` before both endpoints exist
+
+Graph edge records can exist **before** the two endpoint records are created:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[]"
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[person:two]"
+
+*/
+-- Works fine
+RELATE person:one->likes->person:two;
+person:one->likes->person;
+//- []
+-- Finally create the 'person' records
+CREATE person:one, person:two;
+person:one->likes->person;
+//- [person:two]
+```
+
+To forbid that, add [`ENFORCED`](/docs/reference/query-language/statements/define/table) on the relation table:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = true
+
+*/
+DEFINE TABLE likes TYPE RELATION IN person OUT person ENFORCED;
+RELATE person:one->likes->person:two;
+```
+
+```surql title="Error output"
+"The record 'person:one' does not exist"
+```
+
+Some workflows rely on creating the edge first (for example, a street with predictable house IDs before the houses exist). A [`DEFINE FIELD ... VALUE`](/docs/reference/query-language/statements/define/field) can describe the path from `house` to `street` and resolve once the house exists:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		id: house:[
+			'Frankfurt Road',
+			200
+		],
+		sq_m: 110.5f,
+		street: [
+			street:frankfurt_road
+		]
+	}
+]'''
+
+*/
+DEFINE FIELD street ON house VALUE $this<-contains<-street;
+CREATE street:frankfurt_road;
+RELATE street:frankfurt_road->contains->[
+    house:["Frankfurt Road", 200], 
+    house:["Frankfurt Road", 205],
+    house:["Frankfurt Road", 210],
+];
+
+-- Twelve months later once the house is built and size is known...
+CREATE house:["Frankfurt Road", 200] SET sq_m = 110.5;
+```
+
+```surql title="Output"
+[
+	{
+		id: house:[
+			'Frankfurt Road',
+			200
+		],
+		sq_m: 110.5f,
+		street: [
+			street:frankfurt_road
+		]
+	}
+]
+```
+
+## Every edge in a database
+
+A traversal starts from records that are already known. To see the whole graph instead, such as every relationship in a database you have not seen before, start from the list of tables. [`INFO FOR DB STRUCTURE`](/docs/reference/query-language/statements/info) returns every table definition, and [`record::is_edge()`](/docs/reference/query-language/functions/database-functions/record#recordis_edge) tells an edge from any other record. Together they give every edge as a triple of its two ends and its table:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ edge: 'knows', in: person:ana, out: person:ben }, { edge: 'read', in: person:ben, out: book:dune }, { edge: 'wrote', in: person:ana, out: book:dune }]"
+
+*/
+-- Setup
+CREATE person:ana, person:ben, book:dune;
+RELATE person:ana->knows->person:ben;
+RELATE person:ben->read->book:dune;
+DEFINE TABLE wrote TYPE RELATION IN person OUT book;
+RELATE person:ana->wrote->book:dune;
+
+LET $tables = (INFO FOR DB STRUCTURE)
+	.tables
+	.map(|$t| type::table($t.name));
+SELECT in, id.tb() AS edge, out FROM $tables WHERE record::is_edge(id);
+```
+
+```surql title="Output"
+[
+	{ edge: 'knows', in: person:ana, out: person:ben },
+	{ edge: 'read', in: person:ben, out: book:dune },
+	{ edge: 'wrote', in: person:ana, out: book:dune }
+]
+```
+
+This query reads every record in every table, because a table that no statement defined can hold edges and other records alike. Where the edge tables are defined with `TYPE RELATION`, the list can be limited to them, and the query then reads only the edges:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ edge: 'wrote', in: person:ana, out: book:dune }]"
+
+*/
+-- Setup from the example above
+CREATE person:ana, person:ben, book:dune;
+RELATE person:ana->knows->person:ben;
+RELATE person:ben->read->book:dune;
+DEFINE TABLE wrote TYPE RELATION IN person OUT book;
+RELATE person:ana->wrote->book:dune;
+
+LET $relations = (INFO FOR DB STRUCTURE)
+	.tables[WHERE kind.kind = 'RELATION']
+	.map(|$t| type::table($t.name));
+SELECT in, id.tb() AS edge, out FROM $relations;
+```
+
+```surql title="Output"
+[{ edge: 'wrote', in: person:ana, out: book:dune }]
+```

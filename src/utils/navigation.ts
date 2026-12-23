@@ -26,6 +26,8 @@ export interface NavLink {
     path: string;
     /** What the page covers, set only on a section hub's own data, for its cards. */
     description?: string;
+    /** The page's content hash, set on a page's sidebar so it can mark pages updated since read. */
+    hash?: string;
     children?: NavLink[];
 }
 

@@ -1,23 +1,172 @@
 ---
 position: 4
 title: Distance and proximity
-description: Measure distance between points, reason about buffers and proximity, and use geohash helpers for hierarchical location keys alongside SurrealDB geo functions.
+description: "Measure the distance and bearing between points with geo::distance and geo::bearing, find the nearest records within a radius using a SPATIAL index, and group nearby points with geohashes."
 ---
 
 # Distance and proximity
 
-Many applications need more than boolean inside/outside tests: they need to know how far apart two geometries are, whether entities fall within a buffer around a route, or a compact geohash key for bucketing nearby points.
+Proximity questions ask how far apart places are: how far a café is from the station, which cafés are within a short walk, or which direction to travel. SurrealQL answers them with two functions, `geo::distance()` and `geo::bearing()`, and with geohashes, which give nearby points a shared text key. The examples on this page use the cafés of central Edinburgh from the [geometry types](/docs/learn/data-models/geospatial/geometry-types) page.
 
-## Distance
+| Question | SurrealQL |
+| --- | --- |
+| How far apart are two points? | `geo::distance()` |
+| In which direction is one point from another? | `geo::bearing()` |
+| Which records are within a given distance? | `WHERE geo::distance(...) < $metres` |
+| Which records are nearest? | The same condition with `ORDER BY` |
+| Which points are in the same part of the map? | `geo::hash::encode()` |
 
-The shortest path between two points on the Earth is often approximated in databases using great-circle or similar metrics, depending on your CRS and functions available. SurrealDB’s [`geo::distance()`](/docs/reference/query-language/functions/database-functions/geo#geodistance) calculates the distance between two geolocation points, and can be useful when ranking “nearest” results or filtering by a maximum radius.
+<img src="~/assets/img/geospatial/edinburgh-geometries-light.webp" darkSrc="~/assets/img/geospatial/edinburgh-geometries.webp" alt="A street map of central Edinburgh with the seven example geometries drawn over it. A green rectangle covers Holyrood Park, with a small hole cut out over St Margaret's Loch, where a pink point for a kiosk sits inside the hole. Pink points mark cafés at the castle, near the station and inside the park. A purple line runs along the Royal Mile from the castle to the palace at the edge of the park. Three blue squares mark bus stops near the station, on the Royal Mile and at the palace. Two orange lines form a cycle network, one at Tollcross and one in the south of the park. Two dark pink rectangles form one multipolygon over the Royal Botanic Garden and East Princes Street Gardens. A teal rectangle with a point at its northern edge is the festival venue on the Meadows. A legend in the corner names the colour of each geometry type." />
 
-When you only need ordering, you may still use distance in an `ORDER BY` clause. When you need a hard cutoff, combine it with a `WHERE` threshold, such as `geo::distance(location, $here) < 10000`. A [`SPATIAL` index](/docs/reference/query-language/statements/define/indexes#spatial-index) on the field answers that condition without computing the distance to every record.
+## Distance between two points
 
-## Geohashes
+`geo::distance()` returns the distance between two points in metres, measured along the Earth's surface. It uses the haversine formula, which treats the Earth as a sphere, so a distance can differ from one measured on a map by a fraction of a per cent. That is close enough for finding what is nearby, but not for surveying.
 
-Geohashes approximate location with a short string that prefixes share when points are nearby, and are useful for rough bucketing and cache keys. SurrealDB provides [`geo::hash::encode()` and `geo::hash::decode()`](/docs/reference/query-language/functions/database-functions/geo) for moving between points and geohash strings.
+```surql
+/**[test]
 
-## See also
+[[test.results]]
+error = false
 
-For end-to-end examples that tie these ideas to product features, see [Location-based patterns](/docs/learn/data-models/geospatial/location-based-patterns).
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "1800f"
+
+*/
+LET $castle = (-3.2008, 55.9486);
+LET $abbey = (-3.1720, 55.9500);
+
+geo::distance($castle, $abbey).round();
+```
+
+```surql title="Output"
+1800f
+```
+
+The distance is a straight line over the surface, and not the distance along roads or paths. A distance along a route, such as the walk through the streets between the two cafés, needs the route's own data, such as a graph of streets whose edges hold the length of each one.
+
+## Direction between two points
+
+`geo::bearing()` returns the direction from the first point to the second, as an angle in degrees clockwise from north. The abbey is almost due east of the castle, so the bearing is close to 90:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "85f"
+
+*/
+LET $castle = (-3.2008, 55.9486);
+LET $abbey = (-3.1720, 55.9500);
+
+geo::bearing($castle, $abbey).round();
+```
+
+```surql title="Output"
+85f
+```
+
+## Finding records within a distance
+
+A condition on `geo::distance()` in the `WHERE` clause keeps the records within a radius. The query below finds the cafés within 1,500 metres of a visitor at the station, and `ORDER BY` puts the nearest first:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{ metres: 151f, name: 'Waverley Coffee' },
+	{ metres: 937f, name: 'Castle Rock Café' },
+	{ metres: 1079f, name: 'Abbey Strand Café' }
+]'''
+
+*/
+-- Setup
+DEFINE INDEX cafe_location ON cafe FIELDS location SPATIAL;
+CREATE cafe:castle SET name = "Castle Rock Café", location = (-3.2008, 55.9486);
+CREATE cafe:abbey SET name = "Abbey Strand Café", location = (-3.1720, 55.9500);
+CREATE cafe:loch SET name = "Loch Kiosk", location = (-3.1620, 55.9522);
+CREATE cafe:station SET name = "Waverley Coffee", location = (-3.1890, 55.9520);
+
+LET $here = (-3.1883, 55.9533);
+
+SELECT name, geo::distance(location, $here).round() AS metres
+FROM cafe
+WHERE geo::distance(location, $here) < 1500
+ORDER BY metres;
+```
+
+```surql title="Output"
+[
+	{ metres: 151f, name: 'Waverley Coffee' },
+	{ metres: 937f, name: 'Castle Rock Café' },
+	{ metres: 1079f, name: 'Abbey Strand Café' }
+]
+```
+
+The `SPATIAL` index on `location` answers the radius condition, so the query reads only the cafés near the visitor rather than computing the distance to every café in the table. Sorting by distance does not use the index, so keep a radius in the `WHERE` clause on a large table, and the sort has only the nearby records to order.
+
+## Grouping nearby points with geohashes
+
+A geohash turns a point into a short string that names a cell of the map. Each character added to the string makes the cell smaller, and points in the same cell share the same geohash, so a geohash can act as a key for everything in one part of the map.
+
+`geo::hash::encode()` takes the number of characters as its second argument. The two cafés below are about 1.8 km apart. They share the same five-character cell, which is about 4.9 by 4.9 kilometres, but are in different six-character cells, which are about 1.2 by 0.6 kilometres:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['gcvwr', 'gcvwr']"
+
+[[test.results]]
+value = "['gcvwr1', 'gcvwrc']"
+
+*/
+LET $castle = (-3.2008, 55.9486);
+LET $abbey = (-3.1720, 55.9500);
+
+[geo::hash::encode($castle, 5), geo::hash::encode($abbey, 5)];
+//- ['gcvwr', 'gcvwr']
+
+[geo::hash::encode($castle, 6), geo::hash::encode($abbey, 6)];
+//- ['gcvwr1', 'gcvwrc']
+```
+
+`geo::hash::decode()` returns the point at the centre of a geohash's cell. Two points that are close together can still fall either side of a cell's edge, so a geohash suits grouping and keys, such as counting events in each part of a city, and a radius condition suits finding what is near a point. The [location-based patterns](/docs/learn/data-models/geospatial/location-based-patterns) page uses a geohash at the start of a record ID, so that one range query reads every record in a cell.
+
+## Distance as the weight of a graph edge
+
+A distance can also be stored on a graph edge, so that a graph query can find the shortest route over many places. The blog post [Santa's route through Alberta](https://surrealdb.com/blog/santas-route-through-alberta-a-surrealdb-christmas-tale) joins each house to its nearest neighbours with edges that hold the distance between them, then finds the shortest route over those edges.

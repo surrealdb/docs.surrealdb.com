@@ -3,23 +3,13 @@ name: Re-index docs search
 # A squash merge into main arrives as a push to main, and so does a direct push.
 # Either way the content the indexer reads has changed, so both should trigger.
 #
-# The indexer pulls a repository archive from GitHub rather than crawling the
-# published site, so this does not wait for the Vercel deployment. A brand-new
-# page can therefore appear in search results shortly before its URL is live.
+# The API's docs search (`/api/docs/v1/search`) updates on its own; this
+# workflow does not trigger it.
 on:
   push:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      environment:
-        description: Which API to re-index
-        type: choice
-        required: true
-        default: production
-        options:
-          - production
-          - staging
 
 # Only what `actions/checkout` needs. The job itself never calls the GitHub API;
 # `{}` would be tempting but sets every scope to none, and checkout documents
@@ -29,54 +19,15 @@ permissions:
   contents: read
 
 jobs:
-  reindex:
-    name: Trigger re-index
-    runs-on: ubuntu-latest
-    # Worst case is five attempts of a 30s request plus four 20s waits, about
-    # four minutes. The default is six hours of runner time.
-    timeout-minutes: 10
-    steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@fa2e9d605c4eeb9fcad4c99c224cee0c6c7f3594 # v2.16.0
-        with:
-          egress-policy: audit
-
-      - name: Install Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.3.11
-
-      - name: Checkout sourcecode
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      # No setup-node and no `bun install`: the script imports only node:crypto
-      # and the global fetch, so there is nothing to resolve from node_modules.
-      - name: Trigger the re-index
-        env:
-          DOCS_WEBHOOK_SECRET: ${{ secrets.DOCS_WEBHOOK_SECRET }}
-          # A push carries no inputs, so this arrives empty and the script picks
-          # production. Read through `github.event` rather than the `inputs`
-          # context, which is only populated for workflow_dispatch - and the
-          # environment-to-host mapping lives in the script, because a workflow
-          # expression cannot be tested and this workflow never runs on a pull
-          # request.
-          REINDEX_ENVIRONMENT: ${{ github.event.inputs.environment }}
-        run: bun run search:reindex
-
   # The index behind `/docs/api/search`, which the docs site's search box calls.
-  # The job above re-indexes the API's separate copy. Vercel's production build
-  # used to keep this one current through `postbuild`; the Cloudflare build does
-  # not run that step, so this job does instead. It reads `src/content/`
-  # directly, so it needs no build.
+  # The Cloudflare build does not run `postbuild`, so this job keeps the index
+  # current. It reads `src/content/` directly, so it needs no build.
   #
   # The indexer is incremental: it embeds only pages whose content hash changed
   # and deletes records for pages that no longer exist. A run with nothing new
   # costs no OpenAI calls.
   index:
     name: Index site search
-    # A dispatch for staging re-indexes the staging API only; this index has no
-    # staging copy.
-    if: github.event_name == 'push' || github.event.inputs.environment == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One run at a time. A second push waits rather than cancelling the first,

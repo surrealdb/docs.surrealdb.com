@@ -1,14 +1,28 @@
 ---
 position: 1
 title: Working with files
-description: "File pointers, buckets, and putting or getting bytes from SurrealDB."
+description: "Store and read files in SurrealDB: define a memory bucket, write file pointers with the f prefix, and put, get, copy, list and delete files."
 ---
 
 # Working with files
 
-File values look like ordinary paths, but are prefixed with an `f` so SurrealDB knows you mean binary storage, not a plain string.
+SurrealDB can store files in a bucket and read them back in a query. A file is reached through a file pointer, which looks like a path with the bucket's name in front of it, and is prefixed with an `f` to indicate a path to binary storage instead of a plain string:
 
-To use files, a bucket must first be defined with the [`DEFINE BUCKET`](/docs/learn/schema-management/files/buckets) statement. The easiest way to experiment with file storage is to start with a bucket that holds files in memory.
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+f"my_bucket:/some_file.txt"
+```
+
+This page shows how to define a bucket and how to use the methods that write, read and manage the files in it.
+
+## Define a bucket
+
+A file pointer needs a bucket to point into, which a [`DEFINE BUCKET`](/docs/reference/query-language/statements/define/bucket) statement creates. To start, use a bucket that holds its files in memory:
 
 ```surql
 /**[test]
@@ -20,7 +34,11 @@ error = false
 DEFINE BUCKET my_bucket BACKEND "memory";
 ```
 
-Once a bucket has been defined, you can begin calling methods on file pointers such as `.put()` and `.get()` (see the [file functions](/docs/reference/query-language/functions/database-functions/file) reference).
+A memory bucket needs no setup on the server, and every example in this page and the [next one](/docs/learn/schema-management/files/file-storage-patterns) runs with it. Its files are lost when the server stops. A bucket that keeps its files in a folder on disk or in cloud object storage is defined in the same way with another `BACKEND`, as described in [Storage backends and presigned URLs](/docs/learn/schema-management/files/storage-backends).
+
+## Write and read a file
+
+Once the bucket exists, a file pointer has methods such as `.put()` to write a file and `.get()` to read it. `.get()` returns the file's contents as bytes, which can be cast to a string:
 
 ```surql
 /**[test]
@@ -39,36 +57,19 @@ match = "$result = 'Some text inside' OR $error = 'Some text inside'"
 
 */
 DEFINE BUCKET my_bucket BACKEND "memory";
+
 f"my_bucket:/some_file.txt".put("Some text inside");
+
 f"my_bucket:/some_file.txt".get();
 //- b"536F6D65207465787420696E73696465"
+
 <string>f"my_bucket:/some_file.txt".get();
 //- 'Some text inside'
 ```
 
-## See also
+## Copy, list and delete files
 
-A combination of files and SurrealDB's [encoding functions](/docs/reference/query-language/functions/database-functions/encoding#encodingcbordecode) can be used to set up ad-hoc memory storage. This can be convenient when running an instance that saves data to disk but prefers to keep certain items in memory.
-
-The following example shows how this pattern might be used for temporary storage such as a user's shopping cart during a single session.
-
-<Tabs syncKey="shell">
-
-<TabItem label="Bash">
-```bash
-# Set the allowlist env var to allow the directory to be accessed
-SURREAL_BUCKET_FOLDER_ALLOWLIST="/users/your_user_name" surreal db start
-```
-</TabItem>
-
-<TabItem label="PowerShell">
-```powershell
-# Set the allowlist env var to allow the directory to be accessed
-$env:SURREAL_BUCKET_FOLDER_ALLOWLIST = "C:\Users\your_user_name"
-surreal db start
-```
-</TabItem>
-</Tabs>
+The other methods work on files in the same way. The example below writes a file, copies it to a new name, lists the keys in the bucket, and then deletes the original:
 
 ```surql
 /**[test]
@@ -83,60 +84,52 @@ error = false
 error = false
 
 [[test.results]]
-error = false
+value = "true"
+
+[[test.results]]
+value = "['/lion_witch_wardrobe.txt', '/my_book.txt']"
+
+[[test.results]]
+match = "$result = 'Once there were four children whose names were Peter, Susan, Edmund and Lucy.' OR $error = 'Once there were four children whose names were Peter, Susan, Edmund and Lucy.'"
 
 [[test.results]]
 error = false
 
 [[test.results]]
-value = "{ items: ['shirt1'], last_updated: d'2025-11-20T01:03:24.141080Z' }"
-
-[[test.results]]
-error = false
-
-[[test.results]]
-value = "{ items: ['shirt1', 'deck_of_cards'], last_updated: d'2025-11-20T01:06:02.752429Z' }"
-
-[[test.results]]
-error = false
+value = "['/lion_witch_wardrobe.txt']"
 
 */
--- Set up a bucket in the allowlisted directory
-DEFINE BUCKET shopping_carts BACKEND "file:/users/your_user_name";
+DEFINE BUCKET my_bucket BACKEND "memory";
 
--- Convenience functions to save, decode back into
--- SurrealQL type, and delete
-DEFINE FUNCTION fn::save_file($file_name: string, $input: any) {
-    LET $file = type::file("shopping_carts", $file_name);
-    $file.put(encoding::cbor::encode($input));
-};
+f"my_bucket:/my_book.txt".put("Once there were four children whose names were Peter, Susan, Edmund and Lucy.");
 
-DEFINE FUNCTION fn::get_file($file_name: string) -> object {
-    encoding::cbor::decode(type::file("shopping_carts", $file_name).get())
-};
+-- Copy the file to a new key in the same bucket
+f"my_bucket:/my_book.txt".copy("lion_witch_wardrobe.txt");
+f"my_bucket:/lion_witch_wardrobe.txt".exists();
+//- true
 
-DEFINE FUNCTION fn::delete_file($file_name: string) {
-    type::file("shopping_carts", $file_name).delete();
-};
+-- The keys of every file in the bucket
+file::list("my_bucket").map(|$f| file::key($f.file));
+//- ['/lion_witch_wardrobe.txt', '/my_book.txt']
 
--- Save current shopping cart
-fn::save_file("temp_cart_user_24567", {
-    items: ["shirt1"],
-    last_updated: time::now()
-});
+<string>f"my_bucket:/lion_witch_wardrobe.txt".get();
+//- 'Once there were four children whose names were Peter, Susan, Edmund and Lucy.'
 
-fn::get_file("temp_cart_user_24567");
-//- { items: ['shirt1'], last_updated: d'2025-11-20T01:03:24.141080Z' }
-
--- User adds item, save over file with newer information
-fn::save_file("temp_cart_user_24567", {
-    items: ["shirt1", "deck_of_cards"],
-    last_updated: time::now()
-});
-
-fn::get_file("temp_cart_user_24567");
-//- { items: ['shirt1', 'deck_of_cards'], last_updated: d'2025-11-20T01:06:02.752429Z' }
-
--- Session is over, delete temp file
-fn::delete_file("temp_cart_user_24567");
+f"my_bucket:/my_book.txt".delete();
+file::list("my_bucket").map(|$f| file::key($f.file));
+//- ['/lion_witch_wardrobe.txt']
 ```
+
+Each method is also a function in the `file::` family, so `f"my_bucket:/my_book.txt".get()` and `file::get(f"my_bucket:/my_book.txt")` are the same call. The methods are:
+
+| Method | What it does |
+| --- | --- |
+| `.put()` | Writes a file, replacing any file at the same key. `.put_if_not_exists()` writes only when the key is free. |
+| `.get()` | Returns the contents of a file as bytes. |
+| `.head()` | Returns the metadata of a file: its size, the time it was last changed, and its content type when it has one. |
+| `.exists()` | Returns whether a file exists. |
+| `.copy()` and `.rename()` | Copy or move a file to another key in the same bucket, with `_if_not_exists` forms that leave an existing file alone. |
+| `.delete()` | Deletes a file. |
+| `file::list()` | Returns the metadata of the files in a bucket, optionally limited to a prefix or a folder. |
+
+The [file functions](/docs/reference/query-language/functions/database-functions/file) reference describes each one, with its arguments and options.
