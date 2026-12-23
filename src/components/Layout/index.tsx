@@ -1,4 +1,4 @@
-import { Box, Divider, Group, Title } from "@mantine/core";
+import { Box, Group, Title } from "@mantine/core";
 import { Eyebrow } from "@surrealdb/ui";
 import { Fragment } from "react";
 import { usePageContext } from "vike-react/usePageContext";
@@ -141,13 +141,19 @@ export function DefaultLayout({
                                 {children}
                             </Box>
                             <RelatedContent items={data.related ?? []} />
-                            <Divider my="3xl" />
+                        </ShellPanel>
+                        {/*
+                         * Previous and Next come straight after the page, so a
+                         * reader moving through a section does not pass the
+                         * feedback buttons on the way.
+                         */}
+                        <PageNavigation adjacent={data.adjacent} />
+                        <ShellPanel compact>
                             <PageContentActions
                                 contentPath={data.contentPath}
                                 lastModified={data.lastModified}
                             />
                         </ShellPanel>
-                        <PageNavigation adjacent={data.adjacent} />
                         {/*
                          * The footer sits in the content column, under the page, so
                          * the rail and "On this page" stay pinned to the very end.
