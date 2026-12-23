@@ -109,15 +109,30 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         href: "/docs/learn/security",
                         description: "Configure authentication, scopes, and access.",
                     },
+                    {
+                        label: "Extensions",
+                        href: "/docs/learn/extensions",
+                        description: "Extend SurrealDB with functions and plugins.",
+                    },
                 ],
             },
             {
                 heading: "Examples",
                 items: [
                     {
-                        label: "Tutorials & demos",
-                        href: "/docs/learn/tutorials",
-                        description: "Follow hands-on walkthroughs and demos.",
+                        label: "Demos",
+                        href: "/docs/learn/examples/demos/overview",
+                        description: "Clone and run complete applications.",
+                    },
+                    {
+                        label: "Tutorials",
+                        href: "/docs/learn/examples/tutorials/overview",
+                        description: "Build something step by step.",
+                    },
+                    {
+                        label: "Showcase",
+                        href: "/docs/learn/examples/showcase",
+                        description: "Use finished demos in the page.",
                     },
                     {
                         label: "SurrealDB Labs",
@@ -135,11 +150,6 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         description: "The AI memory and knowledge layer.",
                         external: true,
                         badge: "new",
-                    },
-                    {
-                        label: "Extensions",
-                        href: "/docs/learn/extensions",
-                        description: "Extend SurrealDB with functions and plugins.",
                     },
                 ],
             },
@@ -439,18 +449,18 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
                 items: [
                     {
                         label: "Showcase",
-                        href: "/docs/agent-memory/cookbooks/showcase",
-                        description: "Complete demos built on Agent Memory.",
+                        href: "/docs/agent-memory/examples/showcase",
+                        description: "Use finished demos in the page.",
                     },
                     {
-                        label: "Cookbooks",
-                        href: "/docs/agent-memory/cookbooks#build",
-                        description: "Step-by-step agent builds.",
+                        label: "Build",
+                        href: "/docs/agent-memory/examples#build",
+                        description: "Build an agent step by step.",
                     },
                     {
                         label: "Patterns",
-                        href: "/docs/agent-memory/cookbooks#patterns",
-                        description: "Reusable memory patterns.",
+                        href: "/docs/agent-memory/examples#patterns",
+                        description: "Add one memory behaviour to an app.",
                     },
                 ],
             },
@@ -505,7 +515,7 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
                 items: [
                     {
                         label: "Migrating",
-                        href: "/docs/agent-memory/cookbooks#migrate",
+                        href: "/docs/agent-memory/examples#migrate",
                         description: "Move from another memory layer.",
                     },
                 ],

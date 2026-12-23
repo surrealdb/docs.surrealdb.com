@@ -109,7 +109,7 @@ export const LLMS_BUNDLES: LlmsBundle[] = [
     {
         slug: "agent-memory",
         title: "Agent Memory",
-        description: "Concepts, integrations, cookbooks, reference.",
+        description: "Concepts, integrations, examples, reference.",
         prefixes: ["/agent-memory"],
     },
     {
