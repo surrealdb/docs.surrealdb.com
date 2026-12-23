@@ -1,96 +1,109 @@
 ---
 position: 6
 title: Live queries
-description: Subscribe to real-time changes with live queries in the SurrealDB Kotlin SDK.
+description: Subscribe to changes to a table with live, collect the Flow of SurrealLiveNotification values, receive JSON Patch diffs, stop a subscription with cancel or kill, and start live queries again after a reconnection in the Kotlin SDK.
 ---
 
 # Live queries
 
-[Live queries](/docs/reference/query-language/statements/live-select) push changes to your application as records are created, updated, or deleted. In the Kotlin SDK, a live subscription exposes a coroutine [`Flow`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-flow/) of notifications that you collect.
+A [live query](/docs/reference/query-language/statements/live-select) sends a notification to your application each time a record in a table is created, updated or deleted. In the Kotlin SDK, a live query is a `LiveQuerySubscription`, whose `events` property is a coroutine [`Flow`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-flow/) of notifications.
 
 > [!NOTE]
-> Live queries require a stateful connection and are only available over the **WebSocket** transport. Calling [`.live()`](/docs/reference/kotlin/api/core/surreal-client#live) over HTTP throws [`SurrealFeatureNotSupportedException`](/docs/reference/kotlin/api/errors). Check support with [`client.supports(SurrealFeature.LiveQueries)`](/docs/reference/kotlin/api/core/surreal-client#supports).
+> Live queries need a WebSocket connection. Over HTTP, `.live()` throws a `SurrealFeatureNotSupportedException`. To check first, call [`client.supports(SurrealFeature.LiveQueries)`](/docs/reference/kotlin/concepts/connecting-to-surrealdb#supports).
 
-## API references
+| Method | Description |
+| --- | --- |
+| [`client.live()`](#live) | Starts a live query and returns a subscription |
+| [`subscription.events`](#events) | A `Flow` of the notifications of the live query |
+| [`subscription.cancel()`](#cancel) | Stops the live query and closes the flow |
+| [`client.kill()`](#kill) | Stops a live query by its ID |
 
-<table>
-	<thead>
-		<tr>
-			<th scope="col">Method</th>
-			<th scope="col">Description</th>
-		</tr>
-	</thead>
-	<tbody>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#live"><code>client.live(table)</code></a></td>
-			<td scope="row" data-label="Description">Starts a live query and returns a subscription</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/live-subscription#events"><code>subscription.events</code></a></td>
-			<td scope="row" data-label="Description">A <code>Flow</code> of live notifications</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/live-subscription#cancel"><code>subscription.cancel()</code></a></td>
-			<td scope="row" data-label="Description">Stops the subscription</td>
-		</tr>
-		<tr>
-			<td scope="row" data-label="Method"><a href="/docs/reference/kotlin/api/core/surreal-client#kill"><code>client.kill(id)</code></a></td>
-			<td scope="row" data-label="Description">Kills a live query by ID</td>
-		</tr>
-	</tbody>
-</table>
+## `.live()` {#live}
 
-## Starting a live query
+Starts a live query on a table and returns a [`LiveQuerySubscription`](/docs/reference/kotlin/api/types#livequerysubscription).
 
-Call [`.live()`](/docs/reference/kotlin/api/core/surreal-client#live) with a table name to receive a [`LiveQuerySubscription`](/docs/reference/kotlin/api/core/live-subscription), then collect its [`events`](/docs/reference/kotlin/api/core/live-subscription#events) flow. Each [`SurrealLiveNotification`](/docs/reference/kotlin/api/core/live-subscription#notification) carries an `action` (`"CREATE"`, `"UPDATE"`, or `"DELETE"`) and a `result` payload.
+```kotlin title="Method syntax"
+client.live(table, diff)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `table` | `String` | The name of the table to watch. |
+| `diff` | `Boolean?` | Optional. `true` sends the changes as [JSON Patch](https://jsonpatch.com/) operations instead of whole records. |
+
+### Example usage
 
 ```kotlin
-import com.surrealdb.kotlin.SurrealFeature
 import kotlinx.coroutines.launch
 
-if (client.supports(SurrealFeature.LiveQueries)) {
-    val subscription = client.live("person")
+val subscription = client.live("person")
 
-    val job = scope.launch {
-        subscription.events.collect { event ->
-            println("${event.action}: ${event.result}")
-        }
+val job = scope.launch {
+    subscription.events.collect { notification ->
+        println("${notification.action}: ${notification.result}")
     }
 }
 ```
 
-Pass `diff = true` to receive [JSON Patch](https://jsonpatch.com/) diffs instead of the full record.
+The SDK delivers notifications only to a subscription from `.live()`. To receive only some of the changes, filter the flow in Kotlin, for example with `filter { it.action == "CREATE" }`.
 
-```kotlin
-val subscription = client.live("person", diff = true)
+## `events` {#events}
+
+A `Flow` of [`SurrealLiveNotification`](/docs/reference/kotlin/api/types#surreallivenotification) values. Each notification has the `action` that changed the record, `CREATE`, `UPDATE` or `DELETE`, the `liveQueryId` of the live query, and the `result`: the record, or the JSON Patch operations when `diff` is `true`.
+
+```kotlin title="Property syntax"
+subscription.events: Flow<SurrealLiveNotification>
 ```
 
-## Filtered live queries
+Collect the flow in one coroutine. The flow reads from a channel, so a second collector receives a share of the notifications, not a copy of them.
 
-To watch a subset of records with a `WHERE` clause, run a `LIVE SELECT` statement through [`.query()`](/docs/reference/kotlin/concepts/executing-queries); the result is the live query UUID, which you can later pass to [`.kill()`](/docs/reference/kotlin/api/core/surreal-client#kill).
+When the connection drops, the live queries of the client end, and their flows close with a `SurrealTransportException`. The server does not keep a live query for a new connection, so start each one again after the [`Connected` event](/docs/reference/kotlin/concepts/connecting-to-surrealdb#connectionevents).
 
 ```kotlin
-val liveId = client.query("LIVE SELECT * FROM person WHERE age >= 18")
+import com.surrealdb.kotlin.error.SurrealTransportException
+
+scope.launch {
+    try {
+        subscription.events.collect { notification -> handle(notification) }
+    } catch (cause: SurrealTransportException) {
+        println("live query ended: ${cause.message}")
+    }
+}
 ```
 
-## Stopping a subscription
+## `.cancel()` {#cancel}
 
-Cancel a subscription started with [`.live()`](/docs/reference/kotlin/api/core/surreal-client#live) by calling [`.cancel()`](/docs/reference/kotlin/api/core/live-subscription#cancel), which also kills the underlying live query on the server. Cancel the collecting coroutine separately.
+Stops the live query on the server and closes the flow, which ends the `collect` call that reads it.
+
+```kotlin title="Method syntax"
+subscription.cancel()
+```
+
+### Example usage
 
 ```kotlin
 subscription.cancel()
-job.cancel()
+job.join()
 ```
 
-For live queries started via raw SurrealQL, kill them with their UUID.
+## `.kill()` {#kill}
+
+Stops a live query by its ID. Use it for a live query that you started with a `LIVE SELECT` statement through [`.query()`](/docs/reference/kotlin/concepts/executing-queries#query), whose result is the ID of the live query. For a subscription from `.live()`, call `.cancel()`, which also closes the flow.
+
+```kotlin title="Method syntax"
+client.kill(liveQueryId)
+```
+
+### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `liveQueryId` | `String` | The ID of the live query. |
+
+### Example usage
 
 ```kotlin
-client.kill(liveId.toString())
+client.kill(liveQueryId)
 ```
-
-## See also
-
-- [Live subscription reference](/docs/reference/kotlin/api/core/live-subscription) for the subscription and notification types
-- [SurrealClient API reference](/docs/reference/kotlin/api/core/surreal-client) for `.live()` and `.kill()`
-- [Features and events](/docs/reference/kotlin/api/features) for checking transport support
-- [LIVE SELECT](/docs/reference/query-language/statements/live-select) for the SurrealQL statement

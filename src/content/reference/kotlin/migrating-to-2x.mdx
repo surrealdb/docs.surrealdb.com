@@ -1,0 +1,260 @@
+---
+position: 3
+title: Migrating to Kotlin SDK 2.x
+description: Move a Kotlin project from version 1 to version 2 of the SurrealDB Kotlin SDK. Covers list results for a Table target, record ID keys, values in surql variables, the request time limit, the state of each session, live queries after a lost connection, rejected tokens over HTTP, and the Agent Memory client renamed from Spectron.
+---
+
+# Migrating to Kotlin SDK 2.x
+
+Version 2 of the Kotlin SDK changes what the query builders return, how sessions share a connection, and what happens to a live query when the connection drops. It also adds support for SurrealDB 2.x and renames the Agent Memory client. Some of these changes can break a project written for version 1. This guide lists each of them, with the 1.x code and the 2.x code that replaces it where the code changes. The sections are in order of how many projects each change usually affects, so work through them from the top.
+
+> [!IMPORTANT]
+> Most of the changes compile without an error and show only when the code runs, such as the result of a builder with a `Table` target. After you update the SDK, run the tests of your project and check the code that each section names.
+
+## What changed
+
+- A builder with a `Table` or `RecordIdRange` target returns an array of records, and `.delete()` returns the records that it deleted.
+- The key of a `RecordId` keeps its type, and `toString()` puts backticks around a part of the ID that needs them.
+- `surql(sql, bindings)`, `param()` and `toJson()` throw an `IllegalArgumentException` for a `Table`, a `RecordId` or a `RecordIdRange`.
+- A request has no time limit by default.
+- Each request runs with the namespace, database, authentication and variables of its own session only.
+- A live query ends with a `SurrealTransportException` when the connection drops.
+- Over HTTP, a token that the server rejects raises a `SurrealAuthenticationException`.
+- Neither protocol reports `SurrealML` or `ExportImport`, and `SurrealML` is deprecated.
+- The Agent Memory client is in the `com.surrealdb.kotlin.memory` package, and its class names have `AgentMemory` in place of `Spectron`.
+
+## 1. Update the dependency
+
+The SDK is not on Maven Central yet. Build version 2 and publish it to your local Maven repository as [Installation](/docs/reference/kotlin/installation) describes, then change the version of the dependency:
+
+```kotlin title="1.x"
+implementation("com.surrealdb:kotlin:1.0.0")
+```
+
+```kotlin title="2.x"
+implementation("com.surrealdb:kotlin:2.0.0")
+```
+
+Version 2 depends on the same versions of Ktor, `kotlinx.serialization` and `kotlinx.coroutines` as version 1, so the other dependencies of your project do not change.
+
+## 2. Read the result of a `Table` target as a list
+
+Version 1 added `ONLY` to the statement of every builder, so each builder returned one value, and a statement that matched more than one record failed. Version 2 adds `ONLY` for a `RecordId` target only. A `Table` or `RecordIdRange` target returns an array of records, as [Targets and results](/docs/reference/kotlin/concepts/data-manipulation#targets) shows.
+
+The change applies to `.select()`, `.create()`, `.update()`, `.upsert()`, `.merge()`, `.patch()` and `.delete()`. A `.create()` with a `Table` target creates one record and returns it in an array:
+
+```kotlin title="1.x"
+val ada: Person = client.create(Table("person"))
+    .content(client.json.encodeToJsonElement(Person("Ada", 36)))
+    .awaitAs()
+```
+
+```kotlin title="2.x"
+val created: List<Person> = client.create(Table("person"))
+    .content(client.json.encodeToJsonElement(Person("Ada", 36)))
+    .awaitAs()
+val ada = created.single()
+```
+
+To get one record without a list, give the record an ID and use the ID as the target, such as `RecordId("person", "ada")`.
+
+`.delete()` returns the records that it deleted, as a `RETURN BEFORE` clause does. Version 1 returned nothing. When you delete the records of a table and do not need them, call `.returnMode(ReturnMode.None)`, so that the server does not send them.
+
+## 3. Check the code that reads a `RecordId`
+
+In version 1, the key of a [`RecordId`](/docs/reference/kotlin/api/values/record-id) was a `String`. In version 2, the `id` property has the type `Any` and holds a key such as a `String`, an `Int`, a `Long`, a `JsonArray` or a `JsonObject`, so code that reads it as a `String` needs a cast. `toString()` gives the ID as SurrealQL text, with backticks around a table name or a key that needs them, so the text can differ from the text of version 1:
+
+```kotlin title="1.x"
+val customer = RecordId("customer", "acme-ltd")
+println(customer) // customer:acme-ltd
+val key: String = customer.id
+```
+
+```kotlin title="2.x"
+val customer = RecordId("customer", "acme-ltd")
+println(customer) // customer:`acme-ltd`
+val key = customer.id as String
+```
+
+Check the code that stores the text of a `RecordId` or compares it with other text. The `start` and `end` of a `RecordIdRange` change in the same way, to the type `Any?`.
+
+A `String` key is a string in both versions, so `RecordId("customer", "1")` is the record ``customer:`1` ``. To use a record whose key is a number, such as `customer:1`, pass a number: `RecordId("customer", 1)`.
+
+## 4. Write a `Table` or `RecordId` into a query with `value()`
+
+JSON has no type for a table or a record ID. In a JSON variable, version 1 sent a `Table`, a `RecordId` or a `RecordIdRange` as an object with a `$type` key, which the server stored and compared as a plain object. Version 2 throws an `IllegalArgumentException` for these values in each function that converts a value to JSON: `toJson()`, `surql(sql, bindings)` and the `param()` function of `surql { }`.
+
+Use the `value()` function of [`surql { }`](/docs/reference/kotlin/api/utilities/surql#block) in place of a variable:
+
+```kotlin title="1.x"
+val query = surql(
+    "SELECT * FROM invoice WHERE customer = \$customer",
+    "customer" to RecordId("customer", "acme-ltd"),
+)
+```
+
+```kotlin title="2.x"
+val query = surql {
+    +"SELECT * FROM invoice WHERE customer = "
+    value(RecordId("customer", "acme-ltd"))
+}
+```
+
+`value()` writes a `RecordId` as a call to `type::record()`, with the text of the ID in a variable. A query that you send with `.query()` can do the same: send the text of the ID as a string, and convert it in the query with `type::record()`. The query builders take all three types as targets.
+
+## 5. Set a time limit for requests
+
+Version 1 failed a request that had no reply after 30 seconds. In version 2, `requestTimeoutMillis` is `0` by default, which sets no limit, so the SDK does not stop a long query. With the default HTTP client, a connection attempt still fails after 30 seconds. To keep the limit of version 1, set it in the configuration:
+
+```kotlin
+val config = SurrealClientConfig(
+    url = "wss://db.example.com",
+    requestTimeoutMillis = 30_000,
+)
+```
+
+## 6. Give each session its own namespace, database and variables
+
+This section applies to a client that uses more than one session, and to a project that uses `.let()` or `.unset()`.
+
+Over WebSocket, the sessions of a client share one session on the server. Version 1 sent the namespace, database and token of a session only when the session had them, so a session without them ran its queries with the namespace, database and authentication of the session before it. `.let()` set the variable on the shared server session, where every session could read it. Over HTTP, `.let()` had no effect, because the server runs each request in a new session.
+
+Version 2 runs each request with the state of its own session only. A new session starts with no namespace, database, authentication or variables. [`.let()`](/docs/reference/kotlin/concepts/executing-queries#let) keeps the variable in the SDK and sends it with each query of that session, over WebSocket and over HTTP. In each session, select the namespace and database, sign in, and set the variables that its queries use:
+
+```kotlin title="1.x"
+client.signin(credentials)
+client.use("acme", "main")
+client.let("currency", JsonPrimitive("EUR"))
+
+val reports = client.newSession()
+reports.query("SELECT * FROM invoice WHERE currency = \$currency")
+```
+
+```kotlin title="2.x"
+client.signin(credentials)
+client.use("acme", "main")
+
+val reports = client.newSession()
+reports.signin(credentials)
+reports.use("acme", "main")
+reports.let("currency", JsonPrimitive("EUR"))
+reports.query("SELECT * FROM invoice WHERE currency = \$currency")
+```
+
+In these examples, `credentials` is the `JsonObject` that the application signs in with. When the requests change from one session to another, the SDK sends the state of the next session to the server, which can take up to four extra round trips. [How sessions share a connection](/docs/reference/kotlin/concepts/multiple-sessions#sharing) explains how to keep these switches few.
+
+## 7. Start a live query again after the connection drops
+
+The server ends a live query when its connection closes. In version 1, the flow of a live query stayed open after the WebSocket connection dropped, and received no more notifications. In version 2, the flow ends with a `SurrealTransportException`, so code that collects the flow without a `try` fails with that exception.
+
+Catch the exception, and start the live query again when the client connects. Each new connection sends a `Connected` event on [`connectionEvents`](/docs/reference/kotlin/concepts/connecting-to-surrealdb#connectionevents):
+
+```kotlin title="1.x"
+val subscription = client.live("order")
+scope.launch {
+    subscription.events.collect { notification -> handle(notification) }
+}
+```
+
+```kotlin title="2.x"
+import com.surrealdb.kotlin.engine.SurrealConnectionEvent
+import com.surrealdb.kotlin.error.SurrealTransportException
+
+scope.launch {
+    client.connectionEvents.collect { event ->
+        if (event is SurrealConnectionEvent.Connected) {
+            val subscription = client.live("order")
+            launch {
+                try {
+                    subscription.events.collect { notification -> handle(notification) }
+                } catch (cause: SurrealTransportException) {
+                    println("live query ended: ${cause.message}")
+                }
+            }
+        }
+    }
+}
+```
+
+The server does not send the changes that happen while the client is not connected. If the application needs them, select the records again after the client connects.
+
+## 8. Catch `SurrealAuthenticationException` for a rejected token over HTTP
+
+Over HTTP, the server answers with the status 401 when it rejects the token of a request, for example because the token expired. Version 1 raised a `SurrealTransportException` for this status. Version 2 raises a [`SurrealAuthenticationException`](/docs/reference/kotlin/api/errors#surrealauthenticationexception), as it does over WebSocket, so [automatic sign-in](/docs/reference/kotlin/concepts/authentication#autoauthenticate) also works over HTTP.
+
+In version 1, `.signin()` sent the rejected token with its request, so it failed with the same status. In version 2, `.signin()`, `.signup()`, `.authenticate()`, `.invalidate()` and `.reset()` do not send the stored token, so a new sign-in replaces a token that the server rejected:
+
+```kotlin
+import com.surrealdb.kotlin.error.SurrealAuthenticationException
+
+try {
+    client.query("SELECT * FROM invoice")
+} catch (e: SurrealAuthenticationException) {
+    client.signin(credentials)
+}
+```
+
+The renewal of tokens also changed. Version 1 tried to renew a token with `signin`, which the server refused, and ignored the error. Version 2 renews the token with the `refresh` method of SurrealDB 3.0 and later, as [Token renewal](/docs/reference/kotlin/concepts/authentication#token-renewal) describes. A renewal that fails arrives on `connectionEvents` as an `Error` event, which version 1 did not send.
+
+## 9. Remove the checks for `SurrealML` and `ExportImport`
+
+Version 1 reported `SurrealFeature.ExportImport` and `SurrealFeature.SurrealML` on both protocols, but the SDK has no methods for import, export or SurrealML. Version 2 reports neither, so [`.supports()`](/docs/reference/kotlin/concepts/connecting-to-surrealdb#supports) returns `false` for both. `SurrealML` is deprecated, because SurrealDB 4.0 removed SurrealML, and code that names it compiles with a warning. Remove these checks and the code that depends on them.
+
+## 10. Update the Agent Memory client {#agent-memory}
+
+This section applies only to a project that uses the [Agent Memory client](/docs/agent-memory/integrations/sdks/kotlin) of the SDK. Version 2 moves the client from the `com.surrealdb.kotlin.spectron` package to `com.surrealdb.kotlin.memory`, together with its `model` and `ns` packages, and renames each class that had `Spectron` in its name. The constructor takes the same arguments:
+
+```kotlin title="1.x"
+import com.surrealdb.kotlin.spectron.Spectron
+import com.surrealdb.kotlin.spectron.SpectronNotFoundException
+import com.surrealdb.kotlin.spectron.model.InferMode
+
+val memory = Spectron(contextId = "acme-prod", apiKey = apiKey, endpoint = endpoint)
+```
+
+```kotlin title="2.x"
+import com.surrealdb.kotlin.memory.AgentMemory
+import com.surrealdb.kotlin.memory.AgentMemoryNotFoundException
+import com.surrealdb.kotlin.memory.model.InferMode
+
+val memory = AgentMemory(contextId = "acme-prod", apiKey = apiKey, endpoint = endpoint)
+```
+
+| Version 1 | Version 2 |
+| --- | --- |
+| `Spectron` | `AgentMemory` |
+| `SpectronSession` | `AgentMemorySession` |
+| `SpectronException` and the exceptions that extend it, such as `SpectronNotFoundException` | `AgentMemoryException` and the exceptions that extend it, such as `AgentMemoryNotFoundException` |
+| The other classes of the `ns` package, such as `SpectronDocuments` and `SpectronSessions` | The same names with `Namespace` at the end in place of `Spectron` at the start, such as `DocumentsNamespace` and `SessionsNamespace` |
+
+Version 2 also changes these parts of the client:
+
+- `documents.reprocess()` replaces the file of a document and runs the ingestion again. After the ID of the document, it takes the same arguments as `upload()`, so pass the new file: `memory.documents.reprocess(documentId, file, filename)`. Version 1 sent no file.
+- In `DocumentPageJson`, `ChunkPageJson` and `KeywordPageJson`, the property `page`, a `PageMeta?` with `hasMore`, `nextCursor` and `totalSize`, replaces the numbers `page`, `pageSize` and `total`.
+- A status that no other exception covers, such as 409 or 415, raises `AgentMemoryHttpException`. Version 1 raised `SpectronServerException`, which in version 2 covers only the 5xx statuses. A response that the client cannot decode raises `AgentMemoryTransportException`, where version 1 raised a `SerializationException` or a `NullPointerException`.
+- `Tier` has the new value `ESCALATED`, which replaces the deprecated `FULL_CONTEXT`, and `ResultKind` has the new values `ACTION` and `TURN`. A `when` over one of these enums without an `else` branch does not compile until it has a branch for each new value. In `TierCountsJson`, read `escalated` in place of the deprecated `fullContext`.
+
+## New in version 2
+
+- Support for SurrealDB 2.x. The query builders write SurrealQL that SurrealDB 2.x, 3.x and 4.x all parse. Manual transactions and token renewal need SurrealDB 3.0 or later.
+- [Record IDs](/docs/reference/kotlin/concepts/value-types#recordid) with a number, an array or an object as the key, and [ranges of record IDs](/docs/reference/kotlin/concepts/value-types#recordidrange) as the target of a builder.
+- Agent Memory requests that use the parameter names that the API reads, so `documents.list()` applies its `mimeType` filter and page size, and `documents.chunks()` applies its page size. `principals.list()`, `scopes.list()` and `keys.list()` read the first page of the list that the server returns.
+
+## Migration checklist
+
+1. Build version 2 of the SDK, and change the version of the dependency to `2.0.0`.
+2. Find each builder with a `Table` or `RecordIdRange` target, and read its result as a list. Check the code that uses the result of `.delete()`.
+3. Find the code that reads `RecordId.id`, and the code that stores or compares the text of a `RecordId`.
+4. Where `surql(sql, bindings)`, `param()` or `toJson()` gets a `Table`, a `RecordId` or a `RecordIdRange`, write the value with `value()` in a `surql { }` block.
+5. Set `requestTimeoutMillis` if your requests need a time limit.
+6. In each session, select the namespace and database, sign in, and set the variables that the queries of the session use.
+7. Catch the `SurrealTransportException` that ends the flow of a live query, and start the live query again after the `Connected` event.
+8. Over HTTP, catch `SurrealAuthenticationException` for a rejected token.
+9. Remove the checks for `SurrealFeature.SurrealML` and `SurrealFeature.ExportImport`.
+10. If the project uses the Agent Memory client, change its imports and class names, and update the calls that section 10 lists.
+11. Run the tests of your project against your server.
+
+## See also
+
+- [3.x to 4.x upgrade guide](/docs/operate/upgrading/3x-to-4x) for upgrading the server
+- [Agent Memory Kotlin SDK reference](/docs/agent-memory/reference/sdk-kotlin) for the classes of the Agent Memory client

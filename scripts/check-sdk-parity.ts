@@ -100,7 +100,7 @@ const KNOWN_GAPS: Record<string, Record<string, string>> = {
     "import-and-export": {
         javascript: "Not written yet.",
         java: "Not written yet.",
-        kotlin: "Not written yet.",
+        kotlin: "The Kotlin SDK has no import or export methods.",
         mojo: "Not written yet.",
         swift: "Not written yet.",
         php: "Not written yet.",
