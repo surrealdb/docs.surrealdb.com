@@ -124,9 +124,35 @@ The object store credentials are never in the file. Set `AWS_ACCESS_KEY_ID` and 
 | `zone_policy` | `SURREALDS_ZONE_POLICY` | `mandate-two` | What the group does without a node in a second zone. See [Zone policy](#zone-policy). |
 | `log_disk_bytes` | `SURREALDS_LOG_DISK_BYTES` | 4 GiB | How many bytes of sealed log segments and live log the node keeps on its volume. Once the node holds more, it drops segments that the object store already holds. Under a steady write load the log takes up to this much of the volume, so a large volume with the default leaves most of it unused. From SurrealDB 4.1.1, the [Kubernetes operator](/docs/operate/enterprise/product/surrealds/kubernetes-operator) does not set it, so set it in `spec.env` to give a larger volume more room. The 4.1.0 operator set it to half of the smallest node volume when that was more than 4 GiB. |
 | `memory_bytes` | `SURREALDS_MEMORY_BYTES` | The process's memory limit, or the machine's total memory | The memory the node sizes its caches and buffers from. SurrealDB runs in the same process, so you can give the node less than the machine has. |
-| `fold_threads` | `SURREALDS_FOLD_THREADS` | 1 to 4, from the CPU cores and the node's memory | How many threads merge recent commits into the main storage. The default is at most 1 thread with 512 MiB of memory or less, 2 with up to 1 GiB, and 4 with more. Set a lower number to leave more CPU for queries. `0` is refused. From SurrealDB 4.1.5. |
+| `fold_threads` | `SURREALDS_FOLD_THREADS` | 1 to 4, from the CPU cores and the node's memory | How many parts of the data a compaction works on at the same time. From SurrealDB 4.1.5. See [Compaction threads](#compaction-threads). |
 
 The other fields, such as the lease and timeout settings, have defaults that suit most groups. Do not change them unless SurrealDB support asks you to.
+
+### Compaction threads
+
+<Since v="v4.1.5" />
+
+Compaction merges recent commits into the main storage in the background. The metrics and settings call it a fold. A compaction divides its work into parts, and `fold_threads` (`SURREALDS_FOLD_THREADS`) sets how many parts are in progress at the same time. While one part waits for a read from the object store, the others continue. The result is the same with any number.
+
+The default suits most nodes. It is the number of CPU cores the process can use, up to a maximum that depends on the node's memory (`memory_bytes`):
+
+| Memory | Maximum by default |
+| --- | --- |
+| 512 MiB or less | 1 |
+| More than 512 MiB, up to 1 GiB | 2 |
+| More than 1 GiB | 4 |
+
+A node with fewer than four cores therefore uses a lower number without any change from you. A CPU limit on a container counts as the number of cores. A Kubernetes CPU request does not, so a pod with a request and no limit counts all the cores of its machine.
+
+- **CPU:** The parts take turns on one thread for most of a compaction, so a higher number does not use that many cores. Only a short step that builds the upper levels of the storage tree runs on several cores. A lower number therefore frees little CPU for queries.
+- **Memory:** Each part has its own buffers. On a node with 4 GiB of memory or more, the node allows for up to about 210 MiB during a compaction with 1 thread and about 510 MiB with 4, or about 100 MiB for each extra thread. These are the sizes the node plans for, not measurements. On a smaller node the buffers shrink, so that the plan stays within half of the memory that the caches leave free.
+- **Speed:** A higher number helps when a compaction spends its time on reads from the object store and the changes are spread over many tables or keys. It helps little when most changes are in one small range of keys, because one part then holds most of the work.
+
+Set a lower number, such as `1`, when memory use rises too far while a compaction runs, or when the object store limits the node's requests. The compaction can then take longer, and more commits wait for the next one.
+
+You can also set a number above 4, and a number you set is not reduced to the number of cores. Compare `surrealdb_storage_ds_fold_elapsed_ms` before and after the change, because a higher number is not always faster. The [compaction metrics](/docs/operate/observability/surrealds-metrics#compaction) also show when a compaction runs and how many commits wait. A node refuses to start with `0`, or with a number whose buffers do not fit in its memory.
+
+Only the sequencer compacts, and any node can become the sequencer, so set the same number on every node of a group. A node reads the setting when it starts.
 
 ## Peers
 
