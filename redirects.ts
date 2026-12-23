@@ -263,14 +263,27 @@ function extensionRedirects(): Redirect[] {
         ["reference/cli/db/commands/module", "reference/cli/ext"],
         ["reference/cli/db/commands/extension", "reference/cli/ext"],
         ["reference/cli/modules", "reference/cli/ext"],
+        ["learn/extensions/guides/creating-custom-modules", "learn/extensions/writing-extensions"],
+        ["learn/extensions/guides/module-architecture", "learn/extensions/how-extensions-run"],
+        // The Learn pages on extensions are one folder.
+        ["learn/extensions/plugins/overview", "learn/extensions"],
+        ["learn/extensions/plugins/quick-tutorial", "learn/extensions/quick-tutorial"],
+        ["learn/extensions/plugins/further-examples", "learn/extensions/quick-tutorial"],
+        ["learn/extensions/plugins", "learn/extensions"],
         [
-            "learn/extensions/guides/creating-custom-modules",
             "learn/extensions/guides/creating-custom-extensions",
+            "learn/extensions/writing-extensions",
         ],
         [
-            "learn/extensions/guides/module-architecture",
-            "learn/extensions/guides/extension-architecture",
+            "learn/extensions/guides/using-surrealdb-extensions",
+            "learn/extensions/signing-and-installing",
         ],
+        [
+            "learn/extensions/guides/extension-attribute-reference",
+            "reference/extensions/attributes",
+        ],
+        ["learn/extensions/guides/extension-architecture", "learn/extensions/how-extensions-run"],
+        ["learn/extensions/guides", "learn/extensions"],
         ["explore/cli/modules", "reference/cli/guides/extensions"],
     ];
 

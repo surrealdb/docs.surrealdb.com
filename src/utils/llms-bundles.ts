@@ -67,8 +67,8 @@ export const LLMS_BUNDLES: LlmsBundle[] = [
     {
         slug: "server",
         title: "Server reference",
-        description: "Environment variables, errors, system information.",
-        prefixes: ["/reference/server"],
+        description: "Environment variables, errors, system information, extensions.",
+        prefixes: ["/reference/server", "/reference/extensions"],
     },
     {
         slug: "cli",

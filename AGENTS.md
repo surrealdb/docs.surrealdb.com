@@ -1176,7 +1176,7 @@ two aligned when adding a section or moving a page:
 | Learn       | `learn/*`: database basics, querying, schema, data models, security, extensions, and examples (demos, tutorials, showcase) | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the examples (showcase, builds, patterns, migrations) in the menu |
 | Integrate   | `integrate/*`: integrations, AI agents, embedding, migrating              | Integrations and migration guides                                        |
 | Operate     | `operate/*`: Cloud instances, Earth, organisations, enterprises, observability, self-hosting, upgrading | `agent-memory/operate`: Enterprise deployments and configuration |
-| Reference   | SurrealQL, protocols, server reference, CLI, Studio, SDKs                 | REST API, MCP tools, CLI, SDKs, configuration                            |
+| Reference   | SurrealQL, protocols, server reference, extensions, CLI, Studio, SDKs     | REST API, MCP tools, CLI, SDKs, configuration                            |
 
 A page goes in the section whose job it does in the other product too:
 concepts and examples under Learn, connecting to code and tools under

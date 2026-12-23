@@ -277,6 +277,11 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         description:
                             "Environment variables, errors, and what SurrealQL reports about the system.",
                     },
+                    {
+                        label: "Extensions",
+                        href: "/docs/reference/extensions",
+                        description: "The #[surrealism] attributes and the package.toml file.",
+                    },
                 ],
             },
             {
