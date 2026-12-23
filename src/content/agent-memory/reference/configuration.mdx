@@ -63,6 +63,8 @@ Each Context stores a `config` object. Pass it under `"config"` on `POST /api/v1
 | `providers.cerebras` | string | Cerebras API key for this Context. |
 | `providers.openrouter` | string | OpenRouter API key for this Context. |
 | `judge` | object (optional) | Ingest judge settings: `enabled`, `input`, `rows`, `on_error`, `on_warn`, `record_pass`, `retention_days` and `retain_inputs`. Absent means no judge. See [Judge settings](/docs/agent-memory/learn/operations/ingest-judge#judge-settings). |
+| `rules` | object (optional) | Deterministic pre-judge input rules and optional HTTPS vault tokeniser (`enabled`, `rules`, `tokeniser`, and patch-only `clear_tokeniser`). Absent means no input rules run. See [Pre-judge input rules](#pre-judge-input-rules). |
+| `stages` | object (optional) | Per-Context switches for background inference passes: `consolidation`, `rollup`, `gist`, `elaboration` and `ingest_elaboration`. Absent or omitted flags default to `true`. See [Cognitive stage switches](#cognitive-stage-switches). |
 | `prompt_addendums` | object (optional) | Operator guidance added to the system prompt of one stage, keyed by `extraction`, `consolidation`, `elaboration`, `gist`, `rollup`, `chat` or `judge`. At most 4,000 characters each. `""` clears a stage. See [Guide the judge with a prompt addendum](/docs/agent-memory/learn/operations/ingest-judge#guide-the-judge-with-a-prompt-addendum). |
 
 Each stage takes an object with a `provider` (`openai`, `anthropic`, `google`, `cerebras` or `openrouter`) and a `model`. The provider must have a key available to the Context. For OpenAI and Google, the model must be one the server knows for that provider, so an id such as `gemini-2.5-pro` is rejected with `400`. Anthropic accepts any non-empty id, OpenRouter needs a `vendor/model` id, and Cerebras needs an id with no `/`.
@@ -170,6 +172,38 @@ These limits apply to the whole deployment:
 Raising `k` only returns more of the fused answer. The candidate pool that retrieval searches is internal and does not grow with `k`. [Section expansion](/docs/agent-memory/learn/retrieve/recall#section-expansion) is on by default.
 
 Requests above the query ceiling return **`400 Bad Request`**.
+
+## Pre-judge input rules
+
+Deterministic rules run on caller strings after non-whitespace control-character stripping and before `pii_redaction_enabled` and the ingest judge. See [Pre-judge input rules and tokenisation](/docs/agent-memory/learn/operations/ingest-judge#pre-judge-input-rules-and-tokenisation).
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `rules.enabled` | boolean | `false` | Master switch for pre-judge input rules. |
+| `rules.rules` | array | `[]` | Ordered list of up to 32 rules. On a configuration patch, `rules.rules` replaces the full list. |
+| `rules.rules[].id` | string | required | Unique rule identifier within the block (`1-64` characters, no control characters). Never logged or returned in errors. |
+| `rules.rules[].kind` | string | required | `preset` or `regex`. |
+| `rules.rules[].preset` | string (optional) | none | Built-in detector when `kind` is `preset`: `payment_card`, `credential`, `email`, `phone`, `ssn`, `api_key`, `ipv4` or `ipv6`. |
+| `rules.rules[].pattern` | string (optional) | none | Linear-time regular expression (`1-512` characters) when `kind` is `regex`. Must not match the empty string or use look-around or back-references. |
+| `rules.rules[].action` | string | required | `redact`, `deny` or `tokenise`. |
+| `rules.tokeniser.url` | string | required for `tokenise` | `https://` endpoint that accepts `POST {"value": "..."}` and returns `2xx {"token": "..."}` (`1-256` printable non-whitespace characters). |
+| `rules.tokeniser.timeout_ms` | integer | `2000` | Per-call timeout in milliseconds (`1-5000`). One input allows up to 64 tokenised spans and 10 seconds total. |
+| `rules.tokeniser.on_error` | string | `fail` | `fail` refuses the write with `422` (`tokeniser_unavailable`). `redact` substitutes the redaction placeholder. |
+| `rules.clear_tokeniser` | boolean (patch only) | none | Set `true` in a configuration patch to remove an existing `tokeniser`. |
+
+## Cognitive stage switches
+
+Per-Context boolean switches disable background LLM derivation stages while leaving turn extraction (`infer` on `POST /facts`), document extraction (`ingestion_profile`), `/chat` and the ingest judge active. See [Control background inference stages](/docs/agent-memory/learn/operations/forget#control-background-inference-stages).
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `stages.consolidation` | boolean | `true` | Enables scheduled observation consolidation and `POST /{ctx}/consolidate`. Setting `false` also pauses `rollup`, `gist` and the fact-summary backfill. |
+| `stages.rollup` | boolean | `true` | Enables topic rollup generation (`rollup_*`) inside scheduled consolidation passes. |
+| `stages.gist` | boolean | `true` | Enables inferred-disposition generation (`gist_*`) inside scheduled consolidation passes. |
+| `stages.elaboration` | boolean | `true` | Enables scheduled relation-elaboration sweeps and `POST /{ctx}/elaborate`. |
+| `stages.ingest_elaboration` | boolean | `true` | Enables inline elaboration when `POST /{ctx}/facts` creates a new entity. |
+
+When a stage is `false`, the scheduler enqueues no jobs for it, already-queued worker jobs complete immediately as no-ops, and on-demand `POST /{ctx}/consolidate` or `POST /{ctx}/elaborate` calls return `409 Conflict` without calling an LLM.
 
 ## Reconciliation
 
