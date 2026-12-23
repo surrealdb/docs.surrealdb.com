@@ -373,7 +373,7 @@ instead", is about a different subject and goes last.
 
 **See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
 
-In Learn, Integrate and Operate, a `## See also` list never links a page in the same section, meaning the same folder. The sidebar and Previous and Next already lead there, so such a link points at a page the reader reaches anyway. What a See also is for is the page in another part of the docs, such as the reference for a clause that a guide has explained. When removing the same-section links leaves none, the page has no See also. `bun run check:content` warns about each such link.
+In Learn, Integrate and Operate, a `## See also` list never links a page in the same section, meaning the same collection, such as `learn/security` with its `authentication` and `authorization` folders. The sidebar holds that collection's group open and Previous and Next lead through it, so such a link points at a page the reader reaches anyway. What a See also is for is the page in another part of the docs, such as the reference for a clause that a guide has explained. When removing the same-section links leaves none, the page has no See also. `bun run check:content` warns about each such link.
 
 Recency breaks ties, not rules. Among sections of similar difficulty, a newer
 feature - one carrying a recent `<Since>` - goes lower, because fewer readers
@@ -791,7 +791,7 @@ thing, not when it passes a word count.
 Orientation for the reader is a different thing, and whether a page needs it depends on how well the reader already knows its subject:
 
 - **The subject is simple and familiar**, such as `DEFINE TABLE`, a data type or installing an SDK. Start with the subject itself and no preparation: "When you define a schema, `DEFINE TABLE`…". A sentence such as "This page describes `DEFINE TABLE`" is filler there.
-- **The subject is new to the reader, narrow or specific, or the page is long.** Examples are a demo, a cookbook recipe, a migration from another product, or a feature the reader has not met yet. A short preparatory sentence is fine there and often needed: "This page shows…", "This guide is for teams that run SurrealDS themselves", "The following sections demonstrate…". Without one, the page opens with an exact noun phrase such as "The history that the Vulcan, Alberta demo gives to Agent Memory…", and the reader wonders why the page assumes they already know about it.
+- **The subject is new to the reader, narrow or specific, or the page is long.** Examples are a demo, a tutorial, a migration from another product, or a feature the reader has not met yet. A short preparatory sentence is fine there and often needed: "This page shows…", "This guide is for teams that run SurrealDS themselves", "The following sections demonstrate…". Without one, the page opens with an exact noun phrase such as "The history that the Vulcan, Alberta demo gives to Agent Memory…", and the reader wonders why the page assumes they already know about it.
 
 The same goes for a sentence on a long page that says what order its sections take, advice on how to use the page ("work through the changes from the top"), and a pointer to the material ("the example below", "the table below links each task to the section that covers it"). Never replace an orientation sentence with a passive or subjectless version ("is described here", "The recipe follows.", "The SDK is installed first."), which keeps the reference to the page and loses the meaning. A rewrite has to say the same thing at least as clearly as the sentence it replaces.
 
@@ -1036,7 +1036,7 @@ bun run generate:function-page
 
 ### Capabilities names
 
-The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the guide's route names table or its `--allow-experimental` option lacks a name, or lists one the release does not accept. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
+The [capabilities reference](src/content/reference/server/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the route names table or the experimental features table lacks a name, or lists one the release does not accept. The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) in Learn shows when to use each kind of capability and links to the reference for the names. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
 
 ## Deployment targets
 
@@ -1178,17 +1178,17 @@ two aligned when adding a section or moving a page:
 | Section     | Database                                                                  | Agent Memory                                                             |
 | ----------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | Get started | Overview, running SurrealDB, language quickstarts, agent setup            | Welcome, quickstarts                                                     |
-| Learn       | `learn/*`: database basics, querying, schema, data models, security, tutorials and demos | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the cookbooks and showcase in the menu |
+| Learn       | `learn/*`: database basics, querying, schema, data models, security, extensions, and examples (demos, tutorials, showcase) | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the examples (showcase, builds, patterns, migrations) in the menu |
 | Integrate   | `integrate/*`: integrations, AI agents, embedding, migrating              | Integrations and migration guides                                        |
 | Operate     | `operate/*`: Cloud instances, Earth, organisations, enterprises, observability, self-hosting, upgrading | `agent-memory/operate`: Enterprise deployments and configuration |
-| Reference   | SurrealQL, protocols, server reference, CLI, Studio, SDKs                 | REST API, MCP tools, CLI, SDKs, configuration                            |
+| Reference   | SurrealQL, protocols, server reference, extensions, CLI, Studio, SDKs     | REST API, MCP tools, CLI, SDKs, configuration                            |
 
 A page goes in the section whose job it does in the other product too:
 concepts and examples under Learn, connecting to code and tools under
 Integrate, running and configuring under Operate. The names are chosen so that
 neither suggests a step towards the other. The Agent Memory Integrate hub is
 `agent-memory/index/integrate.mdx`, in its root collection like the database
-hubs, because its pages live in the `integrations` and `cookbooks` collections.
+hubs, because its pages live in the `integrations` and `examples` collections.
 
 Each level of navigation appears in one place. The top bar lists the sections,
 a section's menu and hub page list its parts, and the sidebar lists the whole

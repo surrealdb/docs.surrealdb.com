@@ -32,6 +32,11 @@ export const COUNTERPART_PAGES: CounterpartPair[] = [
     { surrealdb: "/operate", "agent-memory": "/agent-memory/operate", exact: true },
     { surrealdb: "/reference", "agent-memory": "/agent-memory/reference", exact: true },
 
+    // The examples sections. Any page in one goes to the other's landing
+    // page, except a showcase page, which goes to the other's showcase.
+    { surrealdb: "/learn/examples", "agent-memory": "/agent-memory/examples" },
+    { surrealdb: "/learn/examples/showcase", "agent-memory": "/agent-memory/examples/showcase" },
+
     // SDKs both products have.
     {
         surrealdb: "/reference/javascript",

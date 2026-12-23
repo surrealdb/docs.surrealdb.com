@@ -1,20 +1,109 @@
 ---
-position: 3
+position: 2
 title: Capabilities
-description: SurrealDB is secure by default and is suitable for all database use cases. It offers powerful features like scripting, functions or network access from within your SurrealQL queries.
+description: "Decide which features a SurrealDB server runs with the --allow and --deny flags: outbound network access, scripting, functions, guest access, arbitrary and eval queries, HTTP routes, RPC methods and experimental features."
 ---
-
 
 # Capabilities
 
-Capabilities control features such as scripting, functions and network access. Most capabilities are disabled by default and must be explicitly enabled by an administrator per use case.
+Capabilities decide which features a SurrealDB server runs, such as outbound network requests, embedded scripting and the functions a query can call. Each one is set with an `--allow-*` or `--deny-*` flag of [`surreal db start`](/docs/reference/cli/db/commands/start#enabling-capabilities), or with the environment variable beside it. Many are off by default, so a feature that a query uses has to be turned on first.
 
 > [!IMPORTANT]
-> Capabilities are configured per instance from **Instance settings** in [SurrealDB Studio](https://studio.surrealdb.com). See [Configure an instance](/docs/operate/instances/configure) for the available settings.
+> On SurrealDB Cloud, capabilities are set for each instance in **Instance settings** in [SurrealDB Studio](https://studio.surrealdb.com). See [Configure an instance](/docs/operate/instances/configure).
 
-When a query uses a capability that is not allowed, SurrealDB rejects it.
+When a query uses a capability that is not allowed, SurrealDB refuses it:
 
-```surql title="Rejected Query"
+```surql
+/**[test]
+
+[[test.results]]
+error = true
+
+*/
+http::get("https://www.surrealdb.com");
+```
+
+```surql title="Error output"
+"Access to network target 'www.surrealdb.com:443' is not allowed"
+```
+
+The server also logs a warning for each refusal:
+
+```text
+WARN surrealdb_core::ctx::context: Capabilities denied outgoing network connection attempt, target: 'www.surrealdb.com:443'
+```
+
+For a production server, start from `--deny-all` and allow only what the application uses:
+
+```bash
+surreal db start --deny-all --allow-funcs=array,string,crypto::argon2,http::get --allow-net=api.example.com memory
+```
+
+The sections below show where each kind of capability is useful. The [Capabilities reference](/docs/reference/server/capabilities) lists the defaults, the exact rules and every name that the flags take.
+
+## Which rule wins
+
+A flag can name every capability (`--allow-all`), one kind of capability (`--deny-net`), or one target (`--allow-funcs=string::len`). When several apply, the most specific one wins, and between two equally specific rules a deny wins over an allow. `--deny-all --allow-scripting` therefore denies everything except scripting, and `--allow-funcs=crypto --deny-funcs=crypto::md5` allows every `crypto` function except `crypto::md5`.
+
+<img src="~/assets/img/diagrams/light/ops-capability-precedence-light.webp" darkSrc="~/assets/img/diagrams/ops-capability-precedence.webp" alt="Which capability rule applies, from strongest to weakest: a specific deny, a specific allow, a general flag, and a global flag. A family name and a function name are both specific. Six sets of flags, run on SurrealDB 4.0, against string::len, math::abs, crypto::sha256 and crypto::md5. With no flags, all four are allowed. With --allow-all --deny-funcs crypto, string::len and math::abs are allowed and both crypto functions are denied. With --deny-funcs --allow-funcs string::len, only string::len is allowed. With --deny-all --allow-funcs crypto::md5, only crypto::md5 is allowed. With --allow-funcs crypto --deny-funcs crypto::md5, only crypto::sha256 is allowed. With --deny-funcs crypto --allow-funcs crypto::md5, all four are denied, because a specific deny wins over any allow." />
+
+The [rule order](/docs/reference/server/capabilities#rule-order) section of the reference lists every case.
+
+## Calling an external service
+
+A query that calls an external API with an [`http::*`](/docs/reference/query-language/functions/database-functions/http) function, or an access method that downloads a JWKS, needs network access. Allow only the hosts that the application calls:
+
+```bash
+surreal db start --allow-net=api.example.com memory
+```
+
+`http::get("https://api.example.com/rates")` now runs, and a request to any other host is still refused. A host name that resolves to a private address, such as a service inside a cluster, also needs that address allowed. See [Network](/docs/reference/server/capabilities#network) for ports, wildcards and private addresses.
+
+## Running embedded JavaScript
+
+An embedded JavaScript function runs only on a server started with `--allow-scripting`:
+
+```bash
+surreal db start --allow-scripting memory
+```
+
+```surql notest
+function() { return "hello".toUpperCase(); };
+```
+
+```surql title="Output"
+'HELLO'
+```
+
+Any user who may run queries can then run JavaScript, including record users and, with guest access, clients that have not signed in. See [Scripting functions](/docs/reference/query-language/scripting/overview).
+
+## Limiting the functions a query can call
+
+Every function is allowed by default. To keep users away from a family of functions, or from one function, deny it:
+
+```bash
+surreal db start --deny-funcs=http,crypto::md5 memory
+```
+
+```surql notest
+crypto::md5('hunter123');
+```
+
+```surql title="Error output"
+"Function 'crypto::md5' is not allowed to be executed"
+```
+
+A denied function is refused however a query calls it, including through method syntax and from inside a defined function. See [Functions](/docs/reference/server/capabilities#functions).
+
+## Serving public data to visitors
+
+A client that has not signed in can call endpoints defined with [`DEFINE API`](/docs/reference/query-language/statements/define/api) without any capability. To let such clients run queries as well, start the server with `--allow-guests`. Each table, field and function then lets a guest in only as far as its `PERMISSIONS` clause allows, so a public catalogue can be readable while everything else stays closed:
+
+```bash
+surreal db start --allow-guests memory
+```
+
+```surql
 /**[test]
 
 [[test.results]]
@@ -24,517 +113,70 @@ error = false
 error = false
 
 */
-http::get("https://www.surrealdb.com");
-
-["Access to network target 'www.surrealdb.com:443' is not allowed"]
+DEFINE TABLE product PERMISSIONS FOR select FULL;
+DEFINE TABLE customer PERMISSIONS NONE;
 ```
 
-This rejection will also be logged in the SurrealDB server.
+A guest can then select from `product`, and gets an empty result from `customer`. See [Guests](/docs/learn/security/authentication/users#guests) and [Guest access](/docs/reference/server/capabilities#guest-access).
 
-```bash title="Rejected Query Logging"
-WARN surrealdb_core::ctx::context: Capabilities denied outgoing network connection attempt, target: 'www.surrealdb.com:443'
-```
+## Allowing only predefined queries
 
-In production deployments, we recommend denying all capabilities by default and specifically allowing only those required.
+Some applications let users call a fixed set of endpoints and functions, and never send SurrealQL of their own. `--deny-arbitrary-query` refuses queries written by the client for the user groups it names, `guest`, `record` or `system`, while endpoints defined with `DEFINE API` keep working:
 
 ```bash
-surreal db start --deny-all --allow-funcs "array, string, crypto::argon2, http::get" --allow-net api.example.com
+surreal db start --allow-guests --deny-arbitrary-query=guest memory
 ```
 
-You can learn more about best practices when using capabilities in our [Security Best Practices](/docs/learn/security/best-practices/security-best-practices#capabilities) guide.
+A guest who sends a query to `/sql` gets the error `The HTTP route 'sql' is forbidden`, and the same guest can still call `GET /api/main/main/hours` on an endpoint defined with `DEFINE API "/hours"`. See [Arbitrary queries](/docs/reference/server/capabilities#arbitrary-queries) for the endpoints and RPC methods that the flag closes.
 
-The table below links each task to the section that covers it.
+## Running queries built at runtime
 
-| Task | Setting | Section |
-| --- | --- | --- |
-| Work out which rule wins when several apply | Global, general and specific settings | [Priority](#priority) |
-| Find the setting for a capability | `--allow-*` and `--deny-*` options | [List](#list) |
-| Set capabilities on an embedded database | `surreal db sql` | [Server versus client configuration](#server-versus-client-configuration) |
-| Check which capabilities a server started with | Startup log | [Capabilities in the startup log](#capabilities-in-the-startup-log) |
-| Let unauthenticated users read part of a database | `--allow-guests` | [Guest access](#guest-access) |
-| Allow only some functions | `--allow-funcs` | [Functions](#functions) |
-| Allow outbound connections from `http::*` | `--allow-net` | [Network](#network) |
-| Restrict who can run arbitrary queries | `--allow-arbitrary-query` | [Arbitrary queries](#arbitrary-queries) |
-| Switch off one HTTP route or RPC method | `--deny-http` and `--deny-rpc` | [HTTP routes and RPC methods](#http-routes-and-rpc-methods) |
+[`eval::surql()`](/docs/reference/query-language/functions/database-functions/eval) runs a query held in a string, such as one an administrator stores for later. It is denied for everyone by default, even with `--allow-all`, and is allowed for named user groups:
 
-## Priority
+```bash
+surreal db start --allow-eval-query=system memory
+```
 
-By default, all capabilities are denied unless allowed. Some few capabilities (e.g. functions) are allowed by default.
+```surql notest
+eval::surql("RETURN 1 + 1");
+```
 
-Capabilities can be configured globally (e.g. `--allow-all`, `--deny-all`), generally (e.g. `--allow-net`, `--deny-funcs`) or specifically (e.g. `--deny-net 192.168.1.1`, `--allow-funcs string::len`). When capabilities are configured, the more specific capabilities prevail over the less specific. At the same level of specificity, denies always prevail over allows.
+```surql title="Output"
+2
+```
 
-### Examples
+Allow it only for the groups that need it, because a string that includes user input can run any query that the user is allowed to run. See [Eval queries](/docs/reference/server/capabilities#eval-queries).
 
-Capabilities configured generally prevail over those defined globally:
-- Running with `--deny-all --allow-scripting` will deny all capabilities except for scripting.
-- Running with `--allow-all --deny-net` will allow all capabilities except for network.
+## Closing endpoints that are not used
 
-Capabilities configured specifically prevail over those defined globally or generally:
-- Running with `--deny-all --allow-net example.com` will deny all capabilities except network connections to `example.com`.
-- Running with `--allow-all --deny-funcs http` will allow all capabilities except for calling functions of the `http` family.
-- Running with `--deny-funcs --allow-funcs string::len` will deny all functions except for `string::len`.
-- Running with `--allow-net --deny-net 10.0.0.0/8` will allow all network connections except to the `10.0.0.0/8` block.
+A server can turn off single HTTP routes, RPC methods and MCP tools. A deployment that never imports data, or that serves its clients only through RPC, can close what it does not use:
 
-Capabilities denied specifically prevail over those allowed specifically:
-- Running with `--deny-funcs crypto --allow-funcs crypto::md5` will deny all functions of the `crypto` family, including `crypto::md5`.
-- Running with `--allow-funcs crypto --deny-funcs crypto::md5` will allow all functions of the `crypto` family except for `crypto::md5`.
+```bash
+surreal db start --deny-http=import,export memory
+```
 
-A function target names a family (`crypto`) or one function in it (`crypto::md5`). A bare name such as `md5` is read as a family of its own, so it matches no `crypto` function. In both examples, functions outside the allow list, such as `string::len`, are denied.
+A request to `/import` then returns `403` with `The HTTP route 'import' is forbidden`. `--deny-rpc` and `--deny-mcp` do the same for RPC methods and for the tools of the [built-in MCP server](/docs/integrate/ai-agents/mcp/embedded), and `--deny-http=gql` closes the GQL endpoint. See [HTTP routes and RPC methods](/docs/reference/server/capabilities#http-routes-and-rpc-methods) for every name.
 
-The diagram below shows which functions each set of flags allows, as run on SurrealDB 4.0.
+## Turning on an experimental feature
 
-<img src="~/assets/img/diagrams/light/ops-capability-precedence-light.webp" darkSrc="~/assets/img/diagrams/ops-capability-precedence.webp" alt="Which capability rule applies, from strongest to weakest: a specific deny, a specific allow, a general flag, and a global flag. A family name and a function name are both specific. Six sets of flags, run on SurrealDB 4.0, against string::len, math::abs, crypto::sha256 and crypto::md5. With no flags, all four are allowed. With --allow-all --deny-funcs crypto, string::len and math::abs are allowed and both crypto functions are denied. With --deny-funcs --allow-funcs string::len, only string::len is allowed. With --deny-all --allow-funcs crypto::md5, only crypto::md5 is allowed. With --allow-funcs crypto --deny-funcs crypto::md5, only crypto::sha256 is allowed. With --deny-funcs crypto --allow-funcs crypto::md5, all four are denied, because a specific deny wins over any allow." />
+Features that are not stable yet, such as [extensions](/docs/reference/query-language/statements/define/extension), are off until they are named in `--allow-experimental`:
 
-## Server versus client configuration
+```bash
+surreal db start --allow-experimental=surrealism memory
+```
 
-Capability flags on [`surreal db start`](/docs/reference/cli/db/commands/start) configure the **running database instance**. That is what enforces permissions when clients connect over HTTP, WebSocket, RPC, or [`surreal db sql`](/docs/reference/cli/db/commands/sql) to a remote endpoint.
+See [Experimental features](/docs/reference/server/capabilities#experimental-features).
 
-[`surreal db sql`](/docs/reference/cli/db/commands/sql) accepts the same flags, but they apply differently:
+## Capabilities on an embedded database
 
-| How you connect | Configure capabilities on |
-| --- | --- |
-| Remote server (`ws://`, `http://`, …) | **`surreal db start`** (or server env vars) |
-| Embedded storage (`memory`, `surrealkv://…`, …) | **`surreal db sql`** |
+[`surreal db sql`](/docs/reference/cli/db/commands/sql) takes the same flags. They apply when it opens a database itself, such as `memory` or a `surrealkv://` path. When it connects to a server over `ws://` or `http://`, the server's own flags decide what runs. See [Capabilities and remote connections](/docs/reference/cli/db/commands/sql#capabilities-and-remote-connections).
 
-When using a remote server, flags on `surreal db sql` do **not** enable or disable execution-time checks such as [`eval::*`](/docs/reference/query-language/functions/database-functions/eval), arbitrary-query gates, or experimental features. They can still affect **REPL line parsing** before a query is sent.
+## Checking what a server allows
 
-See [Capabilities and remote connections](/docs/reference/cli/db/commands/sql#capabilities-and-remote-connections) for detail.
-
-## Capabilities in the startup log
-
-The server logs the capabilities it starts with at the `info` level, in a line that begins `Server capabilities:`, so the default log output shows them. It also logs a warning at startup for each of these settings:
-
-| Setting | The warning begins |
-| --- | --- |
-| `--allow-all` | `You are allowing all capabilities by default (--allow-all).` |
-| Guest access, with `--allow-guests` | `Guest (anonymous) access is enabled` |
-| Scripting, with `--allow-scripting` | `Scripting is enabled` |
-| Network access to every target, with `--allow-net` and no target list, and no `--deny-net` | `Outbound network access is unrestricted (--allow-net)` |
-
-`--allow-all` allows guest access, scripting and network access too, so it logs all four warnings, except for a capability that is denied separately, as with `--allow-all --deny-net`. The server also logs a warning when it starts with [`--unauthenticated`](/docs/reference/cli/db/commands/start#unauthenticated-mode). The warnings change nothing about what the server allows.
+The server logs the capabilities it starts with in a line that begins `Server capabilities:`, and logs a warning for settings that open it widely, such as `--allow-all`, guest access, scripting and unrestricted network access:
 
 ```text
-WARN surrealdb_server::dbs: ⚠️ You are allowing all capabilities by default (--allow-all). This is not recommended for production use.
+INFO surrealdb_server::dbs: Server capabilities: scripting=false, guest_access=false, allow_funcs=all, allow_net=none, ...
 ```
 
-## List
-
-List of options for allowing capabilities:
-
-<table>
-    <thead>
-        <tr>
-            <th scope="col">Option</th>
-            <th colspan="2" scope="col">Description</th>
-            <th scope="col">Default</th>
-        </tr>
-    </thead>
-    <tbody>
-        <tr>
-            <td scope="row" data-label="Option">
-                -A, --allow-all
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Allow all capabilities except for those more specifically denied like experimental features
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                -A, --allow-arbitrary-query
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Denies arbitrary queries to be used by user groups. Possible user groups are: 'guest', 'record', and 'system'.
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --allow-experimental
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Allow the usage of one or more experimental features. Possible values are `surrealism` and `kvexport` (the <a href="/docs/reference/protocols/http-protocol#kvexport">raw keyspace export</a> route), separated by a comma. See <a href="/docs/reference/cli/db/commands/start#experimental-capabilities">experimental capabilities</a> for which tag enables each feature. GQL, files and buckets are on by default and are not experimental features.
-            </td>
-            <td scope="row" data-label="Default">
-                None
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --allow-eval-query [&lt;target&gt;,...]
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Allow the <code>eval::surql</code> and <code>eval::gql</code> functions for certain user groups (<code>guest</code>, <code>record</code>, <code>system</code>). Denied for everyone by default, even under <code>--allow-all</code>. Cannot bypass <code>--deny-arbitrary-query</code> for the same subject. See <a href="#eval-queries">eval queries</a>.
-            </td>
-            <td scope="row" data-label="Default">
-                None
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --allow-funcs [&lt;target&gt;,...]
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Allow execution of all functions except for functions that are specifically denied. Alternatively, you can provide a comma-separated list of function names to allow
-            </td>
-            <td scope="row" data-label="Default">
-                None
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --allow-guests
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Allow non-authenticated users to execute queries when authentication is enabled
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --allow-net [&lt;target&gt;,...]
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Allow all outbound network access except for network targets that are specifically denied. Alternatively, you can provide a comma-separated list of network targets to allow
-            </td>
-            <td scope="row" data-label="Default">
-                None
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --allow-scripting
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Allow execution of embedded scripting functions
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-    </tbody>
-</table>
-
-List of options for denying capabilities:
-
-<table>
-    <thead>
-        <tr>
-            <th scope="col">Option</th>
-            <th colspan="2" scope="col">Description</th>
-            <th scope="col">Default</th>
-        </tr>
-    </thead>
-    <tbody>
-        <tr>
-            <td scope="row" data-label="Option">
-                -D, --deny-all
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Deny all capabilities except for those more specifically allowed
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                -D, --deny-arbitrary-query
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Denies arbitrary queries from being used by user groups. Possible user groups are: 'guest', 'record', and 'system'
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --deny-eval-query [&lt;target&gt;,...]
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Deny the <code>eval::surql</code> and <code>eval::gql</code> functions for certain user groups (<code>guest</code>, <code>record</code>, <code>system</code>). Specifically denied groups prevail over allowed groups. See <a href="#eval-queries">eval queries</a>.
-            </td>
-            <td scope="row" data-label="Default">
-                None
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --deny-funcs [&lt;target&gt;,...]
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Deny execution of all functions except for functions that are specifically allowed. Alternatively, you can provide a comma-separated list of function names to deny
-            </td>
-            <td scope="row" data-label="Default">
-                None
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --deny-guests
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Prevent non-authenticated users from executing queries when authentication is enabled
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --deny-net [&lt;target&gt;,...]
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Deny all outbound network access except for network targets that are specifically allowed. Alternatively, you can provide a comma-separated list of network targets to deny
-            </td>
-            <td scope="row" data-label="Default">
-                None
-            </td>
-        </tr>
-        <tr>
-            <td scope="row" data-label="Option">
-                --deny-scripting
-            </td>
-            <td colspan="2" scope="row" data-label="Description">
-                Deny execution of embedded scripting functions
-            </td>
-            <td scope="row" data-label="Default">
-                False
-            </td>
-        </tr>
-    </tbody>
-</table>
-
-## Guest access
-
-Guest access is used when you want to expose certain parts of a database to non-authenticated users. It's useful when you want to serve datasets publicly and still require authentication for the rest of the system.
-
-Even when this capability is allowed, a guest user can only execute functions or data operations like SELECT, CREATE, etc, and only if the `PERMISSIONS` clause for the resource being used in the query allows it.
-
-```text
--- Prepare tables with custom PERMISSIONS
-test/test> DEFINE TABLE protected PERMISSIONS NONE;
-test/test> DEFINE TABLE public PERMISSIONS FULL;
-
--- When guest access is allowed
-$ surreal db start --allow-guests
-
-test/test> CREATE public;
-[{ id: public:uy0qzy31v4xox8vivrd4 }]
-
-test/test> SELECT * FROM public;
-[{ id: public:uy0qzy31v4xox8vivrd4 }]
-
-test/test> CREATE protected;
-[]
-
-test/test> SELECT * FROM protected;
-[]
-
--- When guest access is denied
-$ surreal db start --deny-guests
-
-test/test> CREATE public;
-Anonymous access not allowed: Not enough permissions to perform this action
-
-test/test> SELECT * FROM public;
-Anonymous access not allowed: Not enough permissions to perform this action
-
-test/test> CREATE protected;
-Anonymous access not allowed: Not enough permissions to perform this action
-
-test/test> SELECT * FROM protected;
-Anonymous access not allowed: Not enough permissions to perform this action
-```
-
-## Functions
-
-SurrealDB offers [built-in functions](/docs/reference/query-language/functions/database-functions/array) to perform common operations like string manipulation, math, etc. Users can also define [their own functions](/docs/reference/query-language/statements/define/function) with custom logic.
-
-In certain environments, you may not want users to use specific functions (i.e. `http::*`) or execute any custom function at all. You can use the allow/deny lists to configure what functions are allowed and what functions are denied.
-
-```bash
-// Allow all functions except the http family and crypto::md5()
-surreal db start --allow-funcs --deny-funcs "http","crypto::md5"
-
-// Allow certain custom functions only (all custom functions start with "fn::")
-surreal db start --allow-funcs "fn::shared_fn"
-```
-
-A denied function is refused however a query calls it, including through method syntax. With `--deny-funcs string::len`, both `string::len('abcd')` and `'abcd'.len()` return the error `Function 'string::len' is not allowed to be executed`. This also applies to a call from an [embedded script](/docs/reference/query-language/scripting/surrealql-functions) through `surrealdb.functions`, such as `surrealdb.functions.string.len('abcd')`.
-
-## Network
-
-SurrealDB can make outbound network connections from [`http::*`](/docs/reference/query-language/functions/database-functions/http) functions and from JWKS fetches used by [JWT access methods](/docs/reference/query-language/statements/define/access/jwt#json-web-key-set-jwks). Use `--allow-net` and `--deny-net` to control which targets those connections may reach.
-
-```bash
-# Deny network access to localhost and private IPv4 ranges
-surreal db start --allow-net --deny-net "127.0.0.1","localhost","10.0.0.0/8","192.168.0.0/16","172.16.0.0/12"
-
-# Allow access to one host, on any port
-surreal db start --allow-net internal.example.com
-
-# Allow access to one IP address on port 443 only
-surreal db start --allow-net 10.1.2.3:443
-
-# Allow access to some private networks but not to others
-surreal db start --allow-net 10.0.0.0/16 --deny-net 10.10.0.0/24
-```
-
-A target without a port, such as `internal.example.com`, allows or denies every port of that host. A target with a port allows or denies only that port. A port wildcard such as `internal.example.com:*` is not accepted, and the server refuses to start with `The provided network target is not a valid host name, IP address or CIDR block`, so leave the port out to cover every port.
-
-An allow rule that names a host with a port, such as `internal.example.com:443`, allows requests to that host on that port.
-
-> [!WARNING]
-A target can name every subdomain of a domain with `*.` as its leftmost label. `*.example.com` matches `api.example.com` and `a.b.example.com`, but not `example.com` itself, so list both to include the domain. A wildcard never matches an IP address, and a deny rule with a wildcard wins over an allow rule in the same way as any other.
-
-```bash
-# Allow any subdomain of example.com
-surreal db start --allow-net "*.example.com"
-
-# Allow all network access except to one domain and its subdomains
-surreal db start --allow-net --deny-net "tracker.example","*.tracker.example"
-```
-
-A wildcard must be the whole leftmost label and be followed by at least two labels, so `*.com`, `a.*.example.com` and `*example.com` are refused when the server starts.
-
-SurrealDB resolves hostnames with DNS, then checks every resulting IP address against `--allow-net` and `--deny-net`. A hostname that resolves to an address listed in `--deny-net` is blocked.
-
-
-Note that allowlisting a hostname alone is not enough when that name resolves to a private or special-use address (loopback, link-local, RFC1918 ranges, cloud metadata endpoints, etc.). SurrealDB blocks those addresses unless you also list the IP or CIDR in `--allow-net`, or you pass `--allow-net` with no target filter. This reduces SSRF risk from DNS rebinding or HTTP redirects into the local network.
-
-Example for an in-cluster JWKS issuer whose service name resolves inside `10.0.0.0/8`:
-
-```bash
-surreal db start --deny-all --allow-net idp.namespace.svc,10.0.0.0/8
-```
-
-> [!WARNING]
-> SurrealDB does not perform reverse DNS lookups. A client can still reach an IP address directly even when a hostname that resolves to that IP is listed in `--deny-net`. This matters when network access is allowed by default (for example `--allow-net --deny-net www.example.com`) or when an IP is allowlisted while its hostname is denylisted (for example `--allow-net 203.0.113.10 --deny-net www.example.com`).
-
-Deny by default: list only the `--allow-net` targets you need, and keep additional network controls in your infrastructure.
-
-## Arbitrary queries
-
-The `--allow-arbitrary-query` and `--deny-arbitrary-query` allow database administrators to allow or deny arbitrary querying by either guest, record or system users, or a combination of those. This capability setting affects the following: [/sql endpoint](/docs/reference/protocols/http-protocol#sql), [/key endpoints](/docs/reference/protocols/http-protocol#get-table), [/graphql endpoint](/docs/reference/protocols/http-protocol#graphql), [/gql endpoint](/docs/reference/protocols/http-protocol#gql), the [Postgres wire protocol](/docs/reference/protocols/postgres-protocol) listener, the [`eval::*`](/docs/reference/query-language/functions/database-functions/eval) functions, and every [RPC method](/docs/reference/protocols/rpc-protocol) that reads or writes data: `use`, `set`, `unset`, `live`, `kill`, `select`, `create`, `insert`, `insert_relation`, `upsert`, `update`, `merge`, `patch`, `relate`, `delete`, `query`, `query_stream`, `run`, `gql`, `graphql`, `pgsql` and `mysql`. It also affects the `surrealdb.query()` and `surrealdb.value()` functions inside an [embedded script](/docs/reference/query-language/scripting/built-in-functions), so a script that a record user runs through a defined function or a `DEFINE API` endpoint fails with `Function 'surrealdb.query' is not allowed to be executed` when arbitrary queries are denied for record users.
-
-Endpoints that do not accept arbitrary queries such as [`/version`](/docs/reference/protocols/http-protocol#version) and [authentication endpoints](/docs/reference/protocols/http-protocol#signin) are not affected, and neither are the RPC methods that do not read or write data: `signin`, `signup`, `authenticate`, `invalidate`, `refresh`, `revoke`, `info`, `reset`, `ping`, `version`, `begin`, `commit`, `cancel`, `query_cancel`, `attach`, `detach` and `sessions`.
-
-The `--deny-arbitrary-query` flag is often preceded with a [`DEFINE API`](/docs/reference/query-language/statements/define/api) statement to set up certain endpoints that users can use to access database resources in place of arbitrary queries. A `DEFINE API` endpoint answers one request at a time and cannot stream changes, and `live` is one of the methods the flag refuses, so a user denied arbitrary queries cannot start a [live query](/docs/reference/query-language/statements/live-select).
-
-## Eval queries
-
-The [`eval::surql`](/docs/reference/query-language/functions/database-functions/eval) and [`eval::gql`](/docs/reference/query-language/functions/database-functions/eval) functions evaluate query strings at runtime. They are controlled by **`--allow-eval-query`** and **`--deny-eval-query`**, with subject groups `guest`, `record`, and `system`.
-
-Unlike most capabilities, **eval is denied for every subject by default**, including when you pass `--allow-all`. You must opt in explicitly:
-
-```bash
-surreal db start --allow-eval-query
-```
-
-Arbitrary queries are **allowed by default** on the server, so you do not need `--allow-arbitrary-query` for eval unless you have restricted arbitrary queries (for example with `--deny-arbitrary-query` or `--deny-all`). If a subject is denied arbitrary queries - a common pattern alongside [`DEFINE API`](/docs/reference/query-language/statements/define/api) - **`eval` is denied for that subject too**, even when `--allow-eval-query` includes them. `eval` cannot bypass arbitrary-query lockdown.
-
-Deny rules at the same specificity prevail over allow rules. A record user calling an owner-defined function that invokes `eval` is still checked as `record` - auth limiting never escalates the subject.
-
-Configure `--allow-eval-query` on **`surreal db start`** when clients connect to a remote instance. It is not required on `surreal db sql` for remote connections - only for [embedded REPL sessions](/docs/reference/cli/db/commands/sql#capabilities-and-remote-connections).
-
-`eval::gql` does not need an experimental capability. See [Representations and codecs](/docs/learn/querying/concepts-and-guides/representations-and-codecs).
-
-## HTTP routes and RPC methods
-
-Two capabilities switch individual entry points off rather than whole classes of behaviour. `--allow-http` and `--deny-http` take HTTP route names, and `--allow-rpc` and `--deny-rpc` take RPC method names. Each takes a comma-separated list, or no value at all to mean every route or every method.
-
-```bash
-# Close the SQL and import endpoints, leave the rest open
-surreal db start --deny-http sql,import
-
-# Open only the RPC methods a read-only client needs
-surreal db start --deny-rpc --allow-rpc use,select,query
-```
-
-These follow the same [priority rules](#priority) as every other capability, so a specific deny beats a specific allow, and both beat the blanket form.
-
-### HTTP route names
-
-A route name covers every method and path under it, so `key` covers all ten [`/key`](/docs/reference/protocols/http-protocol#get-table) endpoints.
-
-| Name | Covers |
-| --- | --- |
-| `health` | [`GET /health`](/docs/reference/protocols/http-protocol#health) and the gRPC [`Health`](/docs/reference/protocols/rpc-protocol#grpc-transport) call, but not the `/status` and `/ready` probes |
-| `version` | [`GET /version`](/docs/reference/protocols/http-protocol#version) |
-| `import` | [`POST /import`](/docs/reference/protocols/http-protocol#import) |
-| `export` | [`POST /export`](/docs/reference/protocols/http-protocol#export) |
-| `kvexport` | The experimental [`/kvexport`](/docs/reference/protocols/http-protocol#kvexport) raw keyspace export, which also needs `--allow-experimental kvexport` |
-| `signin` | [`POST /signin`](/docs/reference/protocols/http-protocol#signin) |
-| `signup` | [`POST /signup`](/docs/reference/protocols/http-protocol#signup) |
-| `key` | The [`/key`](/docs/reference/protocols/http-protocol#get-table) table and record endpoints |
-| `sql` | [`POST /sql`](/docs/reference/protocols/http-protocol#sql) |
-| `gql` | [`POST /gql`](/docs/reference/protocols/http-protocol#gql), and the `gql` dialect on the Postgres and MySQL listeners |
-| `graphql` | [`POST /graphql`](/docs/reference/protocols/http-protocol#graphql) |
-| `api` | Endpoints defined with [`DEFINE API`](/docs/reference/query-language/statements/define/api) |
-| `bucket` | The [`/bucket`](/docs/reference/protocols/http-protocol#bucket) file routes, including requests with a presigned URL |
-| `mcp` | The [MCP server](/docs/reference/cli/db/commands/mcp) endpoint |
-| `rpc` | The HTTP [`/rpc`](/docs/reference/protocols/rpc-protocol) endpoint |
-| `sync` | The internal sync endpoint |
-| `postgres` | The [Postgres wire protocol](/docs/reference/protocols/postgres-protocol) listener, and the PostgreSQL dialect on the MySQL listener |
-| `mysql` | The [MySQL wire protocol](/docs/reference/protocols/mysql-protocol) listener |
-
-`rpc` closes the HTTP `/rpc` endpoint as a whole. To leave it open and restrict what can be called through it, use the RPC method names below, which apply to the WebSocket and gRPC transports as well.
-
-### RPC method names
-
-| Group | Names |
-| --- | --- |
-| Session | `use`, `info`, `ping`, `version`, `reset` |
-| Authentication | `signup`, `signin`, `authenticate`, `invalidate`, `refresh`, `revoke` |
-| Querying | `query`, `run`, `gql`, `graphql`, `pgsql`, `mysql` |
-| Reading and writing | `select`, `create`, `insert`, `insert_relation`, `relate`, `update`, `upsert`, `merge`, `patch`, `delete` |
-| Parameters | `set`, `unset` |
-| Live queries | `live`, `kill` |
-| Transactions | `begin`, `commit`, `cancel` |
-| Streaming | `query_stream`, `query_cancel` |
-| Attached sessions | `attach`, `detach`, `sessions` |
-
-Names are matched case-insensitively, so `--deny-rpc GraphQL` and `--deny-rpc graphql` are the same. `gql` and `graphql` are separate methods.
-
-### MCP tools
-
-`--allow-mcp` and `--deny-mcp` allow or deny individual tools of the [built-in MCP server](/docs/integrate/ai-agents/mcp/embedded) that `surreal db start` serves at `/mcp`. They take tool names in the same way as the HTTP and RPC flags, and follow the same priority rules. Every tool is allowed by default.
-
-```bash
-# Leave the MCP server open, without its GraphQL tools
-surreal db start --deny-mcp graphql,gql
-
-# Allow only the tools that read
-surreal db start --deny-mcp --allow-mcp use,info,list,select
-```
-
-The tool names are `query`, `select`, `create`, `insert`, `upsert`, `update`, `delete`, `relate`, `info`, `list`, `use`, `run`, `gql` and `graphql`, matched case-insensitively. A call to a denied tool runs nothing, and the client receives a tool error that says the tool is denied by the server's capability configuration. The flags apply to tool calls only, and do not affect the server's resources and prompts. To close the MCP server as a whole, deny the `mcp` [HTTP route](#http-route-names) instead.
-
-## GQL entry surfaces
-
-ISO GQL is on by default from **3.3.0**, and the GQL executor is reachable from four entry surfaces. Each has its own switch, so a deployment that serves no GQL closes each surface it exposes:
-
-| Entry surface | Switch |
-| --- | --- |
-| The `/gql` endpoint | `--deny-http gql` |
-| The `gql` [RPC method](/docs/reference/protocols/rpc-protocol), over WebSocket, HTTP `/rpc` and gRPC | `--deny-rpc gql` |
-| [`eval::gql()`](/docs/reference/query-language/functions/database-functions/eval) inside any SurrealQL | `--deny-eval-query`, which is also the default state. `--deny-funcs` reaches it as well. |
-| The [Postgres wire protocol](/docs/reference/protocols/postgres-protocol) `dialect=gql` | `--deny-http gql` |
-
-`--deny-http gql` covers the `/gql` endpoint and the Postgres dialect together, because both are checked against the same `gql` route target. The `gql` RPC method answers to `--deny-rpc gql` instead, so the HTTP route and the RPC method are closed separately. The Postgres listener has a route name of its own, so `--deny-http postgres` closes the port whatever dialect a client asks for, and `--deny-http gql` leaves the port open while refusing the GQL dialect on it.
-
-### Selecting the Postgres dialect
-
-A Postgres client selects the dialect in two places, and both are checked. A connection that asks for GQL at connect time with `options=-c dialect=gql` is refused and closed. A session that runs `SET dialect = 'gql'` receives `42501 insufficient_privilege` and stays usable for SurrealQL.
-
-The check runs where the dialect is selected rather than where a query runs, so a client learns the reason at that point instead of receiving parse errors from a connection left in SurrealQL.
-
-[`--deny-arbitrary-query`](#arbitrary-queries) reaches all four surfaces as well, since each of them accepts a query string.
+See [Capabilities in the startup log](/docs/reference/server/capabilities#capabilities-in-the-startup-log) for each warning.

@@ -186,7 +186,7 @@ SurrealQL can report on the system it runs on, without any other tool. This page
 
 ## Session parameters
 
-Every query runs in a session, and the session's parameters hold who is signed in and how. A system user has no record, so \`$auth\` and \`$access\` are \`NONE\` for it.${goneNote}
+Every query runs in a session, and the session's parameters hold who is signed in and how. A system user has no record, so \`$auth\` and \`$access\` are \`NONE\` for it. \`$session.tk\` and \`$token\` hold the claims of the token that authenticated the session, and are \`NONE\` for a session that was not authenticated with a token, such as a request with HTTP Basic authentication.${goneNote}
 
 ${example(["RETURN $session;"])}
 
