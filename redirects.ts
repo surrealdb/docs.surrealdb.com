@@ -263,14 +263,27 @@ function extensionRedirects(): Redirect[] {
         ["reference/cli/db/commands/module", "reference/cli/ext"],
         ["reference/cli/db/commands/extension", "reference/cli/ext"],
         ["reference/cli/modules", "reference/cli/ext"],
+        ["learn/extensions/guides/creating-custom-modules", "learn/extensions/writing-extensions"],
+        ["learn/extensions/guides/module-architecture", "learn/extensions/how-extensions-run"],
+        // The Learn pages on extensions are one folder.
+        ["learn/extensions/plugins/overview", "learn/extensions"],
+        ["learn/extensions/plugins/quick-tutorial", "learn/extensions/quick-tutorial"],
+        ["learn/extensions/plugins/further-examples", "learn/extensions/quick-tutorial"],
+        ["learn/extensions/plugins", "learn/extensions"],
         [
-            "learn/extensions/guides/creating-custom-modules",
             "learn/extensions/guides/creating-custom-extensions",
+            "learn/extensions/writing-extensions",
         ],
         [
-            "learn/extensions/guides/module-architecture",
-            "learn/extensions/guides/extension-architecture",
+            "learn/extensions/guides/using-surrealdb-extensions",
+            "learn/extensions/signing-and-installing",
         ],
+        [
+            "learn/extensions/guides/extension-attribute-reference",
+            "reference/extensions/attributes",
+        ],
+        ["learn/extensions/guides/extension-architecture", "learn/extensions/how-extensions-run"],
+        ["learn/extensions/guides", "learn/extensions"],
         ["explore/cli/modules", "reference/cli/guides/extensions"],
     ];
 
@@ -1427,7 +1440,7 @@ function shortPageFoldRedirects(): Redirect[] {
         },
         {
             source: "/explore/tutorials/demos/blink",
-            destination: "/learn/tutorials/demos/overview#blink-note-taking-app",
+            destination: "/docs/learn/examples/demos/overview#blink-note-taking-app",
             statusCode: 301,
         },
         {
@@ -1574,12 +1587,12 @@ function sharedSectionRedirects(): Redirect[] {
     const moves: [string, string][] = [
         ["explore/studio", "reference/studio"],
         ["explore/cli", "reference/cli/guides"],
-        ["explore/tutorials", "learn/tutorials"],
+        ["explore/tutorials", "learn/examples"],
         ["manage", "operate"],
         // Build became Integrate. Its tutorials joined Learn and its version
         // upgrade guides joined Operate, so those come before the folder rules.
         ["build/migrating/from-old-surrealdb-versions", "operate/upgrading"],
-        ["build/tutorials", "learn/tutorials"],
+        ["build/tutorials", "learn/examples"],
         ["build/ai-agents", "integrate/ai-agents"],
         ["build/embedding", "integrate/embedding"],
         ["build/integrations", "integrate/integrations"],
@@ -1602,7 +1615,7 @@ function sharedSectionRedirects(): Redirect[] {
     ];
 }
 
-/** The tutorials that have a page at `/learn/tutorials/walkthroughs/<slug>`. */
+/** The tutorials that older addresses name directly, each with a page at `/learn/examples/tutorials/<slug>`. */
 const TUTORIAL_PAGES = [
     "build-a-real-time-presence-app",
     "build-an-ai-agent",
@@ -1628,16 +1641,16 @@ const IDENTITY_PROVIDER_GUIDES: [string, string][] = [
 ];
 
 /**
- * Every tutorial page lives at `/learn/tutorials/walkthroughs/<slug>`. Older
+ * Every tutorial page lives at `/learn/examples/tutorials/<slug>`. Older
  * addresses name it in two shapes: a `tutorials` folder inside the tutorials
  * section, and the slug directly under `/tutorials`, `/explore/tutorials`,
  * `/build/tutorials` or `/learn/tutorials`. Each goes to the page in one hop,
  * so these rules come before the prefix rules that would send them to
- * `/learn/tutorials/<slug>`, where no page exists. The Auth0 and AWS Cognito
+ * `/learn/examples/<slug>`, where no page exists. The Auth0 and AWS Cognito
  * guides are now sections of one page, so their old slugs go to those sections.
  */
 function tutorialPathRedirects(): Redirect[] {
-    const walkthroughs = "/docs/learn/tutorials/walkthroughs";
+    const walkthroughs = "/docs/learn/examples/tutorials";
     const parents = ["tutorials", "explore/tutorials", "build/tutorials", "learn/tutorials"];
     const forms = (path: string) => [`/${path}`, `/docs/${path}`];
 
@@ -1659,6 +1672,28 @@ function tutorialPathRedirects(): Redirect[] {
         ...identityProviders,
         ...parents.flatMap((parent) => tutorialParentRedirects(parent, walkthroughs, forms)),
     ];
+}
+
+/**
+ * The former addresses of each product's examples section: `learn/tutorials`,
+ * whose `walkthroughs` and `cookbook` folders both map to `learn/examples/tutorials`,
+ * and `agent-memory/cookbooks`. Listed after the tutorial page rules, which send
+ * the oldest addresses to each page in one hop.
+ */
+function examplesSectionRedirects(): Redirect[] {
+    const moves: [string, string][] = [
+        ["learn/tutorials/walkthroughs", "learn/examples/tutorials"],
+        ["learn/tutorials/cookbook", "learn/examples/tutorials"],
+        ["learn/tutorials", "learn/examples"],
+        ["agent-memory/cookbooks", "agent-memory/examples"],
+    ];
+    const landing: Record<string, string> = {
+        "learn/tutorials/cookbook": "learn/examples/tutorials/overview",
+    };
+    return moves.flatMap(([from, to]): Redirect[] => [
+        { source: `/${from}`, destination: `/docs/${landing[from] ?? to}`, statusCode: 301 },
+        { source: `/${from}/:path*`, destination: `/docs/${to}/:path*`, statusCode: 301 },
+    ]);
 }
 
 function tutorialParentRedirects(
@@ -1834,9 +1869,10 @@ const baseRedirects: Redirect[] = [
     ...legacyPrefixRedirects("integrations", "integrate/integrations"),
     ...protocolsRedirects(),
     ...tutorialPathRedirects(),
+    ...examplesSectionRedirects(),
     ...migratingOverviewRedirects(),
     ...embeddingLanguageRedirects(),
-    ...legacyPrefixRedirects("tutorials", "learn/tutorials"),
+    ...legacyPrefixRedirects("tutorials", "learn/examples"),
     ...sdkRedirects(),
     ...legacyMigratingRedirects(),
     ...legacySurrealdbTreeRedirects(),
