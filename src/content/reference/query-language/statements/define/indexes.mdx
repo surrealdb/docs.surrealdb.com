@@ -19,7 +19,7 @@ The table below shows which clause or index type fits a task, and where this pag
 | Prevent duplicate values | `UNIQUE` | [Unique index](#unique-index) |
 | Make uniqueness depend on several fields | Several fields in one index | [Composite index](#composite-index) |
 | Search text | `FULLTEXT ANALYZER` | [Full-text search (`FULLTEXT`) index](#full-text-search-fulltext-index) |
-| Find records by similarity to a vector | `HNSW` or `DISKANN` | [Vector search indexes](#vector-search-indexes) |
+| Find records by similarity to a vector | `HNSW`, `DISKANN` or `IVF` | [Vector search indexes](#vector-search-indexes) |
 | Find records inside an area | `SPATIAL` | [Spatial index](#spatial-index) |
 | Count records quickly | `COUNT` | [Count index](#count-index) |
 | Check that a query uses an index | `EXPLAIN` | [Verifying index use in queries](#verifying-index-use-in-queries) |
@@ -61,6 +61,8 @@ UNIQUE [ NULLS NOT DISTINCT ]
     [ DEGREE @degree ] [ L_BUILD @l_build ]
     [ ALPHA @alpha ] [ HASHED_VECTOR ]
     [ QUANTIZER BINARY [ OVERSAMPLE @oversample ] ]
+| IVF DIMENSION @dimension [ TYPE @type ] [ DIST @distance ]
+    [ NPROBE @nprobe ] [ CAPACITY @capacity ]
 | SPATIAL
 ```
 
@@ -1116,7 +1118,7 @@ SELECT id FROM book WHERE title @@ 'grey';
 
 Both indexes are used without naming them: the query planner chooses the index by the operator in the condition, so `WHERE title = 'The Grey Book'` uses `title_unique` and `WHERE title @@ 'grey'` uses `title_search`. [`WITH INDEX`](/docs/reference/query-language/statements/select#the-with-clause) is not needed here, and naming the index that cannot serve the operator, as in `WITH INDEX title_search` with `=`, makes the query scan the table instead.
 
-From SurrealDB 4.0, a `DEFINE INDEX` takes at most one of `UNIQUE`, `COUNT`, `FULLTEXT`, `HNSW`, `DISKANN` and `SPATIAL`. Writing two kinds in one statement is a parse error that points at the second kind, and the same kind written twice reports that it is given twice. SurrealDB 3.x accepts the statement below without an error but keeps only the last kind, so the index is a `FULLTEXT` index and the `UNIQUE` check is silently dropped. Define two indexes, as above, on every version:
+From SurrealDB 4.0, a `DEFINE INDEX` takes at most one of `UNIQUE`, `COUNT`, `FULLTEXT`, `HNSW`, `DISKANN` and `SPATIAL`, and from SurrealDB Latest `IVF` as well. Writing two kinds in one statement is a parse error that points at the second kind, and the same kind written twice reports that it is given twice. SurrealDB 3.x accepts the statement below without an error but keeps only the last kind, so the index is a `FULLTEXT` index and the `UNIQUE` check is silently dropped. Define two indexes, as above, on every version:
 
 ```surql
 /**[test]
@@ -1822,6 +1824,91 @@ Use HNSW unless the index is too large for memory. HNSW keeps its graph in memor
 | Latency profile | Lowest latency when the graph is loaded in memory | Extra I/O for each node or vector that is not in the cache |
 | Vector element types | `F64`, `F32`, `F16`, `I64`, `I32`, `I16`, `I8` and `U8` | `F32`, `F16`, `I8` and `U8` only |
 | Deployment target | All builds, including 32-bit and WebAssembly | 64-bit native and WebAssembly builds, including the browser; not 32-bit x86 or Arm |
+
+### IVF (inverted file)
+
+<Since v="Latest" />
+
+An IVF index sorts the vectors of a table into groups around centre points, called lists, and answers a query by reading only the lists whose centres are nearest to the query vector. It is aimed at very large embedding sets in a key-value store where every read has a high latency, such as the object storage behind a [SurrealDB Earth](/docs/operate/instances/earth) instance.
+
+A query on an HNSW or DISKANN index walks a graph. Each step can be chosen only after the previous one has returned, so a query makes many reads in sequence, and an index that keeps its graph in memory avoids this only by using memory for the graph. An IVF query instead reads in a small number of steps, and each step is one batch that reads many keys in parallel. The index keeps no graph and no list of centres in memory, and it needs no separate training step: it starts as one list, splits a list when it grows past its capacity, and splits a list again when new records fall far from its centre.
+
+Each list stores a compact one-bit code for every vector in it, which is enough to choose a shortlist of candidates. A query then ranks the shortlist on the full vectors in the records, so the distances it returns are exact, and only the choice of which records to consider is approximate.
+
+#### Syntax and defaults
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE INDEX ivf_location ON place FIELDS location IVF DIMENSION 2;
+-- Same index with defaults written out explicitly:
+-- DEFINE INDEX ivf_location ON place FIELDS location IVF DIMENSION 2 DIST EUCLIDEAN TYPE F32 NPROBE 16 CAPACITY 1023;
+```
+
+| Clause | Default | Notes |
+| --- | --- | --- |
+| `DIMENSION` | | Required, and greater than 0. A very large dimension is refused, because the index has to keep one node of its tree within a fixed size. A dimension of 4096 is accepted. |
+| `DIST` | `EUCLIDEAN` | One of `EUCLIDEAN`, `COSINE`, `INNER_PRODUCT` and `COSINE_NORMALIZED`. Other distances, such as `MANHATTAN`, are refused. |
+| `TYPE` | `F32` | One of `F64`, `F32`, `F16`, `I64`, `I32`, `I16`, `I8` and `U8`, as for [HNSW](#types). An integer `TYPE` truncates each component, so use `F32` or `F16` for normalised embeddings. |
+| `NPROBE` | `16` | The number of lists a query reads when it does not say otherwise, from 1 to 256. A larger value finds more of the true nearest records and reads more. |
+| `CAPACITY` | Set from `DIMENSION`, at most 1024 | The number of entries a list holds before it is split, from 16 to 8192. |
+
+An IVF index does not take `QUANTIZER BINARY`, because its lists already hold one-bit codes, and it does not take `HASHED_VECTOR`. Both are refused with a parse error.
+
+#### Querying
+
+An IVF index answers the approximate `<|K, N|>` operator, where the second number is the number of lists to read for that query. A query that gives it overrides `NPROBE`.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "NONE"
+
+[[test.results]]
+value = "[{ distance: 0.28284277516804923f, id: place:b }, { distance: 1.6970563085651926f, id: place:a }]"
+
+*/
+-- Setup from the example above
+DEFINE INDEX ivf_location ON place FIELDS location IVF DIMENSION 2 NPROBE 2;
+INSERT INTO place [
+	{ id: place:a, location: [1f, 1f] },
+	{ id: place:b, location: [2f, 2f] },
+	{ id: place:c, location: [9f, 9f] },
+	{ id: place:d, location: [10f, 10f] }
+] RETURN NONE;
+
+SELECT id, vector::distance::knn() AS distance FROM place
+	WHERE location <|2,2|> [2.2f, 2.2f]
+	ORDER BY distance;
+```
+
+The same index also answers `ORDER BY vector::distance::euclidean(location, $query) LIMIT K` when the function matches the `DIST` of the index. `EXPLAIN` then shows a `KnnScan` operator that names the index and the number of lists. A query that gives a distance in place of the second number, as in `<|K, EUCLIDEAN|>`, does not use the index and compares every record.
+
+An IVF index answers at most 2048 nearest neighbours in one query. A larger `K` fails with an error that asks for a smaller `K`, or for a named distance to search without the index.
+
+#### Adding and rebuilding
+
+A record that is written is searchable at once: the index keeps new vectors in a log of pending writes, which a query reads together with the lists, and a background process folds them into the lists. `REBUILD INDEX` folds them in immediately, and `INFO FOR INDEX` reports the pending count and whether the index is compacting. Building an index on a table that already holds records works in steps that can resume after a crash, and `CONCURRENTLY` builds it without blocking the statement.
+
+#### Choosing HNSW, DISKANN or IVF
+
+| Concern | HNSW | DISKANN | IVF |
+| --- | --- | --- | --- |
+| Structure | A graph, held in memory | A graph, held in the key-value store with a bounded cache | Lists around centres, with a small tree of centres in the key-value store |
+| Memory | Grows with the index | Bounded by the cache | Does not hold the index in memory |
+| Reads for a query | Few when the graph is loaded | Many in sequence, each from the cache or the store | Few batches, each reading many keys in parallel |
+| Vector element types | All eight | `F32`, `F16`, `I8` and `U8` | All eight |
+| Distances for `DIST` | `EUCLIDEAN`, `COSINE`, `MANHATTAN` and others | Four | Four |
+
+Use HNSW while the index fits in memory. Use DISKANN or IVF when it does not. Of the two, IVF is the one that suits a key-value store where each read is slow, because a query does not wait on a long chain of reads.
 
 ### Binary quantisation
 
