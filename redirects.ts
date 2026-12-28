@@ -769,17 +769,17 @@ function sdkGettingStartedRedirects(): Redirect[] {
 }
 
 /**
- * The AI agents section no longer carries its own editor tutorial or agent
- * rules page. Editor setup for the built-in MCP server now lives on the
- * Embedded MCP page, and agent rules are documented under Integrations.
+ * Editor setup for the built-in MCP server is on the Embedded MCP page, and
+ * agent rules are a page of the AI agents section.
  */
 function aiAgentsRedirects(): Redirect[] {
     const moves: [string, string][] = [
         ["build/ai-agents/connect-mcp-to-your-editor", "integrate/ai-agents/mcp/embedded"],
-        // Points at the folder index, not at the old stuttering filename that
-        // `stutteringPathRedirects` now moves - otherwise this rule redirects
-        // to a path that immediately redirects again.
-        ["build/ai-agents/agent-rules", "integrate/integrations/agent-rules"],
+        // Every former address of the page, each in one hop.
+        ["build/ai-agents/agent-rules", "integrate/ai-agents/agent-rules"],
+        ["integrate/integrations/agent-rules", "integrate/ai-agents/agent-rules"],
+        ["build/integrations/agent-rules", "integrate/ai-agents/agent-rules"],
+        ["build/integrations/agent-rules/agent-rules", "integrate/ai-agents/agent-rules"],
     ];
 
     const out: Redirect[] = [];
@@ -1332,11 +1332,11 @@ function enterpriseConsolidationRedirects(): Redirect[] {
 /**
  * Pages whose filename repeated the folder they sat in, so the URL said the
  * same word twice: `…/authentication/authentication`,
- * `…/schema-design/schema-design`, `…/agent-rules/agent-rules`.
+ * `…/schema-design/schema-design`.
  *
- * The first of the three was the worse case, because the page is titled "Users"
- * - the URL named neither the folder's subject nor the page's. The other two
- * became their folder's index, which drops a segment as well as the repeat.
+ * The first was the worse case, because the page is titled "Users" - the URL
+ * named neither the folder's subject nor the page's. The second became its
+ * folder's index, which drops a segment as well as the repeat.
  */
 function stutteringPathRedirects(): Redirect[] {
     const moves: [string, string][] = [
@@ -1345,7 +1345,6 @@ function stutteringPathRedirects(): Redirect[] {
             "learn/schema-management/schema-design/schema-design",
             "learn/schema-management/schema-design",
         ],
-        ["build/integrations/agent-rules/agent-rules", "integrate/integrations/agent-rules"],
         [
             "learn/schema-management/schema-design/sample-industry-schemas",
             "learn/schema-management/sample-industry-schemas",

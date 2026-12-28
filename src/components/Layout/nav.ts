@@ -160,12 +160,22 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
         href: "/docs/integrate",
         sections: [
             {
+                heading: "Migrate",
+                items: [
+                    {
+                        label: "Migrating",
+                        href: "/docs/integrate/migrating",
+                        description: "Import data and schemas from other databases.",
+                    },
+                ],
+            },
+            {
                 heading: "Connect",
                 items: [
                     {
-                        label: "Integrations",
-                        href: "/docs/integrate/integrations",
-                        description: "Connect SDKs, frameworks, and tools.",
+                        label: "Embedding SurrealDB",
+                        href: "/docs/integrate/embedding",
+                        description: "Embed the engine natively or with WebAssembly.",
                     },
                     {
                         label: "AI Agents",
@@ -173,19 +183,9 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         description: "Integrate SurrealDB with your agents.",
                     },
                     {
-                        label: "Embedding SurrealDB",
-                        href: "/docs/integrate/embedding",
-                        description: "Embed the engine natively or with WebAssembly.",
-                    },
-                ],
-            },
-            {
-                heading: "Migrate",
-                items: [
-                    {
-                        label: "Migrating",
-                        href: "/docs/integrate/migrating",
-                        description: "Import data and schemas from other databases.",
+                        label: "Integrations",
+                        href: "/docs/integrate/integrations",
+                        description: "Connect SDKs, frameworks, and tools.",
                     },
                 ],
             },
