@@ -1447,12 +1447,22 @@ to the page. Each home component has a rule in `src/utils/mdx-to-markdown.ts`,
 so a new one needs a rule there too, or the markdown copy of the page shows its
 raw tag.
 
-## Language tabs
+## Tab groups and remembered choices
 
-A `<Tabs syncKey="language">` group makes the chosen tab follow the reader. A
-page that groups its examples by language uses the key, with the labels `Rust`,
-`JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`, `Swift` and
-`Mojo`, so that one choice applies to all of them.
+Groups in a `<Tabs>` with the same `syncKey` switch together. Whether the choice also follows the reader to other pages depends on the key: `REMEMBERED_KEYS` in `src/utils/synced-tabs.ts` lists the keys that do. A key belongs on the list when the choice says something about the reader that is still true on the next page, such as how they deploy, their language, shell or package manager. Any other key links groups on its own page only, and a group with no key switches by itself.
+
+| Key | Labels |
+| --- | --- |
+| `language` | `Rust`, `JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`, `Swift`, `Mojo` |
+| `node-package-manager` | `bun`, `npm`, `yarn`, `pnpm` |
+| `operating-system` | `macOS`, `Linux`, `Windows` |
+| `shell` | `Bash`, `PowerShell` |
+| `python-sync-async` | `Synchronous`, `Asynchronous` |
+| `sql-dialect` | `PostgreSQL`, `MySQL` |
+| `surrealdb-version` | See **Version tabs** |
+| `deployment` | The ways of deploying, such as `Cloud` and `Earth` |
+
+A page that sets the choices against each other, such as a comparison of two languages or a page that shows one query language beside another, uses no key from this list, so that reading it does not change what other pages show.
 
 ## Concept pages share their addresses across SDKs
 
