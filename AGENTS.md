@@ -1187,6 +1187,20 @@ neither suggests a step towards the other. The Agent Memory Integrate hub is
 `agent-memory/index/integrate.mdx`, in its root collection like the database
 hubs, because its pages live in the `integrations` and `examples` collections.
 
+Integrate and Operate divide by where the reader is with SurrealDB. Integrate
+is adopting it: connecting code and tools, embedding the engine, and moving
+data, schemas and queries over from the product the reader used before.
+Operate is running it once an application depends on it: deployments, accounts
+and members, backups, monitoring, schema rollouts and upgrades to a newer
+SurrealDB version. To place a page, ask whether its reader is still choosing
+and adopting, or already responsible for a running system. Moving from
+PostgreSQL or from Mem0 is Integrate, and moving from SurrealDB 3.x to 4.x is
+Operate. A tool that keeps syncing data in, such as a Kafka consumer, is an
+integration rather than a migration. A tool that serves both, such as
+SurrealKit with its type generation and its schema rollouts, stays whole in
+the section of its main job. Each hub says in a sentence where the other
+section's nearest topic is, so a reader who guesses wrong is one link away.
+
 Each level of navigation appears in one place. The top bar lists the sections,
 a section's menu and hub page list its parts, and the sidebar lists the whole
 section as one tree: a group for each part, which is a collection, with the

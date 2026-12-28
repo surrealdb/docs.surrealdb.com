@@ -1757,18 +1757,20 @@ function tutorialParentRedirects(
  * The migrating section has one overview page, and the two sources that once
  * had pages of their own are its sections. Their old addresses go to those
  * sections in one hop, under the current and the former `build` prefix. Only
- * these exact addresses move: the pages under them keep their paths.
+ * these exact addresses move: the pages under them keep their paths, except
+ * Kafka, which is a data management integration.
  */
 function migratingOverviewRedirects(): Redirect[] {
     const hub = "/docs/integrate/migrating";
     const moves: [string, string][] = [
         ["from-other-databases/overview", "from-other-databases"],
         ["from-other-databases", "from-other-databases"],
-        ["from-files-and-streams", "from-files-and-streams"],
+        ["from-files-and-streams", "from-files"],
     ];
+    const kafka = "/docs/integrate/integrations/data-management/kafka";
 
-    return ["integrate/migrating", "build/migrating"].flatMap((parent) =>
-        moves.flatMap(([page, section]) =>
+    return ["integrate/migrating", "build/migrating"].flatMap((parent) => [
+        ...moves.flatMap(([page, section]) =>
             [`/${parent}/${page}`, `/docs/${parent}/${page}`].map(
                 (source): Redirect => ({
                     source,
@@ -1777,7 +1779,17 @@ function migratingOverviewRedirects(): Redirect[] {
                 }),
             ),
         ),
-    );
+        ...[
+            `/${parent}/from-files-and-streams/kafka`,
+            `/docs/${parent}/from-files-and-streams/kafka`,
+        ].map(
+            (source): Redirect => ({
+                source,
+                destination: kafka,
+                statusCode: 301,
+            }),
+        ),
+    ]);
 }
 
 /**
