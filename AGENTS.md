@@ -1460,9 +1460,19 @@ Groups in a `<Tabs>` with the same `syncKey` switch together. Whether the choice
 | `python-sync-async` | `Synchronous`, `Asynchronous` |
 | `sql-dialect` | `PostgreSQL`, `MySQL` |
 | `surrealdb-version` | See **Version tabs** |
-| `deployment` | The ways of deploying, such as `Cloud` and `Earth` |
+| `deployment` | `SurrealDB Cloud`, `SurrealDB Earth`, `Self-hosted`, as [Deployment types in Operate](#deployment-types-in-operate) describes |
 
 A page that sets the choices against each other, such as a comparison of two languages or a page that shows one query language beside another, uses no key from this list, so that reading it does not change what other pages show.
+
+### Deployment types in Operate
+
+A reader of the Operate section has usually chosen how to deploy, so each page says whether it applies to them. Each page falls into one of three cases:
+
+1. **The subject is the same however SurrealDB is deployed**, such as schema migration. The page needs nothing.
+2. **Each type of deployment has something of its own to say**, such as backups or logging. Put what differs in a `<Tabs syncKey="deployment">` group with the labels `SurrealDB Cloud`, `SurrealDB Earth` and `Self-hosted`, in that order, under a `## <Topic> by deployment` heading near the top of the page.
+3. **The page applies to only some types**, such as PrivateLink. Name them in the opening paragraph, as in "A self-hosted SurrealDB server…" or "A Start or Scale instance…", so that "an instance" or "the server" is not left to be guessed.
+
+In a tab group, keep what every deployment shares above the tabs, and start each tab's text by naming its deployment, because the raw `.md` endpoints and search can show a passage without its tab label. Where the rest of the page covers only one type, say so directly after the group, as in "The sections below apply to a self-hosted server." A type with no such feature gets a tab that says so, and a tab states only what has been confirmed for that deployment: where that is not known, clarify the page as in case 3 instead of adding tabs.
 
 ## Concept pages share their addresses across SDKs
 
