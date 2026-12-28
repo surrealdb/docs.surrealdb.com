@@ -369,6 +369,8 @@ table of when to use each mode, depends on them and stays after them. A choice
 between this page's route and another one, such as "When to use MCP or the SDK
 instead", is about a different subject and goes last.
 
+**Cards come after the text.** A reader who reaches a grid of cards tends to take it as the end of the page and stops reading. So a card set that serves as the page's menu goes last, under a heading of its own where the text above it has headings, and a closing sentence or note goes above it. This takes priority over the order given above for a task menu and for related sections: a short route that has to stay near the top is a list or a table. Cards that are the content of their own section, such as the `Getting started` and `Learn` groups on an SDK hub, can stay there, with the written sections above the card sections and only `Contributing` and `Sources` below them. Cards that belong to a numbered step stay in the step.
+
 **Next steps.** A `## Next steps` section is for a different task that follows from the page: install, then connect, then sign in. A list of related reading is `## See also`, and a list of the page's own children is the task menu under the opening paragraph. A concept page needs neither at its foot, because Previous and Next and the sidebar already lead on, and a link the body already made is not repeated.
 
 **See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
