@@ -1,5 +1,6 @@
 import { Menu, Text, UnstyledButton } from "@mantine/core";
 import { Icon, iconCheck, iconChevronDown } from "@surrealdb/ui";
+import { usePageContext } from "vike-react/usePageContext";
 import { MAJOR_VERSIONS, selectMajorVersion, useMajorVersion } from "~/utils/major-version";
 import classes from "./style.module.scss";
 
@@ -10,11 +11,25 @@ import classes from "./style.module.scss";
  * `<Since>` badges that the selected version makes redundant.
  *
  * It sits at the far end of the rail's "Overview" heading, as a small label
- * with a chevron that opens the list of versions.
+ * with a chevron that opens the list of versions. Learn pages describe the
+ * latest version only, so there it is a label that names that version.
  */
 export function VersionMenu() {
     const current = useMajorVersion();
     const latest = MAJOR_VERSIONS[0];
+    const { urlPathname } = usePageContext();
+
+    if (/^\/learn(\/|$)/.test(urlPathname)) {
+        return (
+            <Text
+                component="span"
+                className={classes.label}
+                title="Learn describes the latest version"
+            >
+                {`v${latest?.major}.x`}
+            </Text>
+        );
+    }
 
     return (
         <Menu
