@@ -1675,6 +1675,40 @@ function tutorialPathRedirects(): Redirect[] {
 }
 
 /**
+ * The Agent Memory `build` and `patterns` examples are tutorials, and its
+ * migration guides sit with the integrations. Listed before the rules for the
+ * older `cookbooks` and `spectron` addresses, so each needs one hop.
+ */
+function agentMemoryExamplesRedirects(): Redirect[] {
+    const moves: [string, string][] = [
+        ["build", "/docs/agent-memory/examples/tutorials"],
+        ["patterns", "/docs/agent-memory/examples/tutorials"],
+        ["migrate", "/docs/agent-memory/integrations/migrate"],
+    ];
+    const roots = ["agent-memory", "spectron"].flatMap((product) => [
+        `/${product}/examples`,
+        `/${product}/cookbooks`,
+    ]);
+    return roots.flatMap((root) =>
+        moves.flatMap(([folder, destination]): Redirect[] => [
+            {
+                source: `${root}/${folder}`,
+                destination:
+                    folder === "migrate"
+                        ? "/docs/agent-memory/integrations#migrating"
+                        : "/docs/agent-memory/examples/tutorials",
+                statusCode: 301,
+            },
+            {
+                source: `${root}/${folder}/:path*`,
+                destination: `${destination}/:path*`,
+                statusCode: 301,
+            },
+        ]),
+    );
+}
+
+/**
  * The former addresses of each product's examples section: `learn/tutorials`,
  * whose `walkthroughs` and `cookbook` folders both map to `learn/examples/tutorials`,
  * and `agent-memory/cookbooks`. Listed after the tutorial page rules, which send
@@ -1832,6 +1866,8 @@ function serverReferenceRedirects(): Redirect[] {
 }
 
 const baseRedirects: Redirect[] = [
+    // Ahead of every rule that matches an older `cookbooks` or `spectron` address.
+    ...agentMemoryExamplesRedirects(),
     ...serverReferenceRedirects(),
     ...authDiscoveryRedirects(),
     ...overviewConsolidationRedirects(),

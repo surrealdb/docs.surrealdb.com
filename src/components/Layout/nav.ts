@@ -458,14 +458,9 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
                         description: "Use finished demos in the page.",
                     },
                     {
-                        label: "Build",
-                        href: "/docs/agent-memory/examples#build",
-                        description: "Build an agent step by step.",
-                    },
-                    {
-                        label: "Patterns",
-                        href: "/docs/agent-memory/examples#patterns",
-                        description: "Add one memory behaviour to an app.",
+                        label: "Tutorials",
+                        href: "/docs/agent-memory/examples/tutorials",
+                        description: "Build agents and add memory behaviours.",
                     },
                 ],
             },
@@ -520,7 +515,7 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
                 items: [
                     {
                         label: "Migrating",
-                        href: "/docs/agent-memory/examples#migrate",
+                        href: "/docs/agent-memory/integrations#migrating",
                         description: "Move from another memory layer.",
                     },
                 ],

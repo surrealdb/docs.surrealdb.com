@@ -20,6 +20,8 @@ function MarkdownImage(node: MediaDescriptor) {
         radius: 0,
         maw: "100%",
         my: "md",
+        // A demo's thumbnail illustrates a section, so it takes less than the full column.
+        ...(resolved.src.endsWith("/thumb.webp") && { w: 360 }),
     } as const;
 
     if (!resolved.darkSrc) {

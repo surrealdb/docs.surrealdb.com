@@ -1175,7 +1175,7 @@ two aligned when adding a section or moving a page:
 | Section     | Database                                                                  | Agent Memory                                                             |
 | ----------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | Get started | Overview, running SurrealDB, language quickstarts, agent setup            | Welcome, quickstarts                                                     |
-| Learn       | `learn/*`: database basics, querying, schema, data models, security, extensions, and examples (demos, tutorials, showcase) | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the examples (showcase, builds, patterns, migrations) in the menu |
+| Learn       | `learn/*`: database basics, querying, schema, data models, security, extensions, and examples (demos, tutorials, showcase) | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the examples (showcase, tutorials) in the menu |
 | Integrate   | `integrate/*`: integrations, AI agents, embedding, migrating              | Integrations and migration guides                                        |
 | Operate     | `operate/*`: Cloud instances, Earth, organisations, enterprises, observability, self-hosting, upgrading | `agent-memory/operate`: Enterprise deployments and configuration |
 | Reference   | SurrealQL, protocols, server reference, extensions, CLI, Studio, SDKs     | REST API, MCP tools, CLI, SDKs, configuration                            |
