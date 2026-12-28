@@ -1620,7 +1620,6 @@ const TUTORIAL_PAGES = [
     "build-a-real-time-presence-app",
     "build-an-ai-agent",
     "connect-via-ngrok",
-    "define-a-schema",
     "gen-ai-chatbot",
     "github-actions",
     "how-to-build-a-knowledge-graph-for-ai",
@@ -1632,12 +1631,17 @@ const TUTORIAL_PAGES = [
 ];
 
 /**
- * The Auth0 and AWS Cognito guides are sections of one page about identity
- * providers, so each old slug goes to its section on that page.
+ * Tutorials with no page of their own, and where each one's content is. The
+ * Auth0 and AWS Cognito guides are sections of one page about identity
+ * providers, and schemas are taught in the schema management section.
  */
-const IDENTITY_PROVIDER_GUIDES: [string, string][] = [
-    ["auth0-integration", "auth0"],
-    ["aws-cognito-integration", "aws-cognito"],
+const MOVED_TUTORIALS: [string, string][] = [
+    ["auth0-integration", "/docs/learn/examples/tutorials/identity-provider-integration#auth0"],
+    [
+        "aws-cognito-integration",
+        "/docs/learn/examples/tutorials/identity-provider-integration#aws-cognito",
+    ],
+    ["define-a-schema", "/docs/learn/schema-management"],
 ];
 
 /**
@@ -1646,30 +1650,27 @@ const IDENTITY_PROVIDER_GUIDES: [string, string][] = [
  * section, and the slug directly under `/tutorials`, `/explore/tutorials`,
  * `/build/tutorials` or `/learn/tutorials`. Each goes to the page in one hop,
  * so these rules come before the prefix rules that would send them to
- * `/learn/examples/<slug>`, where no page exists. The Auth0 and AWS Cognito
- * guides are now sections of one page, so their old slugs go to those sections.
+ * `/learn/examples/<slug>`, where no page exists. A tutorial whose content has
+ * moved goes from all of its addresses to the page that now holds it.
  */
 function tutorialPathRedirects(): Redirect[] {
     const walkthroughs = "/docs/learn/examples/tutorials";
     const parents = ["tutorials", "explore/tutorials", "build/tutorials", "learn/tutorials"];
     const forms = (path: string) => [`/${path}`, `/docs/${path}`];
 
-    const identityProviders = IDENTITY_PROVIDER_GUIDES.flatMap(([page, section]): Redirect[] =>
+    const moved = MOVED_TUTORIALS.flatMap(([page, destination]): Redirect[] =>
         [
+            ...forms(`learn/examples/tutorials/${page}`),
             ...forms(`learn/tutorials/walkthroughs/${page}`),
             ...parents.flatMap((parent) => [
                 ...forms(`${parent}/${page}`),
                 ...forms(`${parent}/tutorials/${page}`),
             ]),
-        ].map((source) => ({
-            source,
-            destination: `${walkthroughs}/identity-provider-integration#${section}`,
-            statusCode: 301,
-        })),
+        ].map((source) => ({ source, destination, statusCode: 301 })),
     );
 
     return [
-        ...identityProviders,
+        ...moved,
         ...parents.flatMap((parent) => tutorialParentRedirects(parent, walkthroughs, forms)),
     ];
 }
