@@ -6,9 +6,136 @@ description: "How to map existing data and concepts from MySQL to SurrealDB"
 
 # Migrating from MySQL to SurrealDB
 
-This page details some MySQL data types and their SurrealQL equivalents, followed by links to the [Surreal Sync](https://github.com/surrealdb/surreal-sync/) tool which allows data from MySQL to be automatically imported to SurrealDB.
+This page shows how to import a MySQL or MariaDB database into SurrealDB with Surreal Sync, how MySQL queries and schemas are written in SurrealQL, and how MySQL data types map to SurrealQL types.
 
 From SurrealDB 4.0, MySQL clients and drivers can also connect to SurrealDB directly and run MySQL queries. See the [MySQL wire protocol](/docs/reference/protocols/mysql-protocol) page, which also lists the builds that include the listener.
+
+## Importing from MySQL using Surreal Sync
+
+The [Surreal Sync](/docs/reference/surreal-sync) tool reads MySQL and MariaDB through the binary log, as a replica does, so it needs no triggers on the source. The server must log in the `ROW` format. The user in the connection string needs the `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges, `SELECT` on the tables to copy, and the right to create a small `surreal_sync_signal` table in the database, which Surreal Sync uses to mark its progress. Every table to copy needs a primary key, which becomes the key of each record ID.
+
+<Tabs>
+
+<TabItem label="Copy once">
+
+```bash
+surreal-sync from mysql-binlog sync \
+  --snapshot-mode only \
+  --connection-string "mysql://surreal_sync:password@localhost:3306/shop" \
+  --database shop \
+  --tables "customer,purchase" \
+  --to-namespace app \
+  --to-database main \
+  --surreal-endpoint http://localhost:8000 \
+  --surreal-password secret
+```
+
+</TabItem>
+
+<TabItem label="Copy, then follow changes">
+
+```bash
+surreal-sync from mysql-binlog sync \
+  --connection-string "mysql://surreal_sync:password@localhost:3306/shop" \
+  --database shop \
+  --tables "customer,purchase" \
+  --checkpoint-dir .surreal-sync-checkpoints \
+  --to-namespace app \
+  --to-database main \
+  --surreal-endpoint http://localhost:8000 \
+  --surreal-password secret
+```
+
+This form keeps running after the copy and applies each change to SurrealDB. Run it again with the same `--checkpoint-dir` to resume where it stopped.
+
+</TabItem>
+
+</Tabs>
+
+Where the binary log is not available, such as on a managed server that does not expose it, `surreal-sync from mysql` captures changes with triggers instead, as the [Surreal Sync guide for trigger-based MySQL](https://github.com/surrealdb/surreal-sync/blob/main/docs/mysql.md) describes.
+
+Every flag of these commands, with its environment variable, is listed in the [Surreal Sync command reference](/docs/reference/surreal-sync/commands#mysql-binlog).
+
+## MySQL queries in SurrealQL
+
+A MySQL table becomes a SurrealDB table, and each row becomes a record with fields. Most `SELECT`, `INSERT`, `UPDATE` and `DELETE` statements read the same, and the main differences are in keys, relationships and schema.
+
+| MySQL | SurrealQL |
+| --- | --- |
+| `AUTO_INCREMENT` primary key | A record ID you choose, such as `customer:1`, a random one by default, or a [sequence](/docs/learn/querying/concepts-and-guides/sequences) |
+| A foreign key | A record link, a field of type `record<customer>`, with [`REFERENCE`](/docs/reference/query-language/statements/define/field#defining-a-reference) for what happens on delete |
+| `JOIN` | A path that follows the link, such as `customer.name` |
+| `ENUM('small', 'medium', 'large')` | A literal type, `TYPE 'small' \| 'medium' \| 'large'` |
+| `LIMIT 1, 10` (offset, count) | `LIMIT 10 START 1` |
+| `INSERT ... ON DUPLICATE KEY UPDATE` | The same clause on [`INSERT`](/docs/reference/query-language/statements/insert) |
+| `CREATE TABLE` with columns | [`DEFINE TABLE`](/docs/reference/query-language/statements/define/table) and one [`DEFINE FIELD`](/docs/reference/query-language/statements/define/field) for each field, which is optional |
+
+The following schema is close to a pair of MySQL tables with an `ENUM` column and a foreign key that cascades on delete. The query that totals each customer's purchases follows the record link instead of joining:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		name: 'Ana',
+		spent: 19.75dec
+	}
+]'''
+
+*/
+-- Setup
+DEFINE TABLE customer SCHEMAFULL;
+DEFINE FIELD name ON customer TYPE string;
+DEFINE FIELD size ON customer TYPE 'small' | 'medium' | 'large';
+DEFINE TABLE purchase SCHEMAFULL;
+DEFINE FIELD customer ON purchase TYPE record<customer> REFERENCE ON DELETE CASCADE;
+DEFINE FIELD total ON purchase TYPE decimal;
+CREATE customer:1 SET name = 'Ana', size = 'small';
+CREATE purchase:1 SET customer = customer:1, total = 12.50dec;
+CREATE purchase:2 SET customer = customer:1, total = 7.25dec;
+
+SELECT customer.name AS name, math::sum(total) AS spent FROM purchase GROUP BY name;
+```
+
+```surql title="Output"
+[
+	{
+		name: 'Ana',
+		spent: 19.75dec
+	}
+]
+```
+
+Deleting `customer:1` deletes both of its purchases, as `ON DELETE CASCADE` does in MySQL.
 
 ## Data types
 
@@ -48,15 +175,3 @@ The following chart shows MySQL data types along with the equivalent or near-equ
 | **ENUM**            | Enum               | `'option1'`                                     | `string`          | Enum value as string, constraints lost         |
 | **SET**             | Set                | `'value1,value2'`                               | `array`           | Converted to array of strings                  |
 | **BIT(n)**          | Bit                | `b'1010'`                                       | `string`          | Bit string as binary string representation     |
-
-
-## Importing from MySQL using Surreal Sync
-
-Surreal Sync can be used to export MySQL tables to SurrealDB.
-
-It supports inconsistent full syncs and consistent incremental syncs, and together these provide the ability to reproduce consistent snapshots from the source MySQL tables onto the target SurrealDB tables.
-
-For more on how to import data from MySQL to SurrealDB, please see the following pages in the Surreal Sync repo.
-
-* [Surreal Sync for MySQL](https://github.com/surrealdb/surreal-sync/blob/main/docs/mysql.md)
-* [MySQL Data Types Support in Surreal Sync](https://github.com/surrealdb/surreal-sync/blob/main/docs/mysql-data-types.md)

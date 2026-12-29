@@ -298,6 +298,12 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         href: "/docs/reference/studio",
                         description: "Explore data in the official SurrealDB dashboard.",
                     },
+                    {
+                        label: "Surreal Sync",
+                        href: "/docs/reference/surreal-sync",
+                        description:
+                            "Every command, flag and environment variable of Surreal Sync.",
+                    },
                 ],
             },
             {

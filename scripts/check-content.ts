@@ -272,7 +272,10 @@ function mask(text: string): string {
         .replace(/\]\([^)]*\)/g, (m) => "]" + " ".repeat(m.length - 1))
         .replace(/\b(?:href|src|darkSrc)="[^"]*"/g, (m) => " ".repeat(m.length))
         .replace(/https?:\/\/\S+/g, (m) => " ".repeat(m.length))
-        .replace(/(?<![\w-])--[a-z][\w-]*/g, (m) => " ".repeat(m.length));
+        .replace(/(?<![\w-])--[a-z][\w-]*/g, (m) => " ".repeat(m.length))
+        .replace(/"(?:name|short|value|env|type|default)":\s*"[^"]*"/g, (m) =>
+            " ".repeat(m.length),
+        );
 }
 
 const pages = new Map<string, Line[]>();

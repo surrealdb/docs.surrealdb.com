@@ -1036,6 +1036,16 @@ bun run generate:function-page
 
 `scripts/function-history/page.ts` reads the data and the headings of the function pages, so each function links to the heading that documents it, and needs no clone of the engine. It also writes `public/function-history/data.json`, which the table on the page reads (`history.html` and `history.js` beside it). The paths that answer to another path are listed in `ALIASES` in that file, left out of the table and named at the end of the page, and the script stops when one of them or its target is not in the data. CI runs it and fails on `git diff --exit-code`. Do not edit the page by hand: the next run overwrites it.
 
+### Surreal Sync commands
+
+The [Surreal Sync command reference](src/content/reference/surreal-sync/commands.mdx) lists every `surreal-sync from` command with its flags, environment variables and defaults. It is generated from the `--help` output of a Surreal Sync binary, after each Surreal Sync release:
+
+```bash
+bun run generate:surreal-sync --release 0.7.0 --binary ~/surreal-sync/target/release/surreal-sync
+```
+
+Releases publish Linux binaries only, so on another platform build the tag with `cargo build --release`. Pass the tag to `--release`, because the version a binary reports can lag behind its tag. Do not edit the page by hand: change `scripts/surreal-sync/generate.ts` instead. The hand-written [Surreal Sync](src/content/reference/surreal-sync/index.mdx) page covers installation and the structure of the commands, so check it against each release as well.
+
 ### Capabilities names
 
 The [capabilities reference](src/content/reference/server/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the route names table or the experimental features table lacks a name, or lists one the release does not accept. The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) in Learn shows when to use each kind of capability and links to the reference for the names. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
