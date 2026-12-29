@@ -1493,6 +1493,37 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/integrate/integrations/backend-platforms/encore",
+            destination: "/docs/integrate/integrations/backend-frameworks/encore",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/backend-platforms",
+            destination: "/docs/integrate/integrations/backend-frameworks/encore",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/overview",
+            destination: "/docs/integrate/integrations/authentication/better-auth",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/getting-started",
+            destination: "/docs/integrate/integrations/authentication/better-auth-getting-started",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/plugins",
+            destination: "/docs/integrate/integrations/authentication/better-auth-plugins",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/transactions-and-limitations",
+            destination:
+                "/docs/integrate/integrations/authentication/better-auth-transactions-and-limitations",
+            statusCode: 301,
+        },
+        {
             source: "/integrate/integrations/ai-frameworks/google-agent",
             destination: "/docs/integrate/integrations/ai-frameworks/google-adk",
             statusCode: 301,
