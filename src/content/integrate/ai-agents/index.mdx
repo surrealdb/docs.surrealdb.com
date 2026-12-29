@@ -12,29 +12,159 @@ SurrealDB connects to AI tooling in three places: the assistant you write code w
 
 ## Ways to integrate
 
-**[MCP](/docs/integrate/ai-agents/mcp)** - Give an AI tool a set of tools to call. The hosted [SurrealDB MCP Server](/docs/integrate/ai-agents/mcp) connects Claude, Cursor, and other clients to your SurrealDB Cloud account with one URL, so an assistant can deploy instances, query their data, and read logs while you work. A database you run yourself publishes the same data tools through [Embedded MCP](/docs/integrate/ai-agents/mcp/embedded), from SurrealDB 3.1.
+**[MCP](/docs/integrate/ai-agents/mcp)** - Let an AI assistant work with SurrealDB directly. MCP (Model Context Protocol) is a standard way for an AI application to call operations that a server publishes, such as running a query, and [What is MCP?](/docs/integrate/ai-agents/mcp#what-is-mcp) shows how a call works. The hosted SurrealDB MCP Server connects Claude, Grok Build and other clients to your SurrealDB Cloud account with one URL, so an assistant can deploy instances, query their data and read logs while you work. A database you run yourself publishes its data operations the same way through [Embedded MCP](/docs/integrate/ai-agents/mcp/embedded).
 
 **[Agent Skills](/docs/integrate/ai-agents/agent-skills)** - Install packaged knowledge into a coding agent. The official skills cover SurrealQL, vector search, and the Python SDK, so generated queries match how SurrealDB actually behaves instead of guessing at an API. For an editor that reads rule files instead, the [agent rules](/docs/integrate/ai-agents/agent-rules) are files to place in your project.
 
-**[AI frameworks](/docs/integrate/integrations/ai-frameworks/overview)** - Use SurrealDB from the agent library you already have. LangChain, LlamaIndex, CrewAI, PydanticAI, Agno, and others connect through maintained integrations for vector stores, memory, and retrieval.
+**[AI frameworks](/docs/integrate/integrations/ai-frameworks/overview)** - Use SurrealDB from the agent library you already have. LangChain and LangGraph, Mastra, LlamaIndex, CrewAI, PydanticAI, Agno and others connect through maintained integrations for vector stores, memory and retrieval.
 
-**[SurrealDB Agent Memory](/docs/agent-memory)** - A memory and knowledge layer for agents, running in front of SurrealDB. Use it when an agent needs to remember across sessions, and to keep straight what was said, what is true now, and what used to be true, without designing that model yourself.
+## SurrealDB Agent Memory
+
+[SurrealDB Agent Memory](/docs/agent-memory) is a memory and knowledge layer for agents that runs on SurrealDB. Instead of designing a memory model yourself, an agent sends it what was said and asks it what it knows. It remembers across sessions, and keeps track of what is true now and what used to be true.
 
 ## What the database gives an agent
 
-An agent needs somewhere to keep state, a way to query it that fits the question being asked, and retrieval fast enough to answer in the loop. SurrealDB does all three in one engine, so documents, graph relationships and vector indexes are in one store instead of three that have to be kept in sync.
+An agent that uses SurrealDB directly keeps its records, the links between them and their embeddings in one database, and reads all three in one query. The examples below use a support agent that keeps track of users and their tickets.
 
-**Memory** - Store conversation context, artefacts, and entity records as documents, and model the relationships between users, tasks, tools, and outcomes as a graph. Agents can then traverse those connections rather than re-reading everything. Partition memory per tenant or per session while keeping one query model.
+### Memory that links records together
 
-**Retrieval** - Combine structured filters with [vector indexes and similarity search](/docs/learn/data-models/vector-search/choosing-and-tuning-vector-indexes) so a lookup can be semantic, exact, or both. That covers RAG and hybrid retrieval without a second system.
+An agent's memory is usually about connected things, such as a user who reported a ticket about a product. Store each as a record and each connection as a graph edge, and one query follows the connections instead of loading everything and filtering it in application code:
 
-**Knowledge graphs** - Follow links between concepts, permissions, and resources inside the database, so a question can reach supporting facts in a few hops instead of several round-trips through application code.
+```surql
+/**[test]
 
-**Tools the agent can call** - Express logic in SurrealQL, including [database functions](/docs/reference/query-language/functions/database-functions) for reusable server-side behaviour and [HTTP functions](/docs/reference/query-language/functions/database-functions/http) for reaching external APIs from the query layer.
+[[test.results]]
+error = false
 
-Because schemas and indexes can change as your workflows change, the same deployment serves low-latency reads for live agents and batch jobs for backfills or evaluation.
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+{
+	name: 'Ana',
+	open: ['Export fails on large tables'],
+	products: ['Export']
+}'''
+
+*/
+-- Setup
+CREATE user:ana SET name = 'Ana', plan = 'pro';
+CREATE ticket:t1 SET summary = 'Export fails on large tables', status = 'open';
+CREATE ticket:t2 SET summary = 'Invoice shows the wrong currency', status = 'closed';
+CREATE product:export SET name = 'Export';
+RELATE user:ana->reported->ticket:t1;
+RELATE user:ana->reported->ticket:t2;
+RELATE ticket:t1->mentions->product:export;
+
+SELECT
+	name,
+	->reported->ticket[WHERE status = 'open'].summary AS open,
+	->reported->ticket->mentions->product.name AS products
+FROM ONLY user:ana;
+```
+
+```surql title="Output"
+{
+	name: 'Ana',
+	open: ['Export fails on large tables'],
+	products: ['Export']
+}
+```
+
+### Retrieval that combines meaning and filters
+
+A vector index finds records whose embedding is close to the embedding of a question. The same `WHERE` clause can also hold ordinary conditions, so the search only considers one user's notes. The example uses three-number embeddings to stay readable, where a real model produces hundreds:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+-- Setup
+DEFINE INDEX note_embedding ON note FIELDS embedding HNSW DIMENSION 3;
+CREATE note:n1 SET user = user:ana, text = 'Prefers email over phone', embedding = [0.9, 0.1, 0.0];
+CREATE note:n2 SET user = user:ana, text = 'Exports run every Monday', embedding = [0.1, 0.9, 0.2];
+CREATE note:n3 SET user = user:ben, text = 'Exports fail at night', embedding = [0.1, 0.8, 0.3];
+
+SELECT text, vector::distance::knn() AS distance
+FROM note
+WHERE user = user:ana AND embedding <|2, 40|> [0.0, 1.0, 0.2]
+ORDER BY distance;
+```
+
+```surql title="Example output"
+[
+	{ distance: 0.14142137441313676f, text: 'Exports run every Monday' },
+	{ distance: 1.2884098134569255f, text: 'Prefers email over phone' }
+]
+```
+
+Ben's note is closer to the question than Ana's first note, but the filter leaves it out. [Vector search](/docs/learn/data-models/vector-search/overview) explains the operator and the index.
+
+### Functions the agent can call
+
+A [database function](/docs/reference/query-language/functions/database-functions) puts a step that the agent repeats into the database, with typed arguments and a typed result. The agent calls it by name, through an SDK or through the `run` operation of Embedded MCP, instead of writing the query each time:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "['Export fails on large tables']"
+
+*/
+-- Setup
+CREATE ticket:t1 SET user = user:ana, summary = 'Export fails on large tables', status = 'open';
+CREATE ticket:t2 SET user = user:ana, summary = 'Invoice shows the wrong currency', status = 'closed';
+DEFINE FUNCTION fn::open_tickets($user: record<user>) -> array<string> {
+	RETURN SELECT VALUE summary FROM ticket WHERE user = $user AND status = 'open';
+};
+
+fn::open_tickets(user:ana);
+```
+
+```surql title="Output"
+['Export fails on large tables']
+```
 
 ## See also
 
-- [AI frameworks overview](/docs/integrate/integrations/ai-frameworks/overview) - compare the framework integrations
 - [Build an AI agent](/docs/learn/examples/tutorials/build-an-ai-agent) - a worked example, end to end

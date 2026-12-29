@@ -105,11 +105,11 @@ export const AGENT_MEMORY_SETUPS: Record<string, AgentSetup & { href: string }> 
         where: `Add to \`~/.codex/config.toml\` and set \`AGENT_MEMORY_API_KEY\` to your key in your shell. Then run \`${AGENT_MEMORY_SKILLS_COMMAND}\` in your project root.`,
         href: `${AGENT_MEMORY_ASSISTANTS}/codex`,
     },
-    cursor: {
+    "grok-build": {
         language: "bash",
         code: installMcp("cursor"),
         where: INSTALL_MCP_WHERE,
-        href: `${AGENT_MEMORY_ASSISTANTS}/cursor`,
+        href: `${AGENT_MEMORY_ASSISTANTS}/grok-build`,
     },
     vscode: {
         language: "bash",
@@ -173,11 +173,11 @@ export const AGENTS: AgentSummary[] = [
         },
     },
     {
-        id: "cursor",
-        name: "Cursor",
-        vendor: "Cursor",
+        id: "grok-build",
+        name: "Grok Build",
+        vendor: "SpaceXSI",
         description:
-            "AI-first editor built on VS Code, with multi-file edits and agents that run in the background.",
+            "AI-first editor built on VS Code, formerly called Cursor, with multi-file edits and agents that run in the background.",
         workflows: ["ide"],
         model: "Multi-provider",
         context: "Indexed codebase",

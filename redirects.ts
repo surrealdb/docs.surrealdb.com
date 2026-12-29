@@ -1250,6 +1250,27 @@ function timeSeriesGuideRedirects(): Redirect[] {
 }
 
 /**
+ * Cursor was renamed Grok Build, so each page about it moved to a `grok-build`
+ * address, each former address in one hop.
+ */
+function grokBuildRedirects(): Redirect[] {
+    const moves: [string, string][] = [
+        ["/integrate/ai-agents/mcp/cursor", "/docs/integrate/ai-agents/mcp/grok-build"],
+        ["/build/ai-agents/mcp/cursor", "/docs/integrate/ai-agents/mcp/grok-build"],
+        ["/agents/cursor", "/docs/agents/grok-build"],
+        [
+            "/agent-memory/integrations/mcp-server/coding-assistants/cursor",
+            "/docs/agent-memory/integrations/mcp-server/coding-assistants/grok-build",
+        ],
+    ];
+
+    return moves.flatMap(([source, destination]) => [
+        { source, destination, statusCode: 301 },
+        { source: `/docs${source}`, destination, statusCode: 301 },
+    ]);
+}
+
+/**
  * The AWS and Azure Marketplace guides are sections of one page about cloud
  * marketplaces, so each old address goes to its section.
  */
@@ -1884,6 +1905,7 @@ const baseRedirects: Redirect[] = [
     ...authDiscoveryRedirects(),
     ...overviewConsolidationRedirects(),
     ...timeSeriesGuideRedirects(),
+    ...grokBuildRedirects(),
     ...cloudMarketplaceRedirects(),
     ...legacyPrefixRedirects("surrealql", "reference/query-language"),
     // `surrealist/*` cannot map path-for-path: the tree it points at was

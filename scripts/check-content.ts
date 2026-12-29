@@ -148,6 +148,8 @@ const NAMES = new Set([
     "Surrealist",
     // Part of the names "VS Code" and "Claude Code".
     "Code",
+    // Part of the name "Grok Build".
+    "Build",
     "Server",
     "Context",
     "Rollouts",

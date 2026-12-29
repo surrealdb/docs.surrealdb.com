@@ -209,8 +209,27 @@ not appear in this repo, in prose, headings, tables, code comments or these guid
 
 A parenthetical takes a hyphen with a space on each side, so the words either
 side stay separate. A numeric range takes a tight hyphen with no spaces.
-Where a sentence leans on the dash for its rhythm, a comma, a colon or a full
-stop usually reads better than either.
+Where a sentence leans on the dash for its rhythm, a comma or a full stop
+usually reads better than either, and a colon does where a list follows.
+
+### Colons
+
+A colon inside a sentence introduces a list, a quotation, code, or a
+definition of the words just before it. Anything else that follows a colon,
+such as an example, a reason or a contrast, leaves the reader to work out how
+the two halves relate, so write the relationship out with a word that names
+it: `such as` or `for example`, `because`, or `but`.
+
+| Avoid | Use |
+| ----- | --- |
+| `Memory is about connected things: a user reported a ticket, and the ticket concerns a product.` | `Memory is about connected things, such as a user who reported a ticket about a product.` |
+| `This needs a dedicated worker: synchronous OPFS access only works there.` | `This needs a dedicated worker, because synchronous OPFS access only works there.` |
+| `Graph edges are one option: SurrealDB can also connect records with record links.` | `Graph edges are one option, and record links are another.` |
+
+A definition stays: "A record link is a pointer from one record to another:
+any field that holds a record ID" says what the words before the colon mean.
+So does a short label before a list or a code block, as described under
+**What stays**.
 
 ### Line breaks in content
 
