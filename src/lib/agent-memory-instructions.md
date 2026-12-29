@@ -6,7 +6,7 @@ SurrealDB Agent Memory turns messages and documents into facts that an agent can
 
 Setup connects three things:
 
-1. **The Agent Memory skill** - `surrealdb-agent-memory-docs` from SurrealDB's Agent Skills, which looks up the Agent Memory documentation, so the code you write matches how Agent Memory behaves.
+1. **The Agent Memory skill** - `surrealdb-agent-memory-docs` from SurrealDB's agent skills, which looks up the Agent Memory documentation, so the code you write matches how Agent Memory behaves.
 2. **The Agent Memory MCP server** - tools you can call against the user's context: `remember`, `recall`, `context`, `reflect`, `forget`, `upload` and `inspect`.
 3. **The Agent guide** - the rules for writing code that calls Agent Memory: authentication, scopes, endpoints and common mistakes.
 

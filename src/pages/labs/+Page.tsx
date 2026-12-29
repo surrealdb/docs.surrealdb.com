@@ -14,6 +14,7 @@ import { useClipboard, useDisclosure } from "@mantine/hooks";
 import { Icon, iconSearch, iconSidebar } from "@surrealdb/ui";
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useData } from "vike-react/useData";
+import { ExternalMark } from "~/components/ExternalMark";
 import { FilterSidebar } from "~/components/FilterSidebar";
 import { LabCard } from "~/components/LabCard";
 import { Shell, ShellContent, ShellDrawer } from "~/components/Layout/shell";
@@ -232,6 +233,7 @@ export default function Page() {
                                 variant="vibrant"
                             >
                                 awesome-surreal
+                                <ExternalMark />
                             </Anchor>
                             , where these entries are maintained.
                         </Text>

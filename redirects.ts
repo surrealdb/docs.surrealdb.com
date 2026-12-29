@@ -770,16 +770,33 @@ function sdkGettingStartedRedirects(): Redirect[] {
 
 /**
  * Editor setup for the built-in MCP server is on the Embedded MCP page, and
- * agent rules are a page of the AI agents section.
+ * agent rules are a section of the agent skills page.
  */
 function aiAgentsRedirects(): Redirect[] {
     const moves: [string, string][] = [
         ["build/ai-agents/connect-mcp-to-your-editor", "integrate/ai-agents/mcp/embedded"],
         // Every former address of the page, each in one hop.
-        ["build/ai-agents/agent-rules", "integrate/ai-agents/agent-rules"],
-        ["integrate/integrations/agent-rules", "integrate/ai-agents/agent-rules"],
-        ["build/integrations/agent-rules", "integrate/ai-agents/agent-rules"],
-        ["build/integrations/agent-rules/agent-rules", "integrate/ai-agents/agent-rules"],
+        // Agent rules are a section of the agent skills page.
+        [
+            "integrate/ai-agents/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "build/ai-agents/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "integrate/integrations/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "build/integrations/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "build/integrations/agent-rules/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
     ];
 
     const out: Redirect[] = [];
