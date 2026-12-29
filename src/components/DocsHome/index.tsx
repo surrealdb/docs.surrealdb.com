@@ -336,7 +336,7 @@ export function AgentTiles() {
                     />
                 ))}
                 <LogoTile
-                    href="/docs/integrate/ai-agents/mcp"
+                    href="/docs/integrate/ai-agents/mcp/hosted"
                     name="Any MCP client"
                     mark={
                         <Image

@@ -118,6 +118,26 @@ duplicates, so two records named `'Alice'` in one group give
 actually performs. Where the unique values are wanted, `array::group()` is the
 function that gives them.
 
+### SurrealDB Cloud is the platform, and Earth runs on it
+
+**SurrealDB Cloud** is the service that runs SurrealDB for customers: the
+account, its organisations, members and billing, the console, the
+`surreal cloud` command and the hosted MCP server. It runs two kinds of
+instance. A **Start or Scale** instance is a dedicated one, in one cloud region
+with an instance type and node count the customer chooses. A **SurrealDB Earth**
+instance is serverless, on the Cloudflare network, and it is the kind a new
+instance gets unless the customer chooses a dedicated region.
+
+So "SurrealDB Cloud" covers both kinds, and a sentence that is only true of one
+names it, as "a Start or Scale instance" (or "a dedicated instance") or as "an
+Earth instance". The `deployment` tabs follow the same split, with the labels
+`Start and Scale`, `SurrealDB Earth` and `Self-hosted`.
+
+| Avoid | Use |
+| --- | --- |
+| `connects AI tools to your organisations on SurrealDB Cloud and Earth` | `connects AI tools to your SurrealDB Cloud organisations, with their Start, Scale and Earth instances` |
+| `On SurrealDB Cloud, the plan you choose decides how many nodes run` (about Start and Scale only) | `On a Start or Scale instance, the plan you choose decides how many nodes run` |
+
 ### Say "manual transaction" for `BEGIN` and `COMMIT`
 
 Every statement in SurrealQL already runs in a transaction of its own, and so
@@ -1505,7 +1525,7 @@ Groups in a `<Tabs>` with the same `syncKey` switch together. Whether the choice
 | `python-sync-async` | `Synchronous`, `Asynchronous` |
 | `sql-dialect` | `PostgreSQL`, `MySQL` |
 | `surrealdb-version` | See **Version tabs** |
-| `deployment` | `SurrealDB Cloud`, `SurrealDB Earth`, `Self-hosted`, as [Deployment types in Operate](#deployment-types-in-operate) describes |
+| `deployment` | `Start and Scale`, `SurrealDB Earth`, `Self-hosted`, as [Deployment types in Operate](#deployment-types-in-operate) describes |
 
 A page that sets the choices against each other, such as a comparison of two languages or a page that shows one query language beside another, uses no key from this list, so that reading it does not change what other pages show.
 
@@ -1514,7 +1534,7 @@ A page that sets the choices against each other, such as a comparison of two lan
 A reader of the Operate section has usually chosen how to deploy, so each page says whether it applies to them. Each page falls into one of three cases:
 
 1. **The subject is the same however SurrealDB is deployed**, such as schema migration. The page needs nothing.
-2. **Each type of deployment has something of its own to say**, such as backups or logging. Put what differs in a `<Tabs syncKey="deployment">` group with the labels `SurrealDB Cloud`, `SurrealDB Earth` and `Self-hosted`, in that order, under a `## <Topic> by deployment` heading near the top of the page.
+2. **Each type of deployment has something of its own to say**, such as backups or logging. Put what differs in a `<Tabs syncKey="deployment">` group with the labels `Start and Scale`, `SurrealDB Earth` and `Self-hosted`, in that order, under a `## <Topic> by deployment` heading near the top of the page.
 3. **The page applies to only some types**, such as PrivateLink. Name them in the opening paragraph, as in "A self-hosted SurrealDB server…" or "A Start or Scale instance…", so that "an instance" or "the server" is not left to be guessed.
 
 In a tab group, keep what every deployment shares above the tabs, and start each tab's text by naming its deployment, because the raw `.md` endpoints and search can show a passage without its tab label. Where the rest of the page covers only one type, say so directly after the group, as in "The sections below apply to a self-hosted server." A type with no such feature gets a tab that says so, and a tab states only what has been confirmed for that deployment: where that is not known, clarify the page as in case 3 instead of adding tabs.

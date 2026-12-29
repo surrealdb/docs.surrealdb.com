@@ -5,7 +5,7 @@ You are an AI coding agent, and the person you are working with has asked you to
 Setup connects two things:
 
 1. **Agent skills** - packaged knowledge of SurrealQL, vector search, the SurrealDB SDKs and the `surreal` command, so the code you write matches how SurrealDB behaves.
-2. **The SurrealDB MCP Server** - tools you can call against the user's SurrealDB Cloud account: deploy and manage instances, run SurrealQL against them, read metrics and logs, and check usage.
+2. **The hosted SurrealDB MCP server** - tools you can call against the user's SurrealDB Cloud organisations, with their Start, Scale and Earth instances: deploy and manage instances, run SurrealQL against them, read metrics and logs, and check usage.
 
 Install both unless the user asks for one of them.
 
@@ -272,8 +272,8 @@ Every stdio call runs with owner-level access, because there is no network hands
 ## Where to read more
 
 - [Agent setup](/docs/agents) - this document as a page, with per-agent steps
-- [SurrealDB MCP Server](/docs/integrate/ai-agents/mcp) - the hosted server in full
-- [Embedded MCP](/docs/integrate/ai-agents/mcp/embedded) - the server inside SurrealDB
+- [hosted MCP server](/docs/integrate/ai-agents/mcp/hosted) - the hosted server in full
+- [Built-in MCP server](/docs/integrate/ai-agents/mcp/built-in) - the server inside SurrealDB
 - [Agent skills](/docs/integrate/ai-agents/agent-skills) - what each skill covers
 - [AI agents](/docs/integrate/ai-agents) - frameworks, memory, and what the database gives an agent
 - [SurrealDB Agent Memory](/docs/agent-memory) - memory that persists across sessions

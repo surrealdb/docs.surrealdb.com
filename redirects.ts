@@ -769,12 +769,14 @@ function sdkGettingStartedRedirects(): Redirect[] {
 }
 
 /**
- * Editor setup for the built-in MCP server is on the Embedded MCP page, and
+ * Editor setup for the built-in MCP server is on its own page, and
  * agent rules are a section of the agent skills page.
  */
 function aiAgentsRedirects(): Redirect[] {
     const moves: [string, string][] = [
-        ["build/ai-agents/connect-mcp-to-your-editor", "integrate/ai-agents/mcp/embedded"],
+        ["build/ai-agents/connect-mcp-to-your-editor", "integrate/ai-agents/mcp/built-in"],
+        // The built-in MCP server page was called Embedded MCP.
+        ["integrate/ai-agents/mcp/embedded", "integrate/ai-agents/mcp/built-in"],
         // Every former address of the page, each in one hop.
         // Agent rules are a section of the agent skills page.
         [

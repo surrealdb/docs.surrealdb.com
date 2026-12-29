@@ -526,7 +526,7 @@ export function flattenMdxComponents(
     out = out.replace(
         tag("AgentTiles"),
         () =>
-            `${agentPicker().trimEnd()}\n- [Any MCP client](/docs/integrate/ai-agents/mcp) - Any agent that speaks MCP can use the SurrealDB MCP server.\n\n[Agent setup guide](/docs/agents)\n\n`,
+            `${agentPicker().trimEnd()}\n- [Any MCP client](/docs/integrate/ai-agents/mcp/hosted) - Any agent that speaks MCP can use the SurrealDB MCP server.\n\n[Agent setup guide](/docs/agents)\n\n`,
     );
     out = out.replace(tag("AgentPrompt"), (_match, raw: string) =>
         agentPrompt(parseAttrs(raw).text ?? SETUP_PROMPT),
