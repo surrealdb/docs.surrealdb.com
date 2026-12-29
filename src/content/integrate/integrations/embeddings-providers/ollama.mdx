@@ -1,0 +1,189 @@
+---
+position: 6
+title: Ollama
+description: "Generate embeddings locally with Ollama models such as all-minilm and store them in SurrealDB for vector search, in Python, JavaScript and Rust."
+---
+
+# Ollama
+
+[Ollama](https://ollama.com) runs language and embedding models on your own machine, so embeddings need no API key and no text leaves the machine. This page uses its `all-minilm` model, which turns a text into a vector of 384 dimensions, stores those vectors in SurrealDB and searches them by similarity.
+
+## Requirements
+
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- [Ollama](https://ollama.com/download), running, with the model downloaded by `ollama pull all-minilm`
+
+## Store and search embeddings
+
+The program embeds three sentences, stores each one with its embedding in a `document` table with an HNSW index of 384 dimensions, then embeds a question and prints the two stored sentences nearest to it, with their cosine distance.
+
+<Tabs syncKey="language">
+
+<TabItem label="Python">
+
+Install the packages:
+
+```bash
+pip install ollama surrealdb
+```
+
+```python
+import ollama
+from surrealdb import Surreal
+
+DIMENSION = 384
+
+def embed(texts: list[str]) -> list[list[float]]:
+    return ollama.embed(model="all-minilm", input=texts).embeddings
+
+
+texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+]
+
+with Surreal("ws://localhost:8000") as db:
+    db.signin({"username": "root", "password": "secret"})
+    db.use("main", "main")
+    db.query(f"""
+        DEFINE TABLE document;
+        DEFINE FIELD text ON document TYPE string;
+        DEFINE FIELD embedding ON document TYPE array<float>;
+        DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION {DIMENSION} DIST COSINE;
+    """).execute()
+
+    docs = [{"text": text, "embedding": embedding} for text, embedding in zip(texts, embed(texts))]
+    db.query("INSERT INTO document $docs", {"docs": docs}).execute()
+
+    results = db.query(
+        """
+        SELECT text, vector::distance::knn() AS distance
+        FROM document
+        WHERE embedding <|2,40|> $query
+        ORDER BY distance;
+        """,
+        {"query": embed(["A city in Alberta"])[0]},
+    ).first()
+    for row in results:
+        print(f"{row['distance']:.3f}  {row['text']}")
+```
+
+### With LangChain
+
+The `langchain-ollama` package provides `OllamaEmbeddings`, which you can pass to `SurrealDBVectorStore` as shown on the [LangChain](/docs/integrate/integrations/ai-frameworks/langchain) page:
+
+```python
+from langchain_ollama import OllamaEmbeddings
+
+vector_store = SurrealDBVectorStore(OllamaEmbeddings(model="all-minilm"), conn)
+```
+
+</TabItem>
+<TabItem label="JavaScript">
+
+Install the packages:
+
+```bash
+npm install ollama surrealdb
+```
+
+Save the program as `index.mjs` and run it with `node index.mjs` or `bun index.mjs`.
+
+```js
+import ollama from "ollama";
+import { Surreal } from "surrealdb";
+
+const DIMENSION = 384;
+
+async function embed(texts) {
+    const response = await ollama.embed({ model: "all-minilm", input: texts });
+    return response.embeddings;
+}
+
+const texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+];
+
+const db = new Surreal();
+await db.connect("ws://localhost:8000", {
+    namespace: "main",
+    database: "main",
+    authentication: { username: "root", password: "secret" },
+});
+
+await db.query(`
+    DEFINE TABLE document;
+    DEFINE FIELD text ON document TYPE string;
+    DEFINE FIELD embedding ON document TYPE array<float>;
+    DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION ${DIMENSION} DIST COSINE;
+`);
+
+const embeddings = await embed(texts);
+const docs = texts.map((text, i) => ({ text, embedding: embeddings[i] }));
+await db.query("INSERT INTO document $docs", { docs });
+
+const [queryEmbedding] = await embed(["A city in Alberta"]);
+const [results] = await db.query(
+    `SELECT text, vector::distance::knn() AS distance
+     FROM document
+     WHERE embedding <|2,40|> $query
+     ORDER BY distance`,
+    { query: queryEmbedding },
+);
+for (const row of results) {
+    console.log(`${row.distance.toFixed(3)}  ${row.text}`);
+}
+await db.close();
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+The [ollama-rs](https://crates.io/crates/ollama-rs) crate calls the same local server. Create a Cargo project and add the dependencies:
+
+```bash
+cargo add anyhow ollama-rs tokio --features tokio/macros,tokio/rt-multi-thread
+```
+
+The program below asks the `all-minilm` model for the embeddings of two sentences and prints how many it received and their length:
+
+```rust
+use ollama_rs::{Ollama, generation::embeddings::request::GenerateEmbeddingsRequest};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let ollama = Ollama::default();
+
+    let texts = vec![
+        "Calgary is a city in the Canadian province of Alberta.".to_string(),
+        "King Arthur was a mythical king of Britain.".to_string(),
+    ];
+    let request = GenerateEmbeddingsRequest::new("all-minilm".to_string(), texts.into());
+    let response = ollama.generate_embeddings(request).await?;
+
+    let embeddings: Vec<Vec<f32>> = response.embeddings;
+    println!("{} embeddings of {} dimensions", embeddings.len(), embeddings[0].len());
+    Ok(())
+}
+```
+
+Each embedding is a `Vec<f32>`, which SurrealDB stores as it is in an `array<float>` field. The tutorial [Implement semantic search in Rust](/docs/learn/examples/tutorials/semantic-search-in-rust) builds the rest of the program around embeddings like these: the table and its index, a function that stores each text with its embedding, and a KNN query.
+
+</TabItem>
+
+</Tabs>
+
+## Match the index to the model
+
+Each Ollama embedding model returns vectors of one length, and the index uses the same `DIMENSION`. Change the model name and `DIMENSION` together:
+
+| Model | Dimensions |
+| --- | --- |
+| `all-minilm` | 384 |
+| `nomic-embed-text` | 768 |
+| `mxbai-embed-large` | 1024 |
+
+The [Ollama model library](https://ollama.com/search?c=embedding) lists the other embedding models.

@@ -1,7 +1,7 @@
 ---
-position: 2
+position: 3
 title: Fastembed
-description: Use Fastembed to generate embeddings and store them in SurrealDB.
+description: "Generate embeddings locally with Fastembed and its ONNX models, and store them in SurrealDB for vector search, in Python and Rust."
 ---
 
 # Fastembed
@@ -10,118 +10,77 @@ Fastembed is a library that allows you to generate vector embeddings locally, wi
 
 Fastembed uses the included ONNX runtime to run its embedding models, downloading each model once, the first time it is used.
 
-Fastembed libraries are available for the following languages:
+Fastembed is maintained for [Python](https://github.com/qdrant/fastembed) and [Rust](https://crates.io/crates/fastembed). In JavaScript, [Transformers.js](/docs/integrate/integrations/embeddings-providers/sentence-transformers) runs the same kind of model locally.
 
-* [Python](https://github.com/qdrant/fastembed)
-* [Rust](https://crates.io/crates/fastembed)
-* [Go](https://github.com/Anush008/fastembed-go)
-* [JavaScript](https://github.com/Anush008/fastembed-js)
+## Requirements
 
-## Overview of available models
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- Python 3.10 or later, or Rust. Each model downloads once, the first time the program uses it.
 
-The following is an overview of most of the models available for Fastembed. General use cases are:
+## Store and search embeddings
 
-* Prototyping, development speed, cost savings: models with small vector embedding sizes tend to take up a relatively small amount of disk size as well (generally a few hundred MB) and can be quickly downloaded and run locally.
-* Small or edge devices: devices with no internet access can still take advantage of vector embeddings.
-* Particular use cases: some models are specialised for certain use cases such as images, certain languages, and contexts.
+<Tabs syncKey="language">
 
-### MiniLM series
+<TabItem label="Python">
 
-Fast general-purpose embeddings. Choose L6 for speed, L12 for quality. Ideal for semantic search, clustering, and similarity tasks.
+Install the packages:
 
-A "quantized" model means that it is optimised for faster inference and lower memory usage, often with minimal quality loss.
+```bash
+pip install fastembed surrealdb
+```
 
-| Model name      | Embedding size | Description                                         |
-| --------------- | -------------- | --------------------------------------------------- |
-| AllMiniLML6V2   | 384            | Sentence Transformer model, MiniLM-L6-v2            |
-| AllMiniLML6V2Q  | 384            | Quantized Sentence Transformer model, MiniLM-L6-v2  |
-| AllMiniLML12V2  | 384            | Sentence Transformer model, MiniLM-L12-v2           |
-| AllMiniLML12V2Q | 384            | Quantized Sentence Transformer model, MiniLM-L12-v2 |
+The program embeds three sentences with the default model, `BAAI/bge-small-en-v1.5`, stores each one with its embedding in a `document` table with an HNSW index of 384 dimensions, then embeds a question and prints the two stored sentences nearest to it, with their cosine distance.
 
-### BGE series
+```python
+from fastembed import TextEmbedding
+from surrealdb import Surreal
 
-Used for dense retrieval and semantic similarity. BGESmallENV15 is optimised for speed and tends to be the default choice for many applications.
+DIMENSION = 384
 
-| Model name     | Embedding size | Description                                                  |
-| -------------- | -------------- | ------------------------------------------------------------ |
-| BGEBaseENV15   | 768            | v1.5 release of the base English model                       |
-| BGEBaseENV15Q  | 768            | Quantized v1.5 release of the base English model             |
-| BGELargeENV15  | 1024           | v1.5 release of the large English model                      |
-| BGELargeENV15Q | 1024           | Quantized v1.5 release of the large English model            |
-| BGESmallENV15  | 384            | v1.5 release of the fast and default English model           |
-| BGESmallENV15Q | 384            | Quantized v1.5 release of the fast and default English model |
+model = TextEmbedding("BAAI/bge-small-en-v1.5")
 
 
-### Nomic embed text
-
-Used for large context window embeddings.
-
-Optimised for long-context English text (8K tokens). v1.5 improves quality over v1.
-
-| Model name         | Embedding size | Description                                                     |
-| ------------------ | -------------- | --------------------------------------------------------------- |
-| NomicEmbedTextV1   | 768            | 8192 context length english model                               |
-| NomicEmbedTextV15  | 768            | v1.5 release of the 8192 context length english model           |
-| NomicEmbedTextV15Q | 768            | Quantized v1.5 release of the 8192 context length english model |
+def embed(texts: list[str]) -> list[list[float]]:
+    return [embedding.tolist() for embedding in model.embed(texts)]
 
 
-### Paraphrase models
+texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+]
 
-Used for paraphrase detection and multilingual similarity. Ideal for sentence equivalence and semantic matching tasks.
+with Surreal("ws://localhost:8000") as db:
+    db.signin({"username": "root", "password": "secret"})
+    db.use("main", "main")
+    db.query(f"""
+        DEFINE TABLE document;
+        DEFINE FIELD text ON document TYPE string;
+        DEFINE FIELD embedding ON document TYPE array<float>;
+        DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION {DIMENSION} DIST COSINE;
+    """).execute()
 
-| Model name               | Embedding size | Description                                                              |
-| ------------------------ | -------------- | ------------------------------------------------------------------------ |
-| ParaphraseMLMiniLML12V2  | 384            | Multi-lingual model                                                      |
-| ParaphraseMLMiniLML12V2Q | 384            | Quantized Multi-lingual model                                            |
-| ParaphraseMLMpnetBaseV2  | 768            | Sentence-transformers model for tasks like clustering or semantic search, based on the MPNet architecture. |
+    docs = [{"text": text, "embedding": embedding} for text, embedding in zip(texts, embed(texts))]
+    db.query("INSERT INTO document $docs", {"docs": docs}).execute()
 
+    results = db.query(
+        """
+        SELECT text, vector::distance::knn() AS distance
+        FROM document
+        WHERE embedding <|2,40|> $query
+        ORDER BY distance;
+        """,
+        {"query": embed(["A city in Alberta"])[0]},
+    ).first()
+    for row in results:
+        print(f"{row['distance']:.3f}  {row['text']}")
+```
 
-### Chinese BGE models
+</TabItem>
 
-| Model name    | Embedding size | Description                             |
-| ------------- | -------------- | --------------------------------------- |
-| BGESmallZHV15 | 512            | v1.5 release of the small Chinese model |
-| BGELargeZHV15 | 1024           | v1.5 release of the large Chinese model |
+<TabItem label="Rust">
 
-
-### Modernbert and multilingual e5
-
-Used for context-rich multilingual embeddings. Great for cross-language retrieval and nuanced contextual understanding.
-
-| Model name           | Embedding size | Description                                    |
-| -------------------- | -------------- | ---------------------------------------------- |
-| ModernBertEmbedLarge | 1024           | Large model of ModernBert Text Embeddings      |
-| MultilingualE5Small  | 384            | Small model of multilingual E5 Text Embeddings |
-| MultilingualE5Base   | 768            | Base model of multilingual E5 Text Embeddings  |
-| MultilingualE5Large  | 1024           | Large model of multilingual E5 Text Embeddings |
-
-
-### Mxbai and GTE
-
-Used for high-quality English/multilingual embeddings.
-
-| Model name         | Embedding size | Description                                                |
-| ------------------ | -------------- | ---------------------------------------------------------- |
-| MxbaiEmbedLargeV1  | 1024           | Large English embedding model from MixedBreed.ai           |
-| MxbaiEmbedLargeV1Q | 1024           | Quantized Large English embedding model from MixedBreed.ai |
-| GTEBaseENV15       | 768            | Base multilingual embedding model from Alibaba            |
-| GTEBaseENV15Q      | 768            | Quantized base multilingual embedding model from Alibaba  |
-| GTELargeENV15      | 1024           | Large multilingual embedding model from Alibaba            |
-| GTELargeENV15Q     | 1024           | Quantized large multilingual embedding model from Alibaba  |
-
-
-### CLIP and code models
-
-Use CLIP for image-text matching, Jina for code search and retrieval. JinaEmbeddingsV2BaseCode is optimised for embedding code snippets.
-
-| Model name               | Embedding size | Description                         |
-| ------------------------ | -------------- | ----------------------------------- |
-| ClipVitB32               | 512            | CLIP text encoder based on ViT-B/32 |
-| JinaEmbeddingsV2BaseCode | 768            | Jina embeddings v2 base code        |
-
-## Language-specific example
-
-The following example in Rust demonstrates how SurrealDB can be used to store the embeddings from the default language model for a number of phrases, after which it can be prompted to return the three closest results to a certain prompt.
+The Rust program below stores the embeddings from the default language model for a number of phrases, after which it can be prompted to return the three closest results to a certain prompt.
 
 First add a few crates to Cargo.toml with the following command:
 
@@ -249,9 +208,9 @@ async fn main() -> Result<(), Error> {
 }
 ```
 
-Output of the example with the default model:
+The program prints the three nearest sentences for each prompt, with their distance. With the default model the output looks like this:
 
-```text
+```text title="Example output"
 Edmonton is closest to:
 [
     { distance: 0.2596421358215669f, text: 'Calgary is a city in the Canadian province of Alberta.' },
@@ -287,3 +246,109 @@ Squid are closest to:
     { distance: 0.517311424260043f, text: 'Clams have no central nervous system at all and are near to plants in intelligence.' }
 ]
 ```
+
+</TabItem>
+
+</Tabs>
+
+## Available models
+
+The tables below list most of the models available for Fastembed, by their names in the Rust crate. The Python package names the same models by their Hugging Face names, such as `BAAI/bge-small-en-v1.5` for `BGESmallENV15`, and `TextEmbedding.list_supported_models()` lists them. Whichever model you use, the index uses its embedding size as its `DIMENSION`. Smaller models suit these uses:
+
+* Prototyping, development speed, cost savings: models with small vector embedding sizes tend to take up a relatively small amount of disk size as well (generally a few hundred MB) and can be quickly downloaded and run locally.
+* Small or edge devices: devices with no internet access can still take advantage of vector embeddings.
+* Particular use cases: some models are specialised for certain use cases such as images, certain languages, and contexts.
+
+### MiniLM series
+
+Fast general-purpose embeddings. Choose L6 for speed, L12 for quality. Ideal for semantic search, clustering, and similarity tasks.
+
+A "quantised" model means that it is optimised for faster inference and lower memory usage, often with minimal quality loss.
+
+| Model name      | Embedding size | Description                                         |
+| --------------- | -------------- | --------------------------------------------------- |
+| AllMiniLML6V2   | 384            | Sentence Transformer model, MiniLM-L6-v2            |
+| AllMiniLML6V2Q  | 384            | Quantised Sentence Transformer model, MiniLM-L6-v2  |
+| AllMiniLML12V2  | 384            | Sentence Transformer model, MiniLM-L12-v2           |
+| AllMiniLML12V2Q | 384            | Quantised Sentence Transformer model, MiniLM-L12-v2 |
+
+### BGE series
+
+Used for dense retrieval and semantic similarity. BGESmallENV15 is optimised for speed and tends to be the default choice for many applications.
+
+| Model name     | Embedding size | Description                                                  |
+| -------------- | -------------- | ------------------------------------------------------------ |
+| BGEBaseENV15   | 768            | v1.5 release of the base English model                       |
+| BGEBaseENV15Q  | 768            | Quantised v1.5 release of the base English model             |
+| BGELargeENV15  | 1024           | v1.5 release of the large English model                      |
+| BGELargeENV15Q | 1024           | Quantised v1.5 release of the large English model            |
+| BGESmallENV15  | 384            | v1.5 release of the fast and default English model           |
+| BGESmallENV15Q | 384            | Quantised v1.5 release of the fast and default English model |
+
+
+### Nomic embed text
+
+Used for large context window embeddings.
+
+Optimised for long-context English text (8K tokens). v1.5 improves quality over v1.
+
+| Model name         | Embedding size | Description                                                     |
+| ------------------ | -------------- | --------------------------------------------------------------- |
+| NomicEmbedTextV1   | 768            | 8192 context length english model                               |
+| NomicEmbedTextV15  | 768            | v1.5 release of the 8192 context length english model           |
+| NomicEmbedTextV15Q | 768            | Quantised v1.5 release of the 8192 context length english model |
+
+
+### Paraphrase models
+
+Used for paraphrase detection and multilingual similarity. Ideal for sentence equivalence and semantic matching tasks.
+
+| Model name               | Embedding size | Description                                                              |
+| ------------------------ | -------------- | ------------------------------------------------------------------------ |
+| ParaphraseMLMiniLML12V2  | 384            | Multi-lingual model                                                      |
+| ParaphraseMLMiniLML12V2Q | 384            | Quantised Multi-lingual model                                            |
+| ParaphraseMLMpnetBaseV2  | 768            | Sentence-transformers model for tasks like clustering or semantic search, based on the MPNet architecture. |
+
+
+### Chinese BGE models
+
+| Model name    | Embedding size | Description                             |
+| ------------- | -------------- | --------------------------------------- |
+| BGESmallZHV15 | 512            | v1.5 release of the small Chinese model |
+| BGELargeZHV15 | 1024           | v1.5 release of the large Chinese model |
+
+
+### Modernbert and multilingual e5
+
+Used for context-rich multilingual embeddings. Great for cross-language retrieval and nuanced contextual understanding.
+
+| Model name           | Embedding size | Description                                    |
+| -------------------- | -------------- | ---------------------------------------------- |
+| ModernBertEmbedLarge | 1024           | Large model of ModernBert Text Embeddings      |
+| MultilingualE5Small  | 384            | Small model of multilingual E5 Text Embeddings |
+| MultilingualE5Base   | 768            | Base model of multilingual E5 Text Embeddings  |
+| MultilingualE5Large  | 1024           | Large model of multilingual E5 Text Embeddings |
+
+
+### Mxbai and GTE
+
+Used for high-quality English/multilingual embeddings.
+
+| Model name         | Embedding size | Description                                                |
+| ------------------ | -------------- | ---------------------------------------------------------- |
+| MxbaiEmbedLargeV1  | 1024           | Large English embedding model from MixedBreed.ai           |
+| MxbaiEmbedLargeV1Q | 1024           | Quantised Large English embedding model from MixedBreed.ai |
+| GTEBaseENV15       | 768            | Base multilingual embedding model from Alibaba            |
+| GTEBaseENV15Q      | 768            | Quantised base multilingual embedding model from Alibaba  |
+| GTELargeENV15      | 1024           | Large multilingual embedding model from Alibaba            |
+| GTELargeENV15Q     | 1024           | Quantised large multilingual embedding model from Alibaba  |
+
+
+### CLIP and code models
+
+Use CLIP for image-text matching, Jina for code search and retrieval. JinaEmbeddingsV2BaseCode is optimised for embedding code snippets.
+
+| Model name               | Embedding size | Description                         |
+| ------------------------ | -------------- | ----------------------------------- |
+| ClipVitB32               | 512            | CLIP text encoder based on ViT-B/32 |
+| JinaEmbeddingsV2BaseCode | 768            | Jina embeddings v2 base code        |

@@ -1,173 +1,200 @@
 ---
 position: 12
 title: LlamaIndex
-description: Use SurrealDB’s native HNSW vector index as the backing store for a Llama Index `VectorStoreIndex`.
+description: "Use SurrealDB as the vector store behind a LlamaIndex VectorStoreIndex, with HNSW vector search, metadata filters and document deletion."
 ---
 
-# Llama Index
+# LlamaIndex
 
-Llama Index is a framework for building RAG pipelines. It provides a flexible and powerful way to build and deploy RAG systems.
+[LlamaIndex](https://www.llamaindex.ai) is a Python framework for retrieval-augmented generation (RAG): it splits documents into chunks called nodes, embeds them, and retrieves the nodes most relevant to a question for a language model to answer from. A `VectorStoreIndex` keeps the nodes and their embeddings in a vector store, which is in memory unless you give it another.
 
-> [!NOTE]  
-> Llama Index doesn’t (yet!) ship an off-the-shelf SurrealDB adapter, so in this guide we’ll implement a **20-line `SurrealVectorStore`** that satisfies Llama Index’s minimal vector-store interface. You can drop it into any RAG pipeline just like you would with Pinecone, Qdrant, Chroma, etc.
+This page gives a vector store that keeps the nodes in SurrealDB, with an HNSW index for the search and the node's metadata in a field that LlamaIndex's metadata filters query.
 
-## TL;DR
+## Requirements
 
-1. **Install** `surrealdb` + `llama-index`.
-2. **Create** a table with an `HNSW` index.
-3. **Drop-in** the 20-line `SurrealVectorStore`.
-4. Use `VectorStoreIndex.from_documents()` and you’re done.
+- Python 3.11 or later
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- An OpenAI API key in the `OPENAI_API_KEY` environment variable, for LlamaIndex's default language and embedding models
 
-## Install the libraries
+## Install
 
 ```bash
-pip install surrealdb llama-index numpy
+pip install llama-index surrealdb
 ```
 
-## Connect to SurrealDB
+## The vector store
 
-```python title="Python example"
-from surrealdb import Surreal
-import asyncio, os
+A LlamaIndex vector store subclasses `BasePydanticVectorStore` and implements `add()`, `delete()` and `query()`. Save the class below as `surreal_vector_store.py`.
 
-# - connection details -
-DB_URL   = os.getenv("SDB_URL", "http://localhost:8000/rpc")
-DB_USER  = os.getenv("SDB_USER", "root")
-DB_PASS  = os.getenv("SDB_PASS", "secret")
-NS, DB   = "demo", "demo"
-TABLE    = "llama_chunks"
+```python title="surreal_vector_store.py"
+from collections.abc import Sequence
+from typing import Any
 
-sdb = Surreal(DB_URL)
-
-async def init():
-    await sdb.signin({"user": DB_USER, "pass": DB_PASS})
-    await sdb.use(NS, DB)
-
-asyncio.run(init())
-```
-
-## Create the table and HNSW index
-
-```python title="Python example"
-# SurrealDB ≥ v1.5 exposes an in-memory HNSW ANN index
-schema = """
-DEFINE TABLE $tb SCHEMALESS PERMISSIONS NONE;
-DEFINE FIELD text      ON $tb TYPE string;
-DEFINE FIELD embedding ON $tb TYPE array;
-
-DEFINE INDEX idx_hnsw ON $tb
-  FIELDS embedding
-  HNSW DIMENSION 768
-  DIST   COSINE;
-"""
-asyncio.run(sdb.query(schema, {"tb": TABLE}))
-```
-
-SurrealQL’s `DEFINE INDEX … HNSW` activates a high-speed, cosine-distance ANN index.
-
-## A tiny SurrealDB adapter for Llama Index
-
-```python title="Python example"
-import numpy as np
-from typing import Any, List, Sequence
+from llama_index.core.bridge.pydantic import PrivateAttr
+from llama_index.core.schema import BaseNode
 from llama_index.core.vector_stores.types import (
     BasePydanticVectorStore,
+    FilterCondition,
+    FilterOperator,
+    MetadataFilters,
     VectorStoreQuery,
     VectorStoreQueryResult,
 )
-from llama_index.core.schema import NodeWithEmbedding
+from llama_index.core.vector_stores.utils import metadata_dict_to_node, node_to_metadata_dict
+from surrealdb import BlockingSurrealConnection
+
+OPERATORS = {
+    FilterOperator.EQ: "=", FilterOperator.NE: "!=",
+    FilterOperator.GT: ">", FilterOperator.GTE: ">=",
+    FilterOperator.LT: "<", FilterOperator.LTE: "<=",
+    FilterOperator.IN: "IN", FilterOperator.NIN: "NOT IN",
+    FilterOperator.ANY: "CONTAINSANY", FilterOperator.ALL: "CONTAINSALL",
+    FilterOperator.CONTAINS: "CONTAINS",
+}
+
 
 class SurrealVectorStore(BasePydanticVectorStore):
-    """Minimal Llama Index adapter using SurrealDB’s <|K,EF|> operator."""
+    """A LlamaIndex vector store that keeps nodes and their embeddings in SurrealDB."""
 
-    def __init__(self, table: str, conn: Surreal):
-        self.table, self.conn = table, conn
+    stores_text: bool = True
+    _db: BlockingSurrealConnection = PrivateAttr()
+    _table: str = PrivateAttr()
 
-    # ---- required APIs ----------------------------------------------------
-    def add(self, nodes: Sequence[NodeWithEmbedding], **_) -> List[str]:
+    def __init__(self, db: BlockingSurrealConnection, dimension: int, table: str = "chunk"):
+        super().__init__(stores_text=True)
+        self._db = db
+        self._table = table
+        self._query(f"""
+            DEFINE TABLE IF NOT EXISTS {table};
+            DEFINE INDEX IF NOT EXISTS {table}_embedding ON {table} FIELDS embedding HNSW DIMENSION {dimension} DIST COSINE;
+            DEFINE INDEX IF NOT EXISTS {table}_doc ON {table} FIELDS ref_doc_id;
+        """)
+
+    @property
+    def client(self) -> BlockingSurrealConnection:
+        return self._db
+
+    def _query(self, sql: str, vars: dict[str, Any] | None = None) -> Any:
+        return self._db.query(sql, {"tb": self._table, **(vars or {})}).first()
+
+    def add(self, nodes: Sequence[BaseNode], **kwargs: Any) -> list[str]:
         rows = [
             {
-                "id": f"{self.table}:{i}",
-                "text": n.get_content(metadata_mode="all"),
-                "embedding": n.embedding,
+                "id": node.node_id,
+                "data": {
+                    "text": node.get_content(),
+                    "embedding": node.get_embedding(),
+                    "ref_doc_id": node.ref_doc_id,
+                    "metadata": node.metadata,
+                    "node": node_to_metadata_dict(node, remove_text=False, flat_metadata=False),
+                },
             }
-            for i, n in enumerate(nodes)
+            for node in nodes
         ]
-        asyncio.run(self.conn.query(f"INSERT INTO {self.table} $data", {"data": rows}))
-        return [r["id"] for r in rows]
+        self._query("FOR $row IN $rows { UPSERT type::record($tb, $row.id) CONTENT $row.data; }", {"rows": rows})
+        return [node.node_id for node in nodes]
 
-    def delete(self, doc_id: str, **_) -> None:  # optional but easy
-        asyncio.run(self.conn.delete(doc_id))
+    def delete(self, ref_doc_id: str, **kwargs: Any) -> None:
+        self._query("DELETE type::table($tb) WHERE ref_doc_id = $doc", {"doc": ref_doc_id})
 
-    def query(
-        self, query: VectorStoreQuery, **_
-    ) -> VectorStoreQueryResult:  # semantic search
-        q_vec = query.query_embedding
-        surql = """
-        LET $q := $vec;
-        SELECT id, text, vector::distance::knn() AS score
-        FROM {self.table}
-        WHERE embedding <|{query.similarity_top_k},64|> $q
-        ORDER BY score;
-        """
-        res = asyncio.run(self.conn.query(surql, {"vec": q_vec}))[0].result
+    def clear(self) -> None:
+        self._query("DELETE type::table($tb)")
+
+    def _filters(self, filters: MetadataFilters, vars: dict[str, Any]) -> str:
+        parts = []
+        for f in filters.filters:
+            if isinstance(f, MetadataFilters):
+                parts.append(f"({self._filters(f, vars)})")
+                continue
+            if f.operator not in OPERATORS:
+                raise NotImplementedError(f"The {f.operator} filter is not supported")
+            i = len(vars)
+            vars[f"key{i}"], vars[f"value{i}"] = f.key, f.value
+            parts.append(f"metadata[$key{i}] {OPERATORS[f.operator]} $value{i}")
+        condition = filters.condition or FilterCondition.AND
+        return f" {condition.value.upper()} ".join(parts) or "true"
+
+    def query(self, query: VectorStoreQuery, **kwargs: Any) -> VectorStoreQueryResult:
+        vars: dict[str, Any] = {"query": query.query_embedding}
+        conditions = ["true"]
+        if query.filters:
+            conditions.append(f"({self._filters(query.filters, vars)})")
+        if query.doc_ids:
+            conditions.append("ref_doc_id IN $doc_ids")
+            vars["doc_ids"] = query.doc_ids
+        if query.node_ids:
+            conditions.append("meta::id(id) IN $node_ids")
+            vars["node_ids"] = query.node_ids
+        rows = self._query(
+            f"""SELECT meta::id(id) AS id, node, 1 - vector::distance::knn() AS score FROM type::table($tb)
+                WHERE embedding <|{int(query.similarity_top_k)},40|> $query AND {" AND ".join(conditions)}
+                ORDER BY score DESC""",
+            vars,
+        )
         return VectorStoreQueryResult(
-            nodes=[],  # Llama Index will fetch raw docs separately
-            ids=[r["id"] for r in res],
-            similarities=[r["score"] for r in res],
+            nodes=[metadata_dict_to_node(row["node"]) for row in rows],
+            similarities=[row["score"] for row in rows],
+            ids=[row["id"] for row in rows],
         )
 ```
 
-The `SurrealVectorStore` class is a minimal adapter cribbed from the official [build a vector store from scratch](https://docs.llamaindex.ai/en/stable/examples/low_level/vector_store/) example.
+The constructor defines a `chunk` table with an HNSW index on the `embedding` field and an index on `ref_doc_id`, the ID of the document each node came from. The index's `DIMENSION` has to match the embedding model.
 
-## Index documents with Llama Index
+- `add()` upserts each node under its node ID, as `chunk:<id>`, with its text, its embedding, its document ID, its metadata, and the whole node as LlamaIndex serialises it, which `query()` turns back into a node.
+- `query()` finds the nearest nodes with the `<|K,EF|>` [KNN operator](/docs/reference/query-language/language-primitives/operators#hnsw) and applies the metadata filters in the same `WHERE` clause. Each LlamaIndex filter operator maps to a SurrealQL operator, and a nested `MetadataFilters` becomes a group in brackets. The score is the cosine similarity, `1 - vector::distance::knn()`.
+- `delete()` removes every node of one document.
 
-```python title="Python example"
-from llama_index.core import VectorStoreIndex, SimpleDirectoryReader
+## Index documents and ask a question
 
-# 5-1  load + chunk a handful of docs (replace with your own)
-docs = SimpleDirectoryReader("./my_pdfs").load_data()
+The program below embeds two documents with OpenAI's `text-embedding-3-small`, whose vectors have 1536 dimensions, stores them through the vector store, and asks a question:
 
-# 5-2  build the index - Llama Index will call SurrealVectorStore.add()
-surreal_store = SurrealVectorStore(table=TABLE, conn=sdb)
+```python
+from llama_index.core import Document, Settings, StorageContext, VectorStoreIndex
+from llama_index.embeddings.openai import OpenAIEmbedding
+from surrealdb import Surreal
+
+from surreal_vector_store import SurrealVectorStore
+
+Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
+
+db = Surreal("ws://localhost:8000")
+db.signin({"username": "root", "password": "secret"})
+db.use("llamaindex", "docs")
+
+store = SurrealVectorStore(db, dimension=1536)
+documents = [
+    Document(text="Calgary is a city in the Canadian province of Alberta.", metadata={"topic": "places"}),
+    Document(text="King Arthur was a mythical king of Britain.", metadata={"topic": "myths"}),
+]
 index = VectorStoreIndex.from_documents(
-    docs,
-    vector_store=surreal_store,
-    show_progress=True,
+    documents,
+    storage_context=StorageContext.from_defaults(vector_store=store),
 )
+
+print(index.as_query_engine().query("Which province is Calgary in?"))
 ```
 
-## Query
+To search only some of the nodes, pass metadata filters to the retriever or the query engine. The filter below becomes `metadata[$key0] = $value0` in the query's `WHERE` clause:
 
-```python title="Python example"
-qe   = index.as_query_engine(similarity_top_k=4)
-resp = qe.query("Which document talks about vector search in SurrealDB?")
-print(resp)
+```python
+from llama_index.core.vector_stores import MetadataFilter, MetadataFilters
+
+filters = MetadataFilters(filters=[MetadataFilter(key="topic", value="places")])
+for result in index.as_retriever(filters=filters).retrieve("cities in Canada"):
+    print(f"{result.score:.3f}  {result.node.get_content()}")
 ```
 
-The query flow is:
+To reopen the index later without embedding the documents again, build it from the store with `VectorStoreIndex.from_vector_store(store)`.
 
-```text
-User → Llama Index → SurrealVectorStore.query()
-          ↘︎ top-K doc IDs & scores
-                  ↘︎ fetch full text → synthesize answer
+## Look at the nodes
+
+The nodes are ordinary SurrealDB records. In the `llamaindex` namespace and `docs` database:
+
+```surql notest
+SELECT ref_doc_id, metadata, text
+FROM chunk;
 ```
-
-## What about metadata filters, deletes, hybrid search?
-
-SurrealDB supports **metadata-rich JSON payloads**, additional **filter clauses**, and full-text search; extend `SurrealVectorStore.query()` to:
-
-* add `WHERE` predicates before the `<|K,EF|>` operator,
-* combine with `vector::distance::knn()` for re-ranking,
-* or fall back to `vector::similarity::cosine()` for exact search.
-
-All other Llama Index abstractions (retrievers, query engines, agents) work unchanged, because they talk to the vector store through the same tiny interface you just implemented.
-
-
-Enjoy Llama Index + SurrealDB!
 
 ## See also
 
-- [DEFINE INDEX statement](/docs/reference/query-language/statements/define/indexes)
-- [Building a RAG with Astro, FastAPI, SurrealDB and Llama 3.1](https://fireworks.ai/blog/rag-with-astro-fastapi-surrealdb-tailwind)
-- [Building a (Very Simple) Vector Store from Scratch - LlamaIndex](https://docs.llamaindex.ai/en/stable/examples/low_level/vector_store/)
+- [Vector stores in the LlamaIndex documentation](https://docs.llamaindex.ai/en/stable/module_guides/storing/vector_stores/)

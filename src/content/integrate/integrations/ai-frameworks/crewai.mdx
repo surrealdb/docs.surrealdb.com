@@ -1,312 +1,228 @@
 ---
 position: 5
 title: CrewAI
-description: How to plug SurrealDB into CrewAI as a memory and vector-search layer.
+description: "Keep the memory of a CrewAI crew in SurrealDB with a storage backend that searches memories by vector similarity and filters them by scope, category and metadata."
 ---
 
 # CrewAI
 
-[CrewAI](https://github.com/joaomdmoura/crewAI) lets you orchestrate role-playing AI agents that collaborate to complete complex tasks. This guide shows how to use SurrealDB as the memory backend for CrewAI, giving agents:
+[CrewAI](https://www.crewai.com) is a Python framework for teams of AI agents that work on tasks together. A crew with memory stores what its agents learn as memory records, each with an embedding, and recalls the records that are relevant to the task at hand. CrewAI keeps those records in a storage backend, which is LanceDB unless you give it another.
 
-- **Entity memory** for domain objects (products, people, places)  
-- **Short-term memory** for recent conversations  
-- **Vector search** to recall relevant information by semantic similarity  
+This page gives a storage backend that keeps the records in SurrealDB, so that one query finds the nearest memories by vector similarity and filters them by scope, category or metadata, and the memories sit in the same database as the rest of your application's data.
 
-The sample below creates two agents that recommend music festival trips:
+## Requirements
 
-1. **Researcher** - finds festivals and saves them to SurrealDB  
-2. **Planner** - queries those saved festivals to build a weekend itinerary  
+- Python 3.10 to 3.13
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- An OpenAI API key in the `OPENAI_API_KEY` environment variable, for CrewAI's default language model and its default embedding model, `text-embedding-3-large`
 
 ## Install
 
 ```bash
-# CrewAI, SurrealDB Python SDK, and an embedder (OpenAI here; swap if you like)
-pip install "crewai[tools]" surrealdb openai
+pip install crewai surrealdb
+```
 
-# (optional) run SurrealDB locally - single binary, no deps
-docker run --pull always -p 8000:8000 surrealdb/surrealdb:latest \
-       start --user root --pass secret file:/data/db
-````
+## The storage backend
 
-SurrealDB v2 ships native HNSW indexes, so you get ANN vector search without an extra service.
+CrewAI describes a storage backend with its `StorageBackend` protocol, and a backend implements each of its methods. Save the class below as `surreal_memory.py`.
+
+```python title="surreal_memory.py"
+import asyncio
+from datetime import datetime, timezone
+from typing import Any
+
+from crewai.memory.storage.backend import StorageBackend
+from crewai.memory.types import MemoryRecord, ScopeInfo
+from surrealdb import Surreal
+
+FIELDS = "meta::id(id) AS id, content, scope, categories, metadata, importance, created_at, last_accessed, source, private"
 
 
-## SurrealDB storage adapter
+def to_record(row: dict[str, Any]) -> MemoryRecord:
+    # CrewAI compares these with naive UTC datetimes, and SurrealDB returns them with a time zone
+    for key in ("created_at", "last_accessed"):
+        row[key] = datetime.fromtimestamp(row[key].timestamp(), tz=timezone.utc).replace(tzinfo=None)
+    return MemoryRecord(**row)
 
-Create `src/mycrew/surreal_storage.py`:
+
+class SurrealMemoryStorage(StorageBackend):
+    """A CrewAI memory backend that keeps records and embeddings in SurrealDB."""
+
+    def __init__(self, url: str, username: str, password: str, dimension: int, table: str = "memory"):
+        self.db = Surreal(url)
+        self.db.signin({"username": username, "password": password})
+        self.db.use("crewai", "memory")
+        self.table = table
+        self.db.query(f"""
+            DEFINE TABLE IF NOT EXISTS {table};
+            DEFINE INDEX IF NOT EXISTS {table}_embedding ON {table} FIELDS embedding HNSW DIMENSION {dimension} DIST COSINE;
+            DEFINE INDEX IF NOT EXISTS {table}_scope ON {table} FIELDS scope;
+        """).execute()
+
+    def _query(self, sql: str, vars: dict[str, Any] | None = None) -> Any:
+        return self.db.query(sql, {"tb": self.table, **(vars or {})}).first()
+
+    def _where(self, scope_prefix=None, categories=None, metadata_filter=None,
+               record_ids=None, older_than=None) -> tuple[str, dict[str, Any]]:
+        conditions, vars = ["true"], {}
+        if scope_prefix and scope_prefix.strip("/"):
+            conditions.append("string::starts_with(scope, $scope)")
+            vars["scope"] = scope_prefix.rstrip("/")
+        if categories:
+            conditions.append("categories CONTAINSANY $categories")
+            vars["categories"] = categories
+        for i, (key, value) in enumerate((metadata_filter or {}).items()):
+            conditions.append(f"metadata[$key{i}] = $value{i}")
+            vars[f"key{i}"], vars[f"value{i}"] = key, value
+        if record_ids:
+            conditions.append("meta::id(id) IN $ids")
+            vars["ids"] = record_ids
+        if older_than:
+            conditions.append("created_at < $older_than")
+            vars["older_than"] = older_than
+        return " AND ".join(conditions), vars
+
+    def save(self, records: list[MemoryRecord]) -> None:
+        rows = [{"id": r.id, "data": {**r.model_dump(exclude={"id"}), "embedding": r.embedding}} for r in records]
+        self._query("FOR $row IN $rows { UPSERT type::record($tb, $row.id) CONTENT $row.data; }", {"rows": rows})
+
+    def update(self, record: MemoryRecord) -> None:
+        self.save([record])
+
+    def search(self, query_embedding, scope_prefix=None, categories=None, metadata_filter=None,
+               limit=10, min_score=0.0) -> list[tuple[MemoryRecord, float]]:
+        where, vars = self._where(scope_prefix, categories, metadata_filter)
+        rows = self._query(
+            f"""SELECT {FIELDS}, 1 - vector::distance::knn() AS score FROM type::table($tb)
+                WHERE embedding <|{int(limit)},40|> $query AND {where} ORDER BY score DESC""",
+            {**vars, "query": query_embedding},
+        )
+        return [(to_record(row), score) for row in rows if (score := row.pop("score")) >= min_score]
+
+    def delete(self, scope_prefix=None, categories=None, record_ids=None, older_than=None,
+               metadata_filter=None) -> int:
+        where, vars = self._where(scope_prefix, categories, metadata_filter, record_ids, older_than)
+        return len(self._query(f"DELETE type::table($tb) WHERE {where} RETURN BEFORE", vars))
+
+    def get_record(self, record_id: str) -> MemoryRecord | None:
+        row = self._query(f"SELECT {FIELDS} FROM ONLY type::record($tb, $id)", {"id": record_id})
+        return to_record(row) if row else None
+
+    def list_records(self, scope_prefix=None, limit=200, offset=0) -> list[MemoryRecord]:
+        where, vars = self._where(scope_prefix)
+        rows = self._query(
+            f"SELECT {FIELDS} FROM type::table($tb) WHERE {where} ORDER BY created_at DESC LIMIT $limit START $offset",
+            {**vars, "limit": limit, "offset": offset},
+        )
+        return [to_record(row) for row in rows]
+
+    def count(self, scope_prefix=None) -> int:
+        where, vars = self._where(scope_prefix)
+        return self._query(f"RETURN count(SELECT id FROM type::table($tb) WHERE {where})", vars)
+
+    def reset(self, scope_prefix=None) -> None:
+        self.delete(scope_prefix=scope_prefix)
+
+    def list_scopes(self, parent: str = "/") -> list[str]:
+        prefix = parent.rstrip("/") + "/"
+        scopes = self._query("SELECT VALUE scope FROM type::table($tb) WHERE string::starts_with(scope, $prefix)", {"prefix": prefix})
+        return sorted({prefix + s[len(prefix):].split("/", 1)[0] for s in scopes if s != prefix and s[len(prefix):]})
+
+    def list_categories(self, scope_prefix=None) -> dict[str, int]:
+        where, vars = self._where(scope_prefix)
+        rows = self._query(
+            f"SELECT category, count() AS n FROM (SELECT VALUE categories FROM type::table($tb) WHERE {where}).flatten().map(|$c| {{ category: $c }}) GROUP BY category",
+            vars,
+        )
+        return {row["category"]: row["n"] for row in rows}
+
+    def get_scope_info(self, scope: str) -> ScopeInfo:
+        where, vars = self._where(scope)
+        stats = self._query(
+            f"""SELECT count() AS record_count, time::min(created_at) AS oldest_record, time::max(created_at) AS newest_record,
+                array::group(categories) AS categories
+                FROM type::table($tb) WHERE {where} GROUP ALL""",
+            vars,
+        )
+        info = stats[0] if stats else {}
+        return ScopeInfo(path=scope.rstrip("/") or "/", child_scopes=self.list_scopes(scope), **info)
+
+    async def asave(self, records: list[MemoryRecord]) -> None:
+        await asyncio.to_thread(self.save, records)
+
+    async def asearch(self, query_embedding, scope_prefix=None, categories=None, metadata_filter=None,
+                      limit=10, min_score=0.0) -> list[tuple[MemoryRecord, float]]:
+        return await asyncio.to_thread(self.search, query_embedding, scope_prefix, categories, metadata_filter, limit, min_score)
+
+    async def adelete(self, scope_prefix=None, categories=None, record_ids=None, older_than=None,
+                      metadata_filter=None) -> int:
+        return await asyncio.to_thread(self.delete, scope_prefix, categories, record_ids, older_than, metadata_filter)
+```
+
+The constructor defines a `memory` table in the `crewai` namespace and `memory` database, with an HNSW index on the `embedding` field and an index on `scope`. The index's `DIMENSION` has to match the embedding model, which for CrewAI's default `text-embedding-3-large` is 3072.
+
+Each method is one SurrealQL statement:
+
+- `save()` and `update()` upsert each record under its CrewAI ID, as `memory:<id>`.
+- `search()` finds the nearest records with the `<|K,EF|>` [KNN operator](/docs/reference/query-language/language-primitives/operators#hnsw) and applies the scope, category and metadata filters in the same `WHERE` clause. Its score is the cosine similarity, `1 - vector::distance::knn()`.
+- `delete()` deletes the matching records and counts what it returned.
+- `list_categories()` and `get_scope_info()` aggregate the records with `GROUP BY` and `GROUP ALL`.
+- The asynchronous methods run the synchronous ones in a thread.
+
+## Use it in a crew
+
+Pass the backend to a `Memory`, and the memory to the crew:
 
 ```python
-from __future__ import annotations
+from crewai import Agent, Crew, Memory, Task
 
-import asyncio, hashlib, logging, os, threading
-from typing import Any, Dict, List, Optional
+from surreal_memory import SurrealMemoryStorage
 
-import openai
-from crewai.memory.storage.rag_storage import RAGStorage
-from surrealdb import Surreal, AsyncSurreal
+memory = Memory(
+    storage=SurrealMemoryStorage("ws://localhost:8000", "root", "secret", dimension=3072),
+)
 
-logger = logging.getLogger(__name__)
-_EMBED_DIM = 1536  # OpenAI text-embedding-3-small
+analyst = Agent(
+    role="Account analyst",
+    goal="Answer questions about the client",
+    backstory="You keep track of client preferences.",
+)
+task = Task(
+    description="How does the client want to be contacted?",
+    expected_output="One sentence",
+    agent=analyst,
+)
 
-
-# ────────────────────────── embeddings ──────────────────────────
-def _embed(text: str,
-           api_key: Optional[str] = None,
-           model: str = "text-embedding-3-small",
-           dimensions: int = _EMBED_DIM) -> List[float]:
-    """Return an L2-normalised embedding vector."""
-    resp = openai.Embedding.create(
-        model=model,
-        input=[text],
-        api_key=api_key or os.getenv("OPENAI_API_KEY"),
-        dimensions=dimensions,
-    )
-    vec = resp["data"][0]["embedding"]
-    norm = sum(x * x for x in vec) ** 0.5 or 1.0
-    return [x / norm for x in vec]
-
-
-# ─────────────────────────── storage ────────────────────────────
-class SurrealStorage(RAGStorage):
-    """CrewAI RAGStorage backend backed by SurrealDB v2."""
-
-    _lock = threading.Lock()
-    _tables_ready: set[str] = set()
-
-    def __init__(
-        self,
-        typ: str,
-        *,
-        allow_reset: bool = True,
-        embedder_config: Optional[Dict[str, Any]] = None,
-        crew: Optional[Any] = None,
-        url: str = "ws://localhost:8000/rpc",
-        namespace: str = "crew",
-        database: str = "memories",
-        user: str = "root",
-        password: str = "secret",
-    ):
-        super().__init__(typ, allow_reset, embedder_config, crew)
-        self.url, self.ns, self.db = url, namespace, database
-        self.user, self.pw = user, password
-        self.table = f"mem_{typ.replace('-', '_')}"
-        self._adb = AsyncSurreal(url)   # async client
-        self._sdb = Surreal(url)        # sync client (DDL)
-        self._embed_api_key = (embedder_config or {}).get("api_key")
-
-    # ─────────── helpers ───────────
-    def _run(self, coro):
-        """Run *coro* in any context (sync script or async crew)."""
-        try:
-            loop = asyncio.get_running_loop()
-            if loop.is_running():
-                return asyncio.ensure_future(coro)
-        except RuntimeError:
-            pass
-        return asyncio.run(coro)
-
-    # ─────────── sync API (called by CrewAI) ───────────
-    def save(self, value: Any, metadata: Dict[str, Any]):
-        self._run(self._save_async(value, metadata))
-
-    def search(
-        self,
-        query: str,
-        limit: int = 3,
-        filter: Optional[Dict[str, Any]] = None,
-        score_threshold: float = 0.0,
-    ):
-        return self._run(
-            self._search_async(query, limit, filter, score_threshold)
-        )
-
-    def reset(self):
-        self._run(self._reset_async())
-
-    # ─────────── async internals ───────────
-    async def _save_async(self, value: Any, metadata: Dict[str, Any]):
-        await self._ensure_schema()
-        vec = _embed(str(value), self._embed_api_key)
-        rec = {
-            "id": hashlib.sha1(str(value).encode()).hexdigest(),
-            "text": value,
-            "metadata": metadata or {},
-            "embedding": vec,
-        }
-        async with self._adb as db:
-            await db.signin({"username": self.user, "password": self.pw})
-            await db.use(self.ns, self.db)
-            await db.create(self.table, rec)
-
-    async def _search_async(
-        self,
-        query: str,
-        limit: int,
-        filter: Optional[Dict[str, Any]],
-        score_threshold: float,
-    ):
-        await self._ensure_schema()
-        vec = _embed(query, self._embed_api_key)
-
-        filter_params, where_clause = {}, ""
-        if filter:
-            conds = []
-            for i, (k, v) in enumerate(filter.items()):
-                pname = f"f{i}"
-                conds.append(f"metadata.{k} == ${pname}")
-                filter_params[pname] = v
-            where_clause = " AND " + " AND ".join(conds)
-
-        async with self._adb as db:
-            await db.signin({"username": self.user, "password": self.pw})
-            await db.use(self.ns, self.db)
-            rs = await db.query(
-                f"""
-                SELECT *,
-                       vector::distance::knn() AS score
-                FROM {self.table}
-                WHERE embedding <|{limit}|> $vec{where_clause}
-                ORDER BY score ASC;
-                """,
-                {"vec": vec, **filter_params},
-            )
-        rows = rs[0]["result"]
-        return [
-            {
-                "id": r["id"],
-                "metadata": r["metadata"],
-                "context": r["text"],
-                "score": r["score"],
-            }
-            for r in rows
-            if (score_threshold == 0 or r["score"] <= score_threshold)
-        ]
-
-    async def _reset_async(self):
-        async with self._adb as db:
-            await db.signin({"username": self.user, "password": self.pw})
-            await db.use(self.ns, self.db)
-            await db.query(f"REMOVE TABLE {self.table};")
-        self._tables_ready.discard(self.table)
-
-    # ─────────── table / index setup ───────────
-    async def _ensure_schema(self):
-        if self.table in self._tables_ready:
-            return
-        with self._lock:
-            if self.table in self._tables_ready:
-                return
-            self._sdb.signin({"username": self.user, "password": self.pw})
-            self._sdb.use(self.ns, self.db)
-            self._sdb.query(
-                f"""
-                DEFINE TABLE {self.table} SCHEMALESS;
-                DEFINE FIELD id        ON {self.table} TYPE string;
-                DEFINE FIELD text      ON {self.table} TYPE string;
-                DEFINE FIELD metadata  ON {self.table} TYPE object;
-                DEFINE FIELD embedding ON {self.table} TYPE array;
-                DEFINE INDEX IF NOT EXISTS {self.table}_vec_idx
-                  ON {self.table} FIELDS embedding
-                  HNSW DIMENSION {_EMBED_DIM} DIST COSINE;
-                """
-            )
-            self._tables_ready.add(self.table)
+crew = Crew(agents=[analyst], tasks=[task], memory=memory)
+crew.kickoff()
 ```
 
-## Wire it into a crew
+The memory can also be used on its own. `remember()` stores a record, and `recall()` with `depth="shallow"` embeds the query and runs one vector search:
 
-Create `src/mycrew/crew.py`:
+```python
+memory.remember(
+    "The client prefers email over phone calls.",
+    scope="/acme",
+    categories=["preference"],
+    importance=0.8,
+)
 
-```python title="Python example"
-import asyncio, logging
-from typing import Optional
-
-from crewai import Agent, Task, Crew
-from crewai.memory.entity.entity_memory import EntityMemory
-from crewai.memory.short_term.short_term_memory import ShortTermMemory
-
-from mycrew.surreal_storage import SurrealStorage, _EMBED_DIM
-
-logging.basicConfig(level=logging.INFO)
-
-async def create_crew(
-    openai_api_key: Optional[str] = None,
-    surreal_url: str = "ws://localhost:8000/rpc",
-) -> Crew:
-    embed_cfg = {"api_key": openai_api_key}
-
-    researcher = Agent(
-        name="GeoResearcher",
-        role="Geo-intelligence analyst",
-        goal="collect up-to-date info on travel destinations",
-    )
-
-    planner = Agent(
-        name="TripPlanner",
-        role="Personal itinerary planner",
-        goal="craft a perfect 48-hour city break",
-    )
-
-    entity_mem = EntityMemory(
-        storage=SurrealStorage("entity",
-                               url=surreal_url,
-                               embedder_config=embed_cfg)
-    )
-    short_mem = ShortTermMemory(
-        storage=SurrealStorage("short-term",
-                               url=surreal_url,
-                               embedder_config=embed_cfg)
-    )
-
-    t1 = Task(
-        description="Find vibrant European cities with art festivals in June 2025.",
-        expected_output="Top 3 candidate cities with festival names and dates.",
-        agent=researcher,
-    )
-
-    t2 = Task(
-        description="Design a relaxed 2-day itinerary for the best candidate.",
-        expected_output="Detailed schedule with cafes, galleries, evening events.",
-        agent=planner,
-        context=[t1],
-    )
-
-    crew = Crew(
-        memory=True,
-        entity_memory=entity_mem,
-        short_term_memory=short_mem,
-    )
-    crew.add_agents(researcher, planner)
-    crew.add_tasks(t1, t2)
-    return crew
-
-async def main():
-    crew = await create_crew()
-    result = await crew.run()
-    print(result)
-
-if __name__ == "__main__":
-    asyncio.run(main())
+for match in memory.recall("How does the client want to be contacted?", depth="shallow", limit=3):
+    print(match.format())
 ```
 
-Run the crew:
+To use another embedding model, pass it to `Memory` as `embedder` and set `dimension` to its length. The [embeddings providers](/docs/integrate/integrations/embeddings-providers/overview) pages give the dimensions of the common models.
 
-```bash
-python -m mycrew.crew
+## Look at the memories
+
+The records are ordinary SurrealDB records, so you can read them in [SurrealDB Studio](/docs/reference/studio) or with any SurrealQL query. In the `crewai` namespace and `memory` database:
+
+```surql notest
+SELECT content, scope, categories, importance, created_at
+FROM memory
+ORDER BY created_at DESC;
 ```
-
-## Customising further
-
-| Piece             | How to tweak it                                                                                 |
-| ----------------- | ----------------------------------------------------------------------------------------------- |
-| Embedding model   | Swap `_embed()` for JinaAI, Instructor, or a local transformer; adjust `_EMBED_DIM`.            |
-| Similarity metric | Change `DIST COSINE` to `L2` or `DOT` to match your embeddings.                                 |
-| Metadata filters  | Extend the simple `filter` mapping to support CrewAI’s richer operators (`$gt`, `$in`, …).      |
-| Remote / Cloud DB | Replace `ws://localhost:8000/rpc` with `wss://<YOUR-ENDPOINT>/rpc` and supply a token/password. |
 
 ## See also
 
-* [Vector Search reference guide](/docs/learn/data-models/vector-search/overview)
-* [Using SurrealDB as a Vector Database](/docs/learn/data-models/vector-search/overview)
-* [Python SDK docs](/docs/reference/python)
-* [DEFINE INDEX statement](/docs/reference/query-language/statements/define/indexes)
+- [Memory in the CrewAI documentation](https://docs.crewai.com/concepts/memory)

@@ -1483,8 +1483,38 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/integrate/integrations/embeddings-providers/python-quickstart",
+            destination: "/docs/integrate/integrations/embeddings-providers/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/embeddings-providers/rust-quickstart",
+            destination: "/docs/integrate/integrations/embeddings-providers/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/google-agent",
+            destination: "/docs/integrate/integrations/ai-frameworks/google-adk",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/dagster",
+            destination: "/docs/integrate/integrations/ai-frameworks/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/smolagents",
+            destination: "/docs/integrate/integrations/ai-frameworks/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/kreuzberg",
+            destination: "/docs/integrate/integrations/ai-frameworks/xberg",
+            statusCode: 301,
+        },
+        {
             source: "/build/ai-agents/ai-frameworks",
-            destination: "/integrate/integrations/ai-frameworks/overview",
+            destination: "/docs/integrate/integrations/ai-frameworks/overview",
             statusCode: 301,
         },
         // Storage engines is a section of Deployment models, so that one page answers
