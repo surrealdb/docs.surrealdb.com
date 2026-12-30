@@ -23,6 +23,8 @@ The table below shows which endpoint fits a task, and where this page covers it.
 | Read the state of one subject | `/lookup` | [Lookup](#lookup) |
 | Page through a long list | `limit`, `cursor` and `count` | [Pagination](#pagination) |
 | Narrow reads and writes to a scope | `scopes` and `lens` | [Scope selectors on the wire](#scope-selectors-on-the-wire) |
+| Retract specific facts and block re-derivation | `POST /api/v1/{ctx}/facts/retract` | [Reflection, lifecycle, maintenance](#reflection-lifecycle-maintenance) |
+| Audit memory hygiene and relation provenance | `POST /api/v1/{ctx}/fsck` | [Reflection, lifecycle, maintenance](#reflection-lifecycle-maintenance) |
 | See why an answer was returned | `GET /api/v1/{ctx}/traces` | [Traces and audit](#traces-and-audit) |
 
 ## Authentication
@@ -372,6 +374,7 @@ An uncertainty with no subject cannot be settled and is refused with **`422`**. 
 ```http
 POST /api/v1/{context_id}/reflect
 POST /api/v1/{context_id}/forget
+POST /api/v1/{context_id}/facts/retract
 POST /api/v1/{context_id}/lifecycle/expire
 POST /api/v1/{context_id}/lifecycle/decay
 POST /api/v1/{context_id}/elaborate
@@ -382,11 +385,17 @@ POST /api/v1/{context_id}/fsck
 
 `reflect` runs on-demand synthesis and returns **`traceId`** (correlate with `GET .../traces/{id}`); `persist` on the body stores lower-trust derived facts when permitted by key type.
 
-**`POST /consolidate`** is **caller-scoped** when invoked on the data plane: facts are pooled only from the caller's **`memory:read`** region, and persistence requires **`memory:write`** over each scope group. A readable-but-not-writable group returns a **dry-run preview** in the response but is not committed. The background scheduler pass is unchanged and pools every scope. An empty read region denies all pooling (fail-closed).
+**`POST /elaborate`** runs an on-demand relation-elaboration sweep across the Context and requires **`grant:manage`** over `/`.
 
-**`POST /forget`** accepts a natural-language **`query`**, optional **`purge: true`** for permanent erasure, and optional **`dryRun: true`** to return a match count without expiring anything (see [Forgetting memories](/docs/agent-memory/learn/operations/forget)). Forgetting also retires, or with `purge` deletes, the gists, rollups, elaborated relations and consolidated facts built from what it removes.
+**`POST /consolidate`** is **caller-scoped** when invoked on the data plane: facts are pooled only from the caller's **`memory:read`** region, and persistence requires **`memory:write`** over each scope group. A readable-but-not-writable group returns a **dry-run preview** in the response but is not committed. The background scheduler pass is unchanged and pools every scope. An empty read region denies all pooling (fail-closed). Both `POST /elaborate` and `POST /consolidate` return **`409 Conflict`** without calling a language model when disabled in [`stages`](/docs/agent-memory/reference/configuration#cognitive-stage-switches).
 
-**`POST /derived/retire`** takes `{"stages": [...]}`, naming any of `gist`, `rollup`, `elaboration` and `consolidation`, and retires every current row those stages produced. It needs `grant:manage` over the whole Context. See [Retire what a stage produced](/docs/agent-memory/learn/operations/forget#retire-what-a-stage-produced).
+**`POST /forget`** accepts a natural-language **`query`**, optional **`purge: true`** for permanent erasure, and optional **`dryRun: true`** to return a match count without expiring anything (see [Forgetting memories](/docs/agent-memory/learn/operations/forget)). Forgetting also retires, or with `purge` deletes, the gists, rollups, elaborated relations and consolidated facts built from what it removes, across any number of derivation hops.
+
+**`POST /facts/retract`** takes `{"ids": ["attribute:...", "relation:..."], "reason": "...", "dryRun": false}` (up to 100 IDs from fact listings or `inspect`) and requires **`memory:forget`**. Retires matching facts in the caller's `memory:forget` region together with derived gists, rollups, elaborations and consolidations, and writes scope-keyed tombstones that block background passes from recreating those facts while allowing primary assertions (`turn`, `document` or `upsert`). Returns `{"facts": [{"id": "...", "outcome": "retracted" | "already_retired" | "not_found"}], "cascaded": <n>, "dryRun": <bool>}`. See [Retract individual facts](/docs/agent-memory/learn/operations/forget#retract-individual-facts).
+
+**`POST /derived/retire`** takes `{"stages": [...], "entity": "<type>/<name>", "dryRun": false}` (`entity` and `dryRun` optional), naming any of `gist`, `rollup`, `elaboration` and `consolidation`, and retires current records those stages produced across the Context or on the named entity and its `same_as` aliases, together with downstream derived records. Requires **`grant:manage`** over `/`, and returns `{"dryRun": <bool>, "stages": [{"stage": "...", "retired": <n>, "cascaded": <m>}]}`. See [Retire what a stage produced](/docs/agent-memory/learn/operations/forget#retire-what-a-stage-produced).
+
+**`POST /fsck`** takes `{"check": "all" | "duplicates" | "contradictions" | "injection" | "unscoped_content" | "provenance", "duplicateThreshold": 0.95, "maxResults": 200}` and runs deterministic database and scanner checks without calling an LLM. Requires **`grant:manage`** over `/` for **every** `check` value (`403 Forbidden` for scoped keys). `all` (the default) runs every check except `provenance` and reconciles entity and keyword scope visibility; `provenance` runs only when named and returns `provenance` (`bySourceKind`, `ungroundedElaboration`, `neverNamedTogether`, `scopeMismatch`, `functionalConflicts`, `undecidedFunctionalConflicts` and `signatureViolations`) alongside `contradictions`, `duplicates`, `injection`, `unscopedContent` and `total`. See [Check memory hygiene and relation provenance](/docs/agent-memory/learn/operations/forget#check-memory-hygiene-and-relation-provenance).
 
 `consolidate` responses reference per-record **`DecisionKind`** values: `create`, `update`, or `supersede`.
 

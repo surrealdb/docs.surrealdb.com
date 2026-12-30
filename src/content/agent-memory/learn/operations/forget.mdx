@@ -111,19 +111,59 @@ This **hard-deletes** every memory and knowledge record stored only under that s
 
 Use scoped forget for GDPR-style deletion when a principal’s entire branch must go, rather than a single fact.
 
+## Retract individual facts
+
+To retire specific attributes or relations by ID and stop background inference from recreating them, call `POST /api/v1/{context_id}/facts/retract`. Obtain `attribute:<id>` and `relation:<id>` references from `GET /attributes`, `GET /relations` (for example `?sourceKind=elaboration`), or the MCP `inspect` tool.
+
+```http
+POST /api/v1/{context_id}/facts/retract
+Content-Type: application/json
+Authorization: Bearer sk-...
+
+{
+  "ids": ["relation:k3v9q2", "attribute:p0x1r7"],
+  "reason": "wrong employer",
+  "dryRun": false
+}
+```
+
+```json
+{
+  "facts": [
+    { "id": "relation:k3v9q2", "outcome": "retracted" },
+    { "id": "attribute:p0x1r7", "outcome": "not_found" }
+  ],
+  "cascaded": 1,
+  "dryRun": false
+}
+```
+
+Each request accepts up to 100 IDs and requires the **`memory:forget`** grant. Set `dryRun: true` to preview outcomes without writing anything:
+
+- **`retracted`:** the live fact was retired in the caller's `memory:forget` region. When a scope outside that region also holds the fact, the fact stays live for that other scope and loses only the caller's scopes.
+- **`already_retired`:** the fact existed in the caller's region and was already closed. Its tombstone is still written, and any live derived records under the covered scopes are retired and counted in `cascaded`.
+- **`not_found`:** no matching fact exists in the caller's `memory:forget` region.
+
+Retraction retires live gists, rollups, elaborations and consolidations derived from the retracted facts (`cascaded`), and records a scope-keyed tombstone (`(subject, label, object, scope)` for a relation; `(entity, key, sha256(value), scope)` for an attribute, without storing the raw value). The tombstone prevents `elaboration`, `consolidation`, `rollup`, `gist` and `reflect` from re-deriving the same fact in those scopes, while allowing a primary write (`turn`, `document` or `upsert`) to assert it again. Purging an entity removes its tombstones, and `POST /scopes/forget` removes erased scopes from tombstones.
+
+```bash
+surreal memory facts retract relation:k3v9q2 attribute:p0x1r7 --reason "wrong employer"
+```
+
 ## Derived memory goes with its sources
 
-Background passes build new rows from existing facts: gists, rollups, elaborated relations and consolidated facts. Each derived row records the rows it was built from, and every way of forgetting follows those records, so a summary does not keep forgotten content in another form:
+Background passes build new records from existing facts: gists, rollups, elaborated relations and consolidated facts. Each derived record stores the records it was built from in `source.derived_from`, and every removal path follows that provenance so a summary does not keep forgotten content in another form:
 
-- **Entity delete** retires the rows derived from the entity's facts, and leaves unrelated derived rows alone.
-- **Forget** retires the derived rows, and with `purge: true` deletes them with their history.
-- **Scoped forget** deletes derived rows in other scopes that were built from erased rows, and erases the [ingest judge](/docs/agent-memory/learn/operations/ingest-judge) review entries written under the erased subtree.
+- **Entity delete** retires the records derived from the entity's facts, and leaves unrelated derived records alone.
+- **Forget** retires the derived records, and with `purge: true` deletes them with their history.
+- **Fact retraction** retires the records derived from the retracted facts inside the covered scopes.
+- **Scoped forget** deletes derived records in other scopes that were built from erased records, and erases the [ingest judge](/docs/agent-memory/learn/operations/ingest-judge) review entries written under the erased subtree.
 
-The removal follows a row's sources through at most four steps of derivation.
+The cascade follows `source.derived_from` through any number of derivation steps, visiting each record once so cycles cannot loop.
 
 ### Retire what a stage produced
 
-Switching a background stage off in the Context's configuration stops new passes, and leaves the rows it already produced in place. To retire those as well, name the stages:
+Switching a background stage off in the Context's configuration stops new passes, and leaves the records it already produced in place. To retire those records across the Context or for one `<type>/<name>` entity (including its `same_as` aliases), call `POST /api/v1/{context_id}/derived/retire`:
 
 ```http
 POST /api/v1/{context_id}/derived/retire
@@ -131,24 +171,55 @@ Content-Type: application/json
 Authorization: Bearer sk-...
 
 {
-  "stages": ["gist", "rollup"]
+  "stages": ["gist", "rollup"],
+  "entity": "person/alice",
+  "dryRun": false
 }
 ```
 
 ```json
 {
+  "dryRun": false,
   "stages": [
-    { "stage": "gist", "retired": 12 },
-    { "stage": "rollup", "retired": 3 }
+    { "stage": "gist", "retired": 12, "cascaded": 2 },
+    { "stage": "rollup", "retired": 3, "cascaded": 0 }
   ]
 }
 ```
 
-The stages are `gist`, `rollup`, `elaboration` and `consolidation`, where `consolidation` means merged facts other than gists and rollups. Retired rows are marked as forgotten, in the same way as a forget without `purge`. The call needs the **`grant:manage`** grant over the whole Context.
+The stage names are `gist`, `rollup`, `elaboration` and `consolidation`, where `consolidation` covers merged observations other than gists and rollups. `retired` counts each stage's own live records, `cascaded` counts downstream derived records retired once across the request, and `dryRun: true` previews the counts without retiring anything. Retired records are marked as forgotten in the same way as a forget without `purge`. The call requires the **`grant:manage`** grant over the whole Context.
 
 ```bash
 surreal memory derived retire --stage gist --stage rollup
+surreal memory derived retire --stage elaboration --entity person/alice --dry-run
 ```
+
+## Control background inference stages
+
+Each Context runs five background inference stages by default, and can disable any combination in `stages` so background passes derive no new records from stored memory:
+
+| Stage flag | Default | What it controls |
+| --- | --- | --- |
+| `consolidation` | `true` | Scheduled observation consolidation passes and `POST /api/v1/{context_id}/consolidate`. |
+| `rollup` | `true` | Topic rollups (`rollup_*` attributes), executed inside scheduled consolidation passes. |
+| `gist` | `true` | Inferred-disposition generation (`gist_*` attributes), executed inside scheduled consolidation passes. |
+| `elaboration` | `true` | Scheduled relation-elaboration sweeps and `POST /api/v1/{context_id}/elaborate`. |
+| `ingest_elaboration` | `true` | Inline elaboration triggered when `POST /api/v1/{context_id}/facts` creates a new entity. |
+
+Update `stages` in SurrealDB Studio under **Settings** → **configuration**, through the SurrealDB Cloud API, or on self-hosted deployments with `PATCH /api/v1/contexts/{context_id}` or `spectrond contexts update <context_id> --patch-file`:
+
+```json
+{
+  "stages": {
+    "gist": false,
+    "rollup": false,
+    "elaboration": false,
+    "ingest_elaboration": false
+  }
+}
+```
+
+Disabling a stage stops new passes at three points: the scheduler enqueues no new job for it, workers complete any already-queued job immediately as a no-op, and on-demand `POST /consolidate` or `POST /elaborate` calls return `409 Conflict` (`the <stage> stage is disabled for this Context`) without calling a language model (`POST /elaborate` also requires `grant:manage` over `/`). Because `rollup`, `gist` and the fact-summary backfill run inside the scheduled consolidation job, setting `consolidation` to `false` pauses all three. Fact extraction during turn writes (`infer` on `POST /facts`) and document uploads (`ingestion_profile`), `/chat`, and the ingest judge are separate from `stages` and continue to run. Pair a disabled stage with `POST /derived/retire` when existing derived records must also stop appearing in recall.
 
 ## Choosing the right operation
 
@@ -167,7 +238,45 @@ The figure below compares what forget, purge and scoped forget leave behind with
 
 ## After forget - extraction can bring facts back
 
-Forget operates on what is stored **now**. If a later conversation turn mentions the same information again, extraction may create **new** memory for it. If you need a topic to stay gone, combine forget with product-level controls (do not re-ingest, block the source, or purge again).
+`POST /forget` and `DELETE /entities/...` operate on what is stored **now**. If a later conversation turn or document mentions the same information again, extraction creates **new** memory for it, whereas [`POST /facts/retract`](#retract-individual-facts) blocks only background re-derivation (`elaboration`, `consolidation`, `rollup`, `gist` and `reflect`) in the retracted scopes. When a topic must never enter memory again, combine forget or purge with ingestion controls such as pre-judge `deny` rules or source filtering.
+
+## Check memory hygiene and relation provenance
+
+`POST /api/v1/{context_id}/fsck` runs deterministic integrity and provenance sweeps across the Context database without calling a language model. Every `fsck` check mode requires the **`grant:manage`** grant over the root scope (`/`).
+
+```http
+POST /api/v1/{context_id}/fsck
+Content-Type: application/json
+Authorization: Bearer sk-...
+
+{
+  "check": "provenance",
+  "maxResults": 200
+}
+```
+
+| `check` value | What it checks |
+| --- | --- |
+| `all` (default) | Runs `contradictions`, `duplicates`, `injection` and `unscoped_content` in one pass, and reconciles entity and keyword scope visibility. Does not run `provenance`. |
+| `contradictions` | Co-live conflicting attributes on the same entity and key that have no `uncertainty` record. |
+| `duplicates` | Near-duplicate records at or above `duplicateThreshold` (cosine similarity floor, `0.95` by default). |
+| `injection` | Stored conversation turns and chunks rescanned against the Context's `injection_scan` detector. |
+| `unscoped_content` | Records stored with an empty scope (`scope = []`) that no scoped reader can reach (`unscopedContent` in the response). |
+| `provenance` | Audits every reader-visible, non-held live relation across `same_as` alias closures (up to 8 hops each way). Runs only when requested explicitly. |
+
+The `provenance` report helps operators audit derived links before and after a cleanup:
+
+- **`bySourceKind`:** live relation counts grouped by `source.kind` (`turn`, `document`, `upsert`, `elaboration`, `consolidation`, `reflect` or `none`).
+- **`ungroundedElaboration`:** elaborated relations that cite no live, reader-visible passage in its document's current visible version. Retire them with `POST /derived/retire` (`"stages": ["elaboration"]`).
+- **`neverNamedTogether`:** non-upsert, non-self relations (checked oldest first up to `maxResults`) where no reader-visible passage names both endpoint `same_as` closures as non-overlapping whole words, with `undecided` counting relations that exceed the alias-pair or passage-match bounds. Treat findings as review leads, since pronoun coreference can legitimately ground a listed relation.
+- **`scopeMismatch`:** elaborated relations that share no reader-holdable scope clause with any cited live passage.
+- **`functionalConflicts` and `undecidedFunctionalConflicts`:** live subjects whose `same_as` closure has conflicting `born_in`, `lives_in` or `headquartered_in` objects in overlapping reader-holdable scopes, returning `{subject, label, objects, relations}` with `relation:<id>` references ready for `POST /facts/retract`.
+- **`signatureViolations`:** relations whose normalised endpoint types are invalid for their relation label (for example an `agent` that `works_at` an `organisation`).
+
+```bash
+surreal memory fsck
+surreal memory fsck --check provenance --max-results 200 --json
+```
 
 ## See also
 
