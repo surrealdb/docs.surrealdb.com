@@ -1493,6 +1493,31 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/integrate/integrations/vercel/ai-sdk",
+            destination: "/docs/integrate/integrations/ai-frameworks/vercel-ai-sdk",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel/eve",
+            destination: "/docs/integrate/integrations/ai-frameworks/eve",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel/nextjs",
+            destination: "/docs/integrate/integrations/frontend-frameworks/nextjs",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel/vercel-sandbox",
+            destination: "/docs/integrate/integrations/serverless-platforms/vercel-sandbox",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel",
+            destination: "/docs/integrate/integrations/serverless-platforms/vercel",
+            statusCode: 301,
+        },
+        {
             source: "/integrate/integrations/backend-platforms/encore",
             destination: "/docs/integrate/integrations/backend-frameworks/encore",
             statusCode: 301,
