@@ -59,7 +59,7 @@ helm repo update
 helm install surrealdb-operator surrealdb/surrealdb-operator -n surrealdb-operator-system --create-namespace
 ```
 
-The chart installs the `SurrealDS` CustomResourceDefinition (`surrealds.operator.surrealdb.com`), the operator Deployment, its ServiceAccount, and two ClusterRoles: one to manage the resources of a group, and one to read Kubernetes nodes for their zone labels.
+The chart installs the `SurrealDS` and `Backup` CustomResourceDefinitions (`surrealds.operator.surrealdb.com` and `backups.operator.surrealdb.com`), the operator Deployment, its ServiceAccount, and two ClusterRoles: one to manage the resources of a group, and one to read Kubernetes nodes for their zone labels.
 
 Check that the operator is running:
 
@@ -77,6 +77,8 @@ kubectl -n surrealdb-operator-system get pods
 | `image.repository`, `image.tag` | the published image | The operator image. An empty tag uses the chart's `appVersion`. |
 | `image.pullPolicy` | `IfNotPresent` | The pull policy of the operator image. |
 | `imagePullSecrets`, `nodeSelector`, `tolerations`, `affinity` | empty | Pod settings for the operator itself. |
+| `backup.settleMemory` | `2Gi` | The memory that the last step of a [backup](#back-up-the-group) requests and is limited to. Chart 0.18.0 and later. |
+| `backup.settleCpu`, `backup.jobMemory`, `backup.jobCpu` | `1`, `256Mi`, `1` | The CPU limit of that step, and the memory and CPU limit of the copy. Chart 0.18.0 and later. |
 
 ### Install from your own registry
 
@@ -107,7 +109,7 @@ For each group, set `spec.image` to your copy of the SurrealDB Enterprise image,
 
 ### Upgrade the operator
 
-Helm installs a chart's CustomResourceDefinitions on the first install only, and never upgrades them. Apply the new definition before you upgrade the chart:
+Helm installs a chart's CustomResourceDefinitions on the first install only, and never upgrades them. Apply the new definitions before you upgrade the chart:
 
 ```bash
 helm repo update
@@ -118,7 +120,12 @@ helm upgrade surrealdb-operator surrealdb/surrealdb-operator -n surrealdb-operat
 
 The first `helm install` created the CustomResourceDefinition, so Helm owns its fields. The `--force-conflicts` flag lets the server-side apply take those fields over. Without it, the apply stops with a conflict on `.spec.versions` when the new chart changes the definition.
 
-An operator upgrade does not restart running nodes unless it must change their pod template for another reason. Uninstalling the chart leaves the CustomResourceDefinition and your `SurrealDS` resources in place.
+An operator upgrade does not restart running nodes unless it must change their pod template for another reason. A running group keeps its probes and its termination grace period, and takes the new defaults with the next change that restarts its nodes, such as a new `spec.image`.
+
+> [!WARNING]
+> Going back from chart 0.18.0 to an earlier chart restarts the nodes of a running group within a short time of each other, so clients lose their connections. Do it in a maintenance window.
+
+Uninstalling the chart leaves the CustomResourceDefinitions and your `SurrealDS` resources in place.
 
 ## Create a group
 
@@ -321,7 +328,9 @@ Each route takes either `hostnames` or `matches`, not both. If the Gateway API i
 
 ### Change the configuration
 
-The operator applies a change to one node at a time, in node order, and continues to the next node only after the previous node is ready again. Changes that restart nodes this way include the image, `spec.env`, probes, `extraAnnotations`, and the contents of the TLS, object store credentials, root credentials and licence file Secrets. While nodes wait for their turn, the `StatefulSetReady` condition reports `RollingConfig`.
+The operator applies a change to one node at a time, and continues to the next node only after the previous node is ready again. From chart 0.18.0, it changes the nodes that follow first and the node that leads the group last, so the lead moves once. Earlier charts use node order. Changes that restart nodes this way include the image, `spec.env`, probes, `extraAnnotations`, and the contents of the TLS, object store credentials, root credentials and licence file Secrets. While nodes wait for their turn, the `StatefulSetReady` condition reports `RollingConfig`.
+
+Wait at least five minutes between two changes that restart nodes. A group limits how often its lead can move, and a second change too soon after the first can stop writes for a few minutes.
 
 These fields cannot change after the group exists: `spec.shale.s3` (all of it), `spec.shale.scope`, `spec.shale.tlsSecretRef`, `spec.shale.nodeTlsSecrets.nameTemplate`, the choice between those two, and the zone of each node. A change to one of them sets `SpecValid=False`.
 
@@ -355,6 +364,43 @@ Set `spec.replicas` to `0` to stop every node. The volumes and the object store 
 Raise `spec.shale.volumeClaimTemplate.resources.requests.storage`. The StorageClass must allow volume expansion. The operator refuses to shrink a volume.
 
 A node keeps up to `SURREALDS_LOG_DISK_BYTES` of its log on its volume, and drops segments that the object store already holds once it has more. The node's default is 4 GiB, whatever the size of the volume. To give the log more room on a larger volume, set `SURREALDS_LOG_DISK_BYTES` in `spec.env`. A node reads the budget when its pod starts, so a change restarts the nodes one at a time.
+
+### Back up the group
+
+<Since v="v4.1.0" />
+
+A `Backup` resource copies the group's objects to another prefix in the same bucket or Azure container, and prepares the copy so that a new group can start from it. Backups need chart 0.18.0 or later, a group on SurrealDB Enterprise 4.1.0 or later, and an S3-compatible store or Azure Blob Storage. Google Cloud Storage is not supported.
+
+```yaml title="backup.yaml"
+apiVersion: operator.surrealdb.com/v1alpha1
+kind: Backup
+metadata:
+  name: surrealds-backup-1
+  namespace: surrealds
+spec:
+  surrealdsRef:
+    name: surrealds
+  prefix: backups
+```
+
+```bash
+kubectl apply -f backup.yaml
+kubectl -n surrealds get backup surrealds-backup-1 \
+  -o jsonpath='{.status.phase}{"\t"}{.status.location}{"\t"}{.status.error}{"\n"}'
+```
+
+The copy is ready when the phase is `Completed`, and `status.location` names its folder, `<prefix>/<time>-<uid>/`. A `Backup` runs once, so create another one for each copy. The operator does not run backups on a schedule. Deleting a `Backup` deletes its copy.
+
+- **Access.** The backup uses the group's credentials, or its ServiceAccount. They need to read, write and delete in the bucket. On Azure Blob Storage, use a workload identity or a SAS token, because the copy does not work with a storage account key.
+- **Memory.** The last step, settle, runs from the group's own image and needs more memory for a group with more data. If a backup fails with an error that says settle was killed, raise `backup.settleMemory`, upgrade the chart with that value, and create a new `Backup`.
+
+To restore, start a new group from the copy:
+
+1. Copy the folder in `status.location` to a new, empty prefix in the bucket, without its `backup.json`. The backup then stays unchanged when the new group writes.
+2. Create a `SurrealDS` resource with a new name. Set `s3.root` to the prefix from step 1, and `s3.prefix` to the prefix of the original group.
+3. Set `replicas` and `shale.zones` to the values in `status.metadata` of the `Backup`. `backup.json` holds the same values. The new group does not start with its nodes in other zones.
+
+Practise a restore before you depend on a backup.
 
 ### Delete the group
 
@@ -446,7 +492,7 @@ Common causes of a group that does not become ready:
 - **A pod stays `Pending`.** No Kubernetes node in its zone has capacity, or its volume was created in another zone. Check the StorageClass binding mode.
 - **A node does not start.** Read its log. A licence problem stops the process with a message that names the cause. See [Licensing](/docs/operate/enterprise/product/licensing#what-happens-to-a-node).
 
-The readiness probe fails while a node starts, and that is expected. Before the node opens its client port, the probe fails with `connection refused`. While the node joins the group, `/health` answers with an HTTP error. The startup probe allows two minutes for this before the liveness probe starts. Each node also starts with `SURREAL_STARTUP_OPERATION_TIMEOUT=1200s`, so that SurrealDB waits for a long recovery.
+The readiness probe fails while a node starts, and that is expected. Before the node opens its client port, the probe fails with `connection refused`. While the node joins the group, `/ready` answers with an HTTP error. The startup probe allows six minutes for the process to start before the liveness probe takes over. Each node also starts with `SURREAL_STARTUP_OPERATION_TIMEOUT=1200s`, so that SurrealDB waits for a long recovery.
 
 ## `SurrealDS` reference
 
@@ -471,7 +517,7 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 | `extraLabels`, `extraPodLabels`, `extraAnnotations` | - | Labels and annotations for the created resources, for the pods, or for both. |
 | `podAnnotations` | - | Annotations for the node pods only. Keys under `operator.surrealdb.com/` are refused. Chart 0.16.0 and later. |
 | `priorityClassName` | - | The priority class of the node pods. A class that does not exist sets `SpecValid=False` (`PriorityClassMissing`). Chart 0.16.0 and later. |
-| `terminationGracePeriodSeconds` | `15` | The seconds a node pod has to stop before it is killed. Chart 0.16.0 and later. |
+| `terminationGracePeriodSeconds` | `120` | The seconds a node pod has to stop before it is killed. Chart 0.16.0 and later. The default was `15` before chart 0.18.0. |
 | `podSecurity` | `profile: Standard` | The node pods' security settings: `profile` (`Standard` or `Restricted`), and `podSecurityContext`, `securityContext` and `automountServiceAccountToken` to replace what the profile sets. `Restricted` adds a read-only root file system and does not mount a service account token. Chart 0.16.0 and later. |
 | `extraVolumes`, `extraVolumeMounts`, `extraContainers`, `extraInitContainers` | - | Volumes, mounts, sidecars and init containers added to every node pod. Names and paths that the operator uses are refused. Chart 0.16.0 and later. |
 | `telemetry.otlp` | - | An OpenTelemetry collector that every node sends traces, metrics and log records to over OTLP/gRPC: `endpoint`, and optional `headersSecretRef` (`name`, `key`), `traces`, `metrics` and `resourceAttributes`. Chart 0.16.0 and later. |
@@ -492,6 +538,7 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 | `s3.kind` | `s3` | `s3`, `azure` or `gcs`. `gcs` is available from SurrealDB 4.1. |
 | `s3.bucket` | Required | The S3 or Google Cloud Storage bucket, or the Azure container. |
 | `s3.prefix` | Required | The key prefix that holds this group's database. |
+| `s3.root` | - | A path that `s3.prefix` lies under, for example when you [start a group from a backup](#back-up-the-group). Chart 0.18.0 and later. |
 | `s3.endpoint` | - | The store's URL. Leave it out for Amazon S3. It is not allowed with `gcs`. |
 | `s3.region` | - | The S3 region. It is not allowed with `gcs`. |
 | `s3.account` | - | The Azure storage account. If not set, the node reads `AZURE_STORAGE_ACCOUNT_NAME`. It is not allowed with `gcs`. |
@@ -511,9 +558,11 @@ The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. 
 
 | Probe | Check | Timing |
 | --- | --- | --- |
-| Startup | `GET /live` on port 7401 | Every 2 seconds, 60 failures allowed. |
-| Readiness | `GET /health` on port 8000 | Every 2 seconds, timeout 1 second, 1 failure. |
-| Liveness | TCP connection to port 8000 | Every 5 seconds, timeout 2 seconds, 4 failures. |
+| Startup | `GET /live` on port 7402 | Every 2 seconds, timeout 2 seconds, 180 failures allowed. |
+| Readiness | `GET /ready` on port 8000 | Every 2 seconds, timeout 1 second, 1 failure. |
+| Liveness | `GET /live` on port 7402 | Every 5 seconds, timeout 2 seconds, 6 failures. |
+
+These are the defaults from chart 0.18.0. Earlier charts check `GET /live` on port 7401 for startup, `GET /health` on port 8000 for readiness, and a TCP connection to port 8000 for liveness.
 
 ### Azure Blob Storage
 
