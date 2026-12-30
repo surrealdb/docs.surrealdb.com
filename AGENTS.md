@@ -1540,6 +1540,8 @@ A reader of the Operate section has usually chosen how to deploy, so each page s
 In a tab group, keep what every deployment shares above the tabs, and start each tab's text by naming its deployment, because the raw `.md` endpoints and search can show a passage without its tab label. Where the rest of the page covers only one type, say so directly after the group, as in "The sections below apply to a self-hosted server." A type with no such feature gets a tab that says so, and a tab states only what has been confirmed for that deployment: where that is not known, clarify the page as in case 3 instead of adding tabs.
 
 ## Concept pages share their addresses across SDKs
+The choice filters steps, not awareness. A step is something the reader does, such as a command, a setting or a procedure, and a step that works for only some deployments goes in their tab, so that a reader never reads past another deployment's instructions to find theirs. A short mention of what another deployment offers, such as the fact that a `surreal cloud` command exists, can stay outside the tabs once, because it costs a sentence and the reader can still choose that deployment. The test is whether a reader on this deployment could act on the sentence here: if they could, it is a step and goes in a tab, and if not, it can stay where it is, provided it names the deployment it is about, as in "Manage SurrealDB Cloud organisations and instances with `surreal cloud`".
+
 
 An SDK reference puts its guides under `/docs/reference/<sdk>/concepts/<concept>`,
 and the same concept has the same slug, title and sidebar position in every SDK.
