@@ -50,7 +50,6 @@ export const COLLECTION_ROUTES: { prefix: string; id: string }[] = [
     { prefix: "learn/schema-management", id: "learn/schema-management" },
     { prefix: "learn/security", id: "learn/security" },
     { prefix: "learn/examples", id: "learn/examples" },
-    { prefix: "operate/enterprise", id: "operate/enterprise" },
     { prefix: "operate/instances", id: "operate/instances" },
     { prefix: "operate/observability", id: "operate/observability" },
     { prefix: "operate/organisations", id: "operate/organisations" },

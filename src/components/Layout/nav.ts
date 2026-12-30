@@ -216,9 +216,24 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                     },
                     {
                         label: "Enterprises",
-                        href: "/docs/operate/enterprise",
+                        href: "/docs/operate/organisations/enterprises",
                         description: "Manage your enterprises and their single sign-on.",
                         badge: "new",
+                    },
+                ],
+            },
+            {
+                heading: "Self-hosted",
+                items: [
+                    {
+                        label: "Self-hosted",
+                        href: "/docs/operate/self-hosted",
+                        description: "Run and operate SurrealDB on your own infrastructure.",
+                    },
+                    {
+                        label: "Enterprise Edition",
+                        href: "/docs/operate/self-hosted/enterprise-edition",
+                        description: "Fault-tolerant clusters, audit logging and FIPS.",
                     },
                 ],
             },
@@ -231,24 +246,14 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         description: "Monitor metrics, logs, and slow queries.",
                     },
                     {
+                        label: "Upgrading",
+                        href: "/docs/operate/upgrading",
+                        description: "Move to a newer SurrealDB release.",
+                    },
+                    {
                         label: "Schema migration",
                         href: "/docs/operate/schema-migration",
                         description: "Promote schema updates safely.",
-                    },
-                    {
-                        label: "Upgrading",
-                        href: "/docs/operate/upgrading",
-                        description: "Move to a newer major or minor version.",
-                    },
-                ],
-            },
-            {
-                heading: "Self-hosted",
-                items: [
-                    {
-                        label: "Self-hosted instance",
-                        href: "/docs/operate/self-hosted",
-                        description: "Run and operate SurrealDB on your own infrastructure.",
                     },
                 ],
             },

@@ -128,8 +128,8 @@ const curated: ShortUrl[] = [
     ["env", "/docs/reference/server/environment-variables"],
     ["observability", "/docs/operate/observability"],
     ["metrics", "/docs/operate/observability/metrics"],
-    ["enterprise", "/docs/operate/enterprise"],
-    ["sso", "/docs/operate/enterprise/single-sign-on"],
+    ["enterprise", "/docs/operate/self-hosted/enterprise-edition"],
+    ["sso", "/docs/operate/organisations/enterprises/single-sign-on"],
 ];
 
 /**

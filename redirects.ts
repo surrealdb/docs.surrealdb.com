@@ -1340,7 +1340,7 @@ function enterpriseConsolidationRedirects(): Redirect[] {
 
     const out: Redirect[] = removed.map((slug) => ({
         source: `/manage/enterprise/${slug}`,
-        destination: "/docs/operate/enterprise",
+        destination: "/docs/operate/self-hosted/enterprise-edition",
         statusCode: 301 as const,
     }));
 
@@ -1356,12 +1356,12 @@ function enterpriseConsolidationRedirects(): Redirect[] {
     out.push(
         {
             source: "/manage/organisations/enterprise",
-            destination: "/docs/operate/enterprise",
+            destination: "/docs/operate/organisations/enterprises",
             statusCode: 301,
         },
         {
             source: "/manage/organisations/enterprise/:path*",
-            destination: "/docs/operate/enterprise/:path*",
+            destination: "/docs/operate/organisations/enterprises/:path*",
             statusCode: 301,
         },
     );
@@ -1490,6 +1490,46 @@ function shortPageFoldRedirects(): Redirect[] {
         {
             source: "/integrate/integrations/embeddings-providers/rust-quickstart",
             destination: "/docs/integrate/integrations/embeddings-providers/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product/database-enterprise",
+            destination: "/docs/operate/self-hosted/enterprise-edition",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product/licensing",
+            destination: "/docs/operate/self-hosted/enterprise-edition/licensing",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product/surrealds/:path*",
+            destination: "/docs/operate/self-hosted/surrealds/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product",
+            destination: "/docs/operate/self-hosted/enterprise-edition",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/:path*",
+            destination: "/docs/operate/organisations/enterprises/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise",
+            destination: "/docs/operate/organisations/enterprises",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/monitoring-and-observability",
+            destination: "/docs/operate/observability/health-checks",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/upgrades-and-patching",
+            destination: "/docs/operate/upgrading/self-hosted",
             statusCode: 301,
         },
         {
