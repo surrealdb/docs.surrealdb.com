@@ -27,7 +27,7 @@ export function extractMethods(code: string): Method[] {
     const found = new Map<string, string[]>();
 
     for (const m of body.matchAll(
-        /("[a-z_]+"(?:\s*\|\s*"[a-z_]+)*)\s*=>\s*(?:Self|Method)::(\w+)/g,
+        /("[a-z_]+"(?:\s*\|\s*"[a-z_]+")*)\s*=>\s*(?:Self|Method)::(\w+)/g,
     )) {
         const variant = m[2]!;
         if (variant === "Unknown") continue;

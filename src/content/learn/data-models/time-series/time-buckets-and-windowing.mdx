@@ -1,7 +1,7 @@
 ---
 position: 2
 title: Time buckets and windowing
-description: Group time-stamped records into buckets with time::floor and GROUP BY, plan retention and downsampling, and align queries with windowed analytics workloads.
+description: Group time-stamped records into fixed and calendar buckets with time::floor, time::group and GROUP BY, query rolling windows, find recurring patterns by hour and weekday, and align buckets with business time.
 ---
 
 # Time buckets and windowing
@@ -67,8 +67,185 @@ GROUP BY hour_bucket;
 
 <img src="~/assets/img/diagrams/light/time-buckets-light.webp" darkSrc="~/assets/img/diagrams/time-buckets.webp" alt="Three readings at 09:15, 09:42 and 10:05. time::floor(ts, 1h) moves each back to the start of its hour, so 09:15 and 09:42 go into the 09:00 bucket with a count of 2, and 10:05 goes into the 10:00 bucket with a count of 1." />
 
-For calendar-aligned buckets (whole days or months), [`time::group()`](/docs/reference/query-language/functions/database-functions/time#timegroup) is often simpler than picking a duration.
+The buckets that `GROUP BY` returns are only the ones that hold at least one record. An hour with no readings does not appear as a bucket with a count of `0`, so a chart that draws the results needs to fill the gaps itself.
+
+## Calendar buckets
+
+A month is not a fixed length of time, so `time::floor()` with a duration cannot make monthly buckets. [`time::group()`](/docs/reference/query-language/functions/database-functions/time#timegroup) moves a datetime back to the start of its calendar unit instead, such as `'day'`, `'month'` or `'year'`. Use it for billing periods, monthly reports and any other bucket that people read by its calendar name. The query below adds up the energy that a meter used in each month:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		month: d'2025-03-01T00:00:00Z',
+		total_kwh: 4f
+	},
+	{
+		month: d'2025-04-01T00:00:00Z',
+		total_kwh: 3f
+	}
+]'''
+
+*/
+-- Setup
+CREATE measurement SET ts = d"2025-03-30T18:00:00Z", kwh = 1.5;
+CREATE measurement SET ts = d"2025-03-31T18:00:00Z", kwh = 2.5;
+CREATE measurement SET ts = d"2025-04-01T18:00:00Z", kwh = 3.0;
+
+SELECT
+	time::group(ts, 'month') AS month,
+	math::sum(kwh) AS total_kwh
+FROM measurement
+GROUP BY month;
+```
+
+```surql title="Output"
+[
+	{
+		month: d'2025-03-01T00:00:00Z',
+		total_kwh: 4f
+	},
+	{
+		month: d'2025-04-01T00:00:00Z',
+		total_kwh: 3f
+	}
+]
+```
+
+## Rolling windows
+
+A rolling window ends at the current time, such as "the last 15 minutes", so it moves forward as time passes. It suits a status panel or an alert that looks at recent activity. A condition on the timestamp gives the window, and `time::now()` gives its end:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		kwh: 2.8f,
+		readings: 2
+	}
+]'''
+
+*/
+-- Setup
+CREATE measurement SET ts = time::now() - 40m, kwh = 1.2;
+CREATE measurement SET ts = time::now() - 10m, kwh = 0.8;
+CREATE measurement SET ts = time::now() - 2m, kwh = 2.0;
+
+SELECT count() AS readings, math::sum(kwh) AS kwh
+FROM measurement
+WHERE ts > time::now() - 15m
+GROUP ALL;
+```
+
+```surql title="Output"
+[
+	{
+		kwh: 2.8f,
+		readings: 2
+	}
+]
+```
+
+When the timestamp is part of the record ID, as on the IoT and telemetry patterns page, the same window is a record range from `time::now() - 15m` to `time::now()`, which reads only the records in the window.
+
+## Recurring patterns by hour and weekday
+
+Some questions are about a repeating time, not one particular period. A café owner might want to know how busy the café is at each hour on a Friday, and a visitor might want to know when it usually gets quieter, so that they can find a seat. [`time::wday()`](/docs/reference/query-language/functions/database-functions/time#timewday) returns the day of the week, from `1` for Monday to `7` for Sunday, and [`time::hour()`](/docs/reference/query-language/functions/database-functions/time#timehour) returns the hour of the day.
+
+The answer takes two steps. The inner query counts the visits in each hour of each Friday, and the outer query averages those counts for each hour across all the Fridays:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = '''
+[
+	{
+		average_visits: 3f,
+		hour: 12
+	},
+	{
+		average_visits: 2f,
+		hour: 13
+	},
+	{
+		average_visits: 1f,
+		hour: 14
+	}
+]'''
+
+*/
+-- Setup: visits on two Fridays and one Saturday
+INSERT INTO visit [
+	{ at: d'2026-12-04T12:05:00Z' }, { at: d'2026-12-04T12:20:00Z' },
+	{ at: d'2026-12-04T12:40:00Z' }, { at: d'2026-12-04T12:55:00Z' },
+	{ at: d'2026-12-04T13:10:00Z' }, { at: d'2026-12-04T13:45:00Z' },
+	{ at: d'2026-12-04T14:30:00Z' },
+	{ at: d'2026-12-11T12:15:00Z' }, { at: d'2026-12-11T12:50:00Z' },
+	{ at: d'2026-12-11T13:05:00Z' }, { at: d'2026-12-11T13:35:00Z' },
+	{ at: d'2026-12-11T14:20:00Z' },
+	{ at: d'2026-12-12T12:30:00Z' }
+];
+
+SELECT hour, math::mean(visits) AS average_visits
+FROM (
+	SELECT time::floor(at, 1h) AS slot, time::hour(at) AS hour, count() AS visits
+	FROM visit
+	WHERE time::wday(at) = 5
+	GROUP BY slot, hour
+)
+GROUP BY hour
+ORDER BY hour;
+```
+
+```surql title="Output"
+[
+	{
+		average_visits: 3f,
+		hour: 12
+	},
+	{
+		average_visits: 2f,
+		hour: 13
+	},
+	{
+		average_visits: 1f,
+		hour: 14
+	}
+]
+```
+
+The café is busiest at noon on a Friday, and the visits drop off after 13:00. The Saturday visit is left out by the condition on `time::wday()`. As with any `GROUP BY`, an hour with no visits on one Friday has no bucket for that day, so the average for that hour counts only the Fridays that had visits.
 
 ## Aligning windows to business time
 
-Decide whether windows are wall-clock (calendar buckets) or relative (“last 15 minutes” rolling). Range queries on record IDs or timestamp fields should use the same convention across writers and readers so aggregates line up.
+Decide whether each window follows the calendar, such as a day or a month, or ends at the current time, such as the last 15 minutes. Every query that reads the same data should use the same convention, so that their aggregates line up.
+
+Datetimes in SurrealDB are in UTC, so `time::hour()` returns the UTC hour and `time::group(ts, 'day')` starts each day at midnight UTC. For a business that works in another time zone, add its offset from UTC before bucketing. A café in Berlin is one hour ahead of UTC in winter, so `time::hour(at + 1h)` gives its local hour. The offset changes when daylight saving time starts or ends, so a report that crosses one of those dates needs the offset for each part of the period.

@@ -108,8 +108,8 @@ const curated: ShortUrl[] = [
     ["authentication", "/docs/learn/security/authentication/overview"],
     ["permissions", "/docs/learn/security/authorization/permissions-and-row-level-security"],
     ["capabilities", "/docs/learn/security/authorization/capabilities"],
-    ["jwt", "/docs/learn/security/authorization/tokens-and-jwts"],
-    ["tokens", "/docs/learn/security/authorization/tokens-and-jwts"],
+    ["jwt", "/docs/learn/security/authentication/tokens-and-jwts"],
+    ["tokens", "/docs/learn/security/authentication/tokens-and-jwts"],
 
     // Deploying and operating
     ["cloud", "/docs/operate/instances"],

@@ -841,7 +841,13 @@ function checkSeeAlso(file: string, lines: Line[]) {
     const prose = lines.filter((l) => l.kind === "prose");
     const start = prose.findIndex((l) => /^##\s+See also\s*$/.test(l.text));
     if (start < 0) return;
-    const dir = file.replace(/^src\/content\//, "").replace(/\/[^/]*$/, "");
+    // The section is the collection, such as `learn/security`, whose group the
+    // sidebar holds open on every page inside it.
+    const section = file
+        .replace(/^src\/content\//, "")
+        .split("/")
+        .slice(0, 2)
+        .join("/");
     const hits: { line: number; target: string }[] = [];
     let total = 0;
     for (const l of prose.slice(start + 1)) {
@@ -849,7 +855,7 @@ function checkSeeAlso(file: string, lines: Line[]) {
         for (const m of l.text.matchAll(/\]\(\/docs\/([^)#\s]*)/g)) {
             total++;
             const target = (m[1] ?? "").replace(/\/$/, "");
-            if (target === dir || target.replace(/\/[^/]*$/, "") === dir) {
+            if (target === section || target.startsWith(`${section}/`)) {
                 hits.push({ line: l.number, target });
             }
         }

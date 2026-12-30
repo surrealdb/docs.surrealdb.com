@@ -268,7 +268,7 @@ const SECTION_COLLECTIONS: Record<string, (id: string) => boolean> = {
     integrate: (id) => id.startsWith("integrate/"),
     operate: (id) => id.startsWith("operate/"),
     reference: (id) => id.startsWith("reference/") || id === "libraries",
-    "agent-memory-learn": (id) => id === "agent-memory/learn" || id === "agent-memory/cookbooks",
+    "agent-memory-learn": (id) => id === "agent-memory/learn" || id === "agent-memory/examples",
 };
 
 /** The hub page of each section that shares a sidebar, as the sidebar writes paths. */

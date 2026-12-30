@@ -1,0 +1,280 @@
+---
+position: 2
+title: Quick tutorial
+description: A quick tutorial showing the steps involved in turning regular Rust code into SurrealDB-accessible WASM functions.
+---
+
+This tutorial turns ordinary Rust code into a SurrealDB extension, from `surreal ext init` through to calling its functions from SurrealQL.
+
+## Getting started: regular Rust code
+
+Starting an extension project is done using the `surreal ext init` command, which is similar to `cargo new` when starting a project in Rust. The `Cargo.toml` file will include the following line to instruct cargo to generate a `.wasm` file instead of the standard `.rlib` file when compiling Rust.
+
+```toml
+[lib]
+crate-type = [ "cdylib" ]
+```
+
+The command will also ask for the project and organisation name, which will lead to the following `package.toml` file.
+
+```toml
+target = "rust"
+abi = 5
+
+[package]
+organisation = "my_organisation"
+name = "extension_fun"
+version = "1.0.0"
+
+[capabilities]
+allow_scripting = false
+allow_arbitrary_queries = false
+allow_write = false
+allow_functions = []
+allow_net = []
+strict_timeout = true
+
+[attach]
+```
+
+You'll also notice a few sample functions inside `lib.rs`. To internalise how extensions work, let's delete them and begin with three of our own functions that we would like to call using SurrealQL.
+
+One is a simple function that returns a bool.
+
+```rust title="Rust example"
+fn can_drive(age: i64) -> bool {
+    age >= 18
+}
+```
+
+The second returns a `Result`.
+
+```rust title="Rust example"
+fn parse_number(input: String) -> Result<i64, ParseIntError> {
+    input.parse::<i64>()
+}
+```
+
+And the third returns a `User` struct via a function called `random_user()` which uses the [fake](https://docs.rs/fake) crate to create a user with a random English first name, French middle name, and German last name. This struct is annotated with the `SurrealValue` trait, allowing its return value to be understood on the SurrealDB side.
+
+The `fake` and [`rand`](https://docs.rs/rand) crates are not in the project that `surreal ext init` creates, so add them first:
+
+```bash
+cargo add fake rand
+```
+
+```rust title="Rust example"
+#[derive(Debug, SurrealValue)]
+pub struct User {
+    first_name: String,
+    middle_name: String,
+    last_name: String,
+	age: i32
+}
+
+pub fn random_user() -> User {
+    User {
+        first_name: FirstName(EN).fake(),
+        middle_name: FirstName(FR_FR).fake(),
+        last_name: LastName(DE_DE).fake(),
+		age: random_range(10..=50)
+    }
+}
+```
+
+Here is all of the code.
+
+```rust title="Rust example"
+use fake::faker::name::raw::*;
+use fake::{Fake, locales::*};
+use rand::random_range;
+use surrealdb_types::SurrealValue;
+use std::num::ParseIntError;
+
+#[derive(Debug, SurrealValue)]
+pub struct User {
+    first_name: String,
+    middle_name: String,
+    last_name: String,
+	age: i32
+}
+
+fn can_drive(age: i64) -> bool {
+    age >= 18
+}
+
+fn parse_number(input: String) -> Result<i64, ParseIntError> {
+    input.parse::<i64>()
+}
+
+pub fn random_user() -> User {
+    User {
+        first_name: FirstName(EN).fake(),
+        middle_name: FirstName(FR_FR).fake(),
+        last_name: LastName(DE_DE).fake(),
+		age: random_range(10..=50)
+    }
+}
+```
+
+## Annotating functions
+
+The functions that we want to call from inside SurrealQL can now be exposed by adding the `#[surrealism]` annotation.
+
+```rust title="Rust example"
+use fake::faker::name::raw::*;
+use fake::{Fake, locales::*};
+use rand::random_range;
+use surrealdb_types::SurrealValue;
+use surrealism::surrealism;
+use std::num::ParseIntError;
+
+#[derive(Debug, SurrealValue)]
+pub struct User {
+    first_name: String,
+    middle_name: String,
+    last_name: String,
+	age: i32
+}
+
+#[surrealism]
+fn can_drive(age: i64) -> bool {
+    age >= 18
+}
+
+#[surrealism]
+fn parse_number(input: String) -> Result<i64, ParseIntError> {
+    input.parse::<i64>()
+}
+
+#[surrealism]
+pub fn random_user() -> User {
+    User {
+        first_name: FirstName(EN).fake(),
+        middle_name: FirstName(FR_FR).fake(),
+        last_name: LastName(DE_DE).fake(),
+		age: random_range(10..=50)
+    }
+}
+```
+
+With this done, the Rust code can be compiled with the [`surreal ext build`](/docs/reference/cli/ext#ext-build) command. Run it from the project folder, or give the path to the project after the options. The archive is written to the current folder, and `--out` sets its file name, such as `demo.surli`. Without `--out`, the archive is named after the organisation, name and version in `package.toml`.
+
+```bash
+cd /Users/my_name/my_rust_code
+surreal ext build --out demo.surli
+```
+
+For faster builds while you work on the code, add `--debug`. The archive is then built without optimisation, so it is larger and slower:
+
+```bash
+surreal ext build --debug --out demo.surli
+```
+
+`demo.surli` in `/Users/my_name/my_rust_code` is the extension archive that SurrealDB loads.
+
+## Trying a function before loading it
+
+The archive can be checked without a database. [`surreal ext info`](/docs/reference/cli/ext#ext-info) lists the functions it exports, [`surreal ext sig`](/docs/reference/cli/ext#ext-sig) shows the signature of one of them, and [`surreal ext run`](/docs/reference/cli/ext#ext-run) calls it with arguments written as SurrealQL values:
+
+```bash
+surreal ext info demo.surli
+surreal ext sig --fnc parse_number demo.surli
+surreal ext run --fnc can_drive --arg 17 demo.surli
+```
+
+## Calling the extension file from SurrealDB
+
+The server needs two settings to load the archive:
+
+* `SURREAL_CAPS_ALLOW_EXPERIMENTAL=surrealism`, which allows SurrealDB extensions to be used in the first place.
+* `SURREAL_BUCKET_FOLDER_ALLOWLIST="/Users/my_name/my_rust_code/"`, which allows the server to read files in this folder. The archive is read from a [bucket](/docs/reference/query-language/statements/define/bucket) that uses the folder as its storage.
+
+[Start the database](/docs/reference/cli/db/commands/start) with both of them:
+
+<Tabs syncKey="shell">
+
+<TabItem label="Bash">
+```bash
+SURREAL_CAPS_ALLOW_EXPERIMENTAL=surrealism SURREAL_BUCKET_FOLDER_ALLOWLIST="/Users/my_name/my_rust_code/" surreal db start --user root --pass secret
+```
+</TabItem>
+
+<TabItem label="PowerShell">
+```powershell
+$env:SURREAL_CAPS_ALLOW_EXPERIMENTAL = "surrealism"
+$env:SURREAL_BUCKET_FOLDER_ALLOWLIST = "C:\Users\my_name\my_rust_code"
+surreal db start --user root --pass secret
+```
+</TabItem>
+</Tabs>
+
+Then connect through [SurrealDB Studio](/docs/reference/studio), or from a second terminal with the [`surreal db sql`](/docs/reference/cli/db/commands/sql) command. The CLI checks each statement before it sends it, and rejects `DEFINE EXTENSION` with `Surrealism extensions are not enabled` unless it is also allowed the experimental capability. The bucket allowlist belongs to the server alone:
+
+<Tabs syncKey="shell">
+
+<TabItem label="Bash">
+```bash
+SURREAL_CAPS_ALLOW_EXPERIMENTAL=surrealism surreal db sql --user root --pass secret --ns test --db test
+```
+</TabItem>
+
+<TabItem label="PowerShell">
+```powershell
+$env:SURREAL_CAPS_ALLOW_EXPERIMENTAL = "surrealism"
+surreal db sql --user root --pass secret --ns test --db test
+```
+</TabItem>
+</Tabs>
+
+Two statements are needed before the functions can be called. The first is a `DEFINE BUCKET` statement that creates a bucket called `test`. The `file:/` prefix makes the folder that the server is allowed to read the storage of the bucket, in place of memory.
+
+```surql notest
+DEFINE BUCKET test BACKEND "file:/Users/my_name/my_rust_code";
+```
+
+The `demo.surli` file is now available at the path `f"test:/demo.surli"`. The `f` prefix makes the string a file path in a bucket instead of a regular string.
+
+The second statement [defines the extension](/docs/reference/query-language/statements/define/extension), giving it the name `test` and connecting it to the file. `UNSIGNED` says that the archive is loaded without checking a signature, which suits an extension you built yourself. A signed archive takes `SIGNER` instead, as described in [`SIGNER` and `UNSIGNED`](/docs/reference/query-language/statements/define/extension#signer-and-unsigned).
+
+```surql notest
+DEFINE EXTENSION ext::test FROM f"test:/demo.surli" UNSIGNED;
+```
+
+The functions are now ready to call. The `parse_number()` function is available at the `ext::test::parse_number` path:
+
+```surql notest
+ext::test::parse_number("10");
+//- 10
+ext::test::parse_number("Hi I'm number");
+//- 'Function call error: invalid digit found in string'
+```
+
+When the Rust function returns an `Err`, the call fails with an error that holds the error's message, here the one from Rust's `ParseIntError`.
+
+Next, `random_user()` creates some random users:
+
+```surql notest
+CREATE user CONTENT ext::test::random_user();
+CREATE user CONTENT ext::test::random_user();
+CREATE user CONTENT ext::test::random_user();
+```
+
+That leaves one function to try out, the `can_drive()` function:
+
+```surql notest
+SELECT
+    first_name + ' ' + middle_name + ' ' + last_name AS name,
+    ext::test::can_drive(age) AS can_drive
+FROM user;
+```
+
+```surql title="Possible output"
+[
+	{ can_drive: true, name: 'Thomas Ninon Meier' },
+	{ can_drive: true, name: 'Zelda Noah Berger' },
+	{ can_drive: false, name: 'Verda Clarisse Schuster' }
+]
+```
+
+The names and ages are random, so each run gives different users. Here two of them can drive, but not Verda Clarisse Schuster, who is too young.

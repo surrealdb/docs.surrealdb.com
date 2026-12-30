@@ -191,7 +191,7 @@ function page(data: Data): string {
     return `---
 title: Error kinds and codes
 description: Every error kind, reason and wire code that SurrealDB ${latest} returns, with the release that added each one.
-position: 6
+position: 7
 ---
 
 This page lists the kinds, reasons and wire codes of the errors that SurrealDB ${latest} returns. It is generated from the server source at each release since 3.0.0, so it changes when a release adds one. The shape of an error and how to handle it are on [Errors](/docs/reference/server/errors).

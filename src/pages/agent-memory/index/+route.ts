@@ -2,7 +2,7 @@ import type { PageContext } from "vike/types";
 
 /** First path segment after `/agent-memory/` owned by another Agent Memory page tree. */
 const AGENT_MEMORY_SIBLING_SECTIONS = new Set([
-    "cookbooks",
+    "examples",
     "integrations",
     "learn",
     "operate",

@@ -14,18 +14,21 @@ export const DESCRIPTIONS: Record<string, Record<string, string>> = {
     $session: {
         "$session.ac":
             "Name of the access method the session signed in with, or `NONE` for a system user.",
-        "$session.db": "Database the session uses.",
+        "$session.db": "Database the session uses, or `NONE` when none is selected.",
         "$session.exp":
             "Unix time in seconds at which the session expires, or `NONE` if it does not.",
-        "$session.id": "Unique ID of the session.",
+        "$session.id":
+            "Unique ID of the session, a UUID. An HTTP request can set it with the `surreal-id` header.",
         "$session.ip": "IP address of the client.",
-        "$session.ns": "Namespace the session uses.",
+        "$session.ns": "Namespace the session uses, or `NONE` when none is selected.",
         "$session.or": "Origin of the request, from its `Origin` header, or `NONE`.",
         "$session.rd": "Record that a record user signed in as, or `NONE` for any other user.",
-        "$session.tk.AC": "Name of the access method that issued the token.",
-        "$session.tk.DB": "Database the token was issued for.",
+        "$session.tk.AC":
+            "Name of the access method that issued the token, or `NONE` for a token that no access method issued.",
+        "$session.tk.DB":
+            "Database the token was issued for, or `NONE` for a root or namespace user.",
         "$session.tk.ID": "User name of a system user, or the record ID of a record user.",
-        "$session.tk.NS": "Namespace the token was issued for.",
+        "$session.tk.NS": "Namespace the token was issued for, or `NONE` for a root user.",
         "$session.tk.exp": "Unix time in seconds at which the token expires.",
         "$session.tk.iat": "Unix time in seconds at which the token was issued.",
         "$session.tk.iss":
@@ -34,10 +37,11 @@ export const DESCRIPTIONS: Record<string, Record<string, string>> = {
         "$session.tk.nbf": "Unix time in seconds before which the token is not valid.",
     },
     $token: {
-        "$token.AC": "Name of the access method that issued the token.",
-        "$token.DB": "Database the token was issued for.",
+        "$token.AC":
+            "Name of the access method that issued the token, or `NONE` for a token that no access method issued.",
+        "$token.DB": "Database the token was issued for, or `NONE` for a root or namespace user.",
         "$token.ID": "User name of a system user, or the record ID of a record user.",
-        "$token.NS": "Namespace the token was issued for.",
+        "$token.NS": "Namespace the token was issued for, or `NONE` for a root user.",
         "$token.exp": "Unix time in seconds at which the token expires.",
         "$token.iat": "Unix time in seconds at which the token was issued.",
         "$token.iss":

@@ -429,7 +429,7 @@ const HUBS: {
     {
         file: "agent-memory/learn/index.mdx",
         dirs: ["agent-memory/learn"],
-        collections: ["agent-memory/cookbooks"],
+        collections: ["agent-memory/examples"],
     },
     {
         file: "agent-memory/index/integrate.mdx",

@@ -1,0 +1,145 @@
+---
+position: 3
+title: Writing extensions
+description: "Step-by-step guide to scaffolding a SurrealDB extension, exposing functions with attributes, configuring package.toml, building, signing and loading it into SurrealDB."
+---
+
+# Writing extensions
+
+This page walks you through the options available when building an [extension](/docs/learn/extensions) from scratch.
+
+## Prerequisites
+
+You need a recent [Rust toolchain](https://www.rust-lang.org/tools/install), the `wasm32-wasip2` target, and the [Surreal CLI](/docs/reference/cli) with its [`ext` component](/docs/reference/cli/ext), which runs as `surreal ext`.
+
+```sh
+rustup target add wasm32-wasip2
+```
+
+To run the extension, you also need a SurrealDB server, which you can install from the [installation guide](/docs/running/installation).
+
+## Scaffold a project
+
+The fastest way to start is `surreal ext init`:
+
+```sh
+surreal ext init
+```
+
+This creates the project scaffold (`Cargo.toml`, `package.toml`, `.cargo/config.toml` and `src/lib.rs`) ready for extension builds.
+
+The `tokio_unstable` flag in `.cargo/config.toml` is commented out. Uncomment it only when a dependency needs Tokio's `net` feature, such as a Tokio-based HTTP client:
+
+```toml title=".cargo/config.toml"
+[build]
+rustflags = ["--cfg", "tokio_unstable"]
+```
+
+An HTTP client built on the `wasi:http` interface, such as `waki`, needs no Tokio flag. The host provides `wasi:http`, and each request is held to the extension's `net` grant. See [`CAPABILITIES`](/docs/reference/query-language/statements/define/extension#capabilities).
+
+To automatically set the name and organisation for a project, you can use the following flags:
+
+```sh
+surreal ext init --headless --org surrealdb --name my_surreal_extension ./my_surreal_extension
+```
+
+## Create a Rust project manually
+
+Create a new library crate for your extension:
+
+```sh
+cargo new --lib my_surreal_extension
+cd my_surreal_extension
+```
+
+Configure the library as a dynamic WASM library in `Cargo.toml`, and add the extension SDK with any other crates you need:
+
+```toml
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+surrealism = "<version>"
+surrealdb-types = "<version>"
+```
+
+Use the versions that `surreal ext init` writes for your release of `surreal ext`: `surreal ext build` refuses a project whose `surrealism` version does not match its own. The project also needs a `package.toml`, described below, and the `wasm32-wasip2` target from the prerequisites.
+
+For a full annotated example, follow the [quick tutorial](/docs/learn/extensions/quick-tutorial).
+
+## Configure `package.toml`
+
+`package.toml` sits at the crate root next to `Cargo.toml`, and names the extension. `surreal ext init` writes it, and [`surreal ext config`](/docs/reference/cli/ext#ext-config) reads and changes it from the command line. A minimal file names the extension and asks for no capabilities:
+
+```toml
+target = "rust"
+
+[package]
+organisation = "surrealdb"
+name = "demo"
+version = "1.0.0"
+```
+
+The file can also ask for capabilities, attach a folder of files to the archive, name the one signer of its archives, and declare bindings: values such as an API key that each database gives the extension when it defines it. The capabilities are a request, shown when the extension is installed: the extension receives only what its definition grants in `CAPABILITIES`. [`package.toml`](/docs/reference/extensions/package-toml) in Reference lists every key.
+
+## Annotate exported functions
+
+Expose functions to SurrealQL by annotating them with `#[surrealism]`. Only functions you mark this way are included in the extension and callable from the database.
+
+```rust title="Rust example"
+use surrealism::{surrealism, Transaction};
+
+#[surrealism]
+fn can_drive(age: i64) -> bool {
+    age >= 18
+}
+
+#[surrealism(comment = "Counts the records in a table")]
+async fn count_records(tx: Transaction, table: String) -> anyhow::Result<i64> {
+    tx.sql_with_vars("count(SELECT * FROM type::table($table))", [("table", table)]).await
+}
+```
+
+The `tx` parameter gives the function read-only access to the database inside the calling query's transaction. A function that needs to write takes `Transaction<ReadWrite>` instead.
+
+[Attributes](/docs/reference/extensions/attributes) in Reference covers the other options of `#[surrealism]`, such as `init` and namespaced Rust modules, and how a function reads a binding.
+
+## Compile with `surreal ext build`
+
+From your project directory, compile to a `.surli` artefact with the Surreal CLI:
+
+```sh
+surreal ext build --out demo.surli .
+```
+
+For faster builds while you work on the code, add `--debug`. It builds with Cargo's development profile instead of `--release` and skips the step that makes the archive smaller, so it compiles faster and gives a larger, slower archive.
+
+```sh
+surreal ext build --debug --out demo.surli .
+```
+
+See the [`surreal ext` reference](/docs/reference/cli/ext#ext-build) for all flags.
+
+## Sign the archive
+
+An archive that other people will install can be signed, so that they can check it came from you. An extension that you build and load yourself does not need a signature, and is defined as `UNSIGNED`. [Signing an archive](/docs/learn/extensions/signing-and-installing#signing-an-archive) shows how to sign with an SSH key or from CI.
+
+## Load into SurrealDB
+
+Place the `.surli` file in a [bucket](/docs/reference/query-language/statements/define/bucket) that the database can read, then define it with [`DEFINE EXTENSION`](/docs/reference/query-language/statements/define/extension), or install it with [`surreal ext install`](/docs/reference/cli/ext#ext-install), which checks the signer and asks which requested capabilities to grant. An unsigned archive installs only with `--unsigned`.
+
+```surql notest
+DEFINE EXTENSION ext::demo FROM f"extensions:/demo.surli" UNSIGNED;
+```
+
+## Test your functions
+
+Connect with the CLI, [SurrealDB Studio](/docs/reference/studio), or an SDK and invoke your functions from SurrealQL. Confirm return values and error handling match what you expect.
+
+If something fails:
+
+- verify that experimental capabilities include `surrealism`;
+- verify the extension was rebuilt after source changes, and defined again with `DEFINE EXTENSION OVERWRITE`, since the definition pins the archive's digest;
+- verify that the definition grants the capabilities the function needs, such as `write` for a function that takes `Transaction<ReadWrite>`;
+- verify your SurrealDB build supports the targeted extension ABI.

@@ -23,7 +23,7 @@
  *   bun scripts/check-staleness.ts --days 90        the same, for another age
  *   bun scripts/check-staleness.ts --limit 100      list more than the oldest 50
  *   bun scripts/check-staleness.ts --bulk 100       treat only commits of 100 pages or more as sweeps
- *   bun scripts/check-staleness.ts --exclude learn/tutorials/demos/
+ *   bun scripts/check-staleness.ts --exclude learn/examples/demos/
  *   bun scripts/check-staleness.ts --json           the stale pages as JSON
  */
 

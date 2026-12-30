@@ -69,7 +69,7 @@ const HUB_SECTIONS: Record<string, { folders: string[]; extra?: string[] }> = {
     "index:reference": { folders: ["reference"] },
     "agent-memory/learn:index": {
         folders: ["agent-memory/learn"],
-        extra: ["/docs/agent-memory/cookbooks"],
+        extra: ["/docs/agent-memory/examples"],
     },
     "agent-memory/operate:index": { folders: ["agent-memory/operate"] },
     "agent-memory/reference:index": { folders: ["agent-memory/reference"] },

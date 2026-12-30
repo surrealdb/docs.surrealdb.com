@@ -1,0 +1,201 @@
+---
+position: 3
+title: Management API
+description: "Control-plane HTTP endpoints for provisioning SurrealDB Agent Memory Contexts, principals, scope grants, API keys, enforcement and usage."
+---
+
+# Management API
+
+Self-hosted and single-tenant [Agent Memory Enterprise](/docs/agent-memory/operate/enterprise) deployments expose a control-plane HTTP API on the management service (`<name>-mgmt-api`, port `9090` by default under the [Kubernetes operator](/docs/agent-memory/operate/enterprise/kubernetes-operator)). Use it from an administrative service or deployment pipeline to create Contexts, register principals and delegation flags, manage scope grants, mint API keys, read token usage, and check schema migrations.
+
+On shared SurrealDB Cloud plans, [SurrealDB Studio](https://studio.surrealdb.com) performs these operations for you. On a self-hosted deployment, keep the management hostname on an internal listener that only your platform network or provisioning pipeline can reach.
+
+| Task | Endpoint | Section |
+| --- | --- | --- |
+| Create, update or delete a Context | `POST`, `PATCH`, `DELETE /api/v1/contexts/{context_id}` | [Contexts](#contexts) |
+| Register human, agent or service principals | `POST /api/v1/contexts/{context_id}/principals` | [Principals and grants](#principals-and-grants) |
+| Replace a principal's scope grants | `PUT /api/v1/contexts/{context_id}/principals/{principal_id}/grants` | [Principals and grants](#principals-and-grants) |
+| Mint or rotate API keys, or issue short-lived tokens | `POST .../keys/{key_name}`, `POST .../access-tokens` | [API keys and brokered tokens](#api-keys-and-brokered-tokens) |
+| Inspect monthly token usage or set hard budget enforcement | `GET .../usage`, `PUT .../enforcement` | [Token usage and enforcement](#token-usage-and-enforcement) |
+| Check service liveness, readiness and Context migrations | `GET /api/v1/health`, `GET /api/v1/ready`, `GET /api/v1/migrations` | [Health, readiness and migrations](#health-readiness-and-migrations) |
+
+## Authentication and pagination
+
+Authenticate every control-plane route (except `/api/v1/health` and `/api/v1/ready`) with the deployment's management key (`SPECTRON_MANAGEMENT_API_KEY`):
+
+```http
+Authorization: Bearer <management-api-key>
+```
+
+List routes (`GET /contexts`, `GET .../principals`, `GET .../keys`, `GET .../grant-history`) take `limit` (default `100`, max `500`), `cursor` and `count`, and return the same `page` object as [REST API pagination](/docs/agent-memory/reference/rest-api#pagination). Walk pages by following `page.nextCursor` until it is absent.
+
+## Contexts
+
+A Context binds one isolated memory store to a dedicated SurrealDB namespace and database. Context, namespace and database identifiers may contain ASCII letters, digits and `_` only.
+
+```http
+GET    /api/v1/contexts
+POST   /api/v1/contexts/{context_id}
+GET    /api/v1/contexts/{context_id}
+PATCH  /api/v1/contexts/{context_id}
+DELETE /api/v1/contexts/{context_id}
+GET    /api/v1/contexts/{context_id}/stats
+GET    /api/v1/contexts/{context_id}/scopes
+GET    /api/v1/contexts/{context_id}/providers
+```
+
+### Create a Context
+
+```http
+POST /api/v1/contexts/concierge
+Authorization: Bearer <management-api-key>
+Content-Type: application/json
+
+{
+  "namespace": "agent_memory",
+  "database": "concierge",
+  "config": {
+    "allow_self_service_keys": false,
+    "pii_redaction_enabled": true,
+    "injection_scan": { "enabled": true, "threshold": 0.7 },
+    "judge": { "enabled": true, "on_error": "fail", "on_warn": "hold" }
+  }
+}
+```
+
+| Body field | Required | Description |
+| --- | --- | --- |
+| `namespace` | Yes | SurrealDB namespace for this Context. |
+| `database` | Yes | Dedicated SurrealDB database inside `namespace`. Must not be shared with another Context: `DELETE /contexts/{context_id}` drops this database. |
+| `admin_external_id` | No | Optional issuer-qualified external ID for an initial administrator principal. |
+| `admin_display_name` | No | Optional display name for the initial administrator principal. |
+| `config` | No | Initial [per-Context configuration](/docs/agent-memory/reference/configuration). |
+
+Returns `201 Created` with the `ContextResponse` (`id`, `namespace`, `database`, `config`, `created_at`, `enforcement_blocked`, `schema_version`), or `409 Conflict` if `context_id` already exists. Provider keys inside `config` are write-only; read responses return `config.providers_configured` instead of raw secret strings.
+
+### Update or inspect a Context
+
+- **`PATCH /api/v1/contexts/{context_id}`** applies a partial `ContextConfig` update (any field omitted is left unchanged) and returns the updated `ContextResponse`.
+- **`GET /api/v1/contexts/{context_id}/stats`** returns record counts across `documents`, `chunks`, `image_chunks`, `audio_chunks`, `knowledge_sections`, `memory_chunks`, `entities`, `attributes`, `relations`, `sessions`, `turns`, `actions`, `instructions`, `uncertainties`, `principals`, `scopes`, `retrieval_traces`, `decision_traces` and `response_traces`.
+- **`GET /api/v1/contexts/{context_id}/scopes`** lists registered scope paths in the Context, and **`GET /api/v1/contexts/{context_id}/providers`** lists the providers available to the Context.
+- **`DELETE /api/v1/contexts/{context_id}`** deletes the Context record and drops its bound SurrealDB database (`204 No Content`).
+
+## Principals and grants
+
+Every data-plane API key belongs to a principal, and every principal holds per-verb scope-pattern grants.
+
+```http
+GET    /api/v1/verbs
+GET    /api/v1/contexts/{context_id}/principals
+POST   /api/v1/contexts/{context_id}/principals
+GET    /api/v1/contexts/{context_id}/principals/{principal_id}
+PATCH  /api/v1/contexts/{context_id}/principals/{principal_id}
+DELETE /api/v1/contexts/{context_id}/principals/{principal_id}
+PUT    /api/v1/contexts/{context_id}/principals/{principal_id}/grants
+GET    /api/v1/contexts/{context_id}/principals/{principal_id}/grant-history
+```
+
+`GET /api/v1/verbs` returns the closed list of grant verbs (`memory:read`, `memory:write`, `memory:forget`, `scope:create` and `grant:manage`).
+
+### Create or look up a principal
+
+```http
+POST /api/v1/contexts/concierge/principals
+Authorization: Bearer <management-api-key>
+Content-Type: application/json
+
+{
+  "kind": "human",
+  "display_name": "emp-4711",
+  "external_id": "https://login.example.com/tenant-01:emp-4711",
+  "delegation_allowed": true,
+  "grants": {
+    "memory:read": ["org/advisory/emp-4711", "org/advisory/emp-4711/*", "org/shared/*"],
+    "memory:write": ["org/advisory/emp-4711", "org/advisory/emp-4711/*"],
+    "memory:forget": ["org/advisory/emp-4711", "org/advisory/emp-4711/*"]
+  }
+}
+```
+
+| Body field | Required | Description |
+| --- | --- | --- |
+| `kind` | Yes | One of `human`, `agent`, `service` or `unknown`. Drives audit attribution and source trust priors; access is decided solely by `grants`. |
+| `display_name` | Yes | Human-readable label, unique within the Context. |
+| `external_id` | No | Issuer-qualified identity string (for example `<oidc-issuer>:<sub-claim>`). When set, `POST /principals` is **create-or-get**: if a principal with that `external_id` already exists in the Context, it is returned unchanged. |
+| `delegation_allowed` | No | Defaults to `false`. Set `true` to let an authenticated agent act for this principal via `X-Spectron-On-Behalf-Of: <principal-id>` on the data plane and `/mcp`. |
+| `grants` | No | Initial map of `verb -> [scope-pattern]`, using trailing single-star `/*` for subtrees (for example `"org/shared/*"`). Defaults to empty (`{}`). `POST /scopes/forget` and `POST /facts/retract` enforce `memory:forget` scope patterns, whereas semantic `POST /forget` and `DELETE /entities/{type}/{name}` act across the whole Context whenever a caller holds `memory:forget` on any scope; see [Forgetting memories](/docs/agent-memory/learn/operations/forget). |
+
+### Update flags or replace grants
+
+- **`PATCH /api/v1/contexts/{context_id}/principals/{principal_id}`** updates `delegation_allowed`, `display_name` or `kind` without changing grants.
+- **`PUT /api/v1/contexts/{context_id}/principals/{principal_id}/grants`** takes `{"grants": {"memory:read": [...], ...}}` and replaces the principal's entire grant map atomically, recording each change in `grant-history`.
+
+## API keys and brokered tokens
+
+```http
+POST   /api/v1/contexts/{context_id}/principals/{principal_id}/keys/{key_name}
+GET    /api/v1/contexts/{context_id}/principals/{principal_id}/keys
+DELETE /api/v1/contexts/{context_id}/principals/{principal_id}/keys/{key_name}
+POST   /api/v1/contexts/{context_id}/principals/{principal_id}/keys/{key_name}/rotate
+
+GET    /api/v1/contexts/{context_id}/keys
+DELETE /api/v1/contexts/{context_id}/keys/{key_name}
+POST   /api/v1/contexts/{context_id}/keys/{key_name}/rotate
+
+POST   /api/v1/contexts/{context_id}/access-tokens
+```
+
+### Mint a principal key
+
+`POST /api/v1/contexts/{context_id}/principals/{principal_id}/keys/{key_name}` (with optional `?ttl_seconds=<seconds>`) creates a named key bound to that principal. Pass `{}` to inherit the principal's grants, or pass `{"grants": {...}}` to **attenuate** (narrow) them for that key. The response (`201 Created`, `{"key": "sp-..."}`) returns the plaintext key once; store it immediately in your secret manager. `POST .../rotate` replaces the secret for `key_name` and returns the new plaintext key once.
+
+### Issue a short-lived brokered token
+
+`POST /api/v1/contexts/{context_id}/access-tokens` resolves or creates a principal by `externalId`, optionally updates its authoritative `grants`, and returns a time-bounded bearer key in a single call:
+
+```http
+POST /api/v1/contexts/concierge/access-tokens
+Authorization: Bearer <management-api-key>
+Content-Type: application/json
+
+{
+  "externalId": "https://login.example.com/tenant-01:emp-4711",
+  "displayName": "emp-4711",
+  "kind": "human",
+  "ttlSeconds": 3600,
+  "grants": {
+    "memory:read": ["org/advisory/emp-4711", "org/advisory/emp-4711/*", "org/shared/*"],
+    "memory:write": ["org/advisory/emp-4711", "org/advisory/emp-4711/*"]
+  }
+}
+```
+
+Returns `201 Created` with `{"key": "sp-...", "principalId": "principal:...", "validUntil": "..."}`, clamped to the Context's `max_token_ttl_seconds` policy when configured.
+
+## Token usage and enforcement
+
+```http
+GET /api/v1/contexts/{context_id}/usage
+PUT /api/v1/contexts/{context_id}/enforcement
+```
+
+- **`GET /api/v1/contexts/{context_id}/usage`** returns `period_start`, `period_end`, `tokens_used`, optional `token_limit`, and a `breakdown` array grouped by `model`, `stage`, `token_kind` and `origin`.
+- **`PUT /api/v1/contexts/{context_id}/enforcement`** takes `{"blocked": true}` or `{"blocked": false}`. While `blocked` is `true`, every LLM or embedding call for that Context returns `429 Too Many Requests`, including background passes.
+
+## Health, readiness and migrations
+
+```http
+GET  /api/v1/health
+GET  /api/v1/ready
+GET  /api/v1/migrations
+POST /api/v1/contexts/{context_id}/migrate
+```
+
+- **`GET /api/v1/health`** is the unauthenticated liveness check (`200 OK`).
+- **`GET /api/v1/ready`** is the unauthenticated readiness check: it returns `200 OK` while the process's Enterprise licence permits serving traffic, and `503 Service Unavailable` while a revoked or expired licence drains the pod.
+- **`GET /api/v1/migrations`** reports Context schema versions and any failed background migrations (`attempts`, `last_error`), and **`POST /api/v1/contexts/{context_id}/migrate`** triggers schema migration for one Context on demand.
+
+## See also
+
+- **[Contexts and scope](/docs/agent-memory/learn/mental-model/contexts-and-scope):** Grant patterns, DNF scope selectors and delegation rules.
+- **[Errors](/docs/agent-memory/reference/errors):** HTTP status codes and `Retry-After` handling on `503` and `429` responses.

@@ -535,7 +535,7 @@ export const COLLECTION_TOPIC: Record<string, string> = {
     "agent-memory/index": "agent-memory",
     "agent-memory/learn": "agent-memory",
     "agent-memory/operate": "agent-memory",
-    "agent-memory/cookbooks": "agent-memory",
+    "agent-memory/examples": "agent-memory",
     "operate/self-hosted": "deployment",
     "operate/observability": "observability",
     "operate/upgrading": "upgrading",
@@ -544,5 +544,5 @@ export const COLLECTION_TOPIC: Record<string, string> = {
     "learn/security": "security",
     "learn/data-models": "data-modelling",
     "learn/schema-management": "schema",
-    "learn/tutorials": "tutorials",
+    "learn/examples": "tutorials",
 };

@@ -31,6 +31,7 @@ DEFINE ACCESS [ OVERWRITE | IF NOT EXISTS ] @name
     ]
     [ WITH REFRESH ]
   [ AUTHENTICATE @expression ]
+  [ CONTEXT @expression ]
   [ DURATION
     [ FOR TOKEN @duration ]
     [ FOR SESSION @duration ]
@@ -335,7 +336,7 @@ When a refresh token is exchanged for a new token, the access method's `AUTHENTI
 
 Because refresh tokens can be used to indefinitely keep a user authenticated with SurrealDB as long as they are exchanged for a new fresh token before they expire, [special care](/docs/learn/security/best-practices/security-best-practices#token-storage) should be taken when storing and applications using them should be suitably protected from attacks.
 
-Like other bearer keys, all refresh tokens are stored in the datastore even after they are expired or revoked. This means that using refresh tokens will have a space cost in addition to the performance cost of retrieving and verifying them against the datastore. Refresh tokens are intended to be used only to obtain a new authentication token after the existing one expires and applications should only use them when necessary, such as after receiving a [token expiration error](/docs/learn/security/best-practices/troubleshooting#token-expired-error). For certain high volume applications, you may want to regularly [purge](/docs/reference/query-language/statements/access#purge) expired refresh tokens to minimize the space used by inactive refresh tokens.
+Like other bearer keys, all refresh tokens are stored in the datastore even after they are expired or revoked. This means that using refresh tokens will have a space cost in addition to the performance cost of retrieving and verifying them against the datastore. Refresh tokens are intended to be used only to obtain a new authentication token after the existing one expires and applications should only use them when necessary, such as after receiving a [token expiration error](/docs/learn/security/best-practices/troubleshooting#a-token-has-expired). For certain high volume applications, you may want to regularly [purge](/docs/reference/query-language/statements/access#purge) expired refresh tokens to minimise the space used by inactive refresh tokens.
 
 For more information on how to manage existing refresh tokens, see the [`ACCESS`](/docs/reference/query-language/statements/access) statement.
 
@@ -504,6 +505,50 @@ DEFINE ACCESS user ON DATABASE TYPE RECORD
 Record-access authentication tokens are issued to end users and may be passed to third parties, so they **must** expire. As a result, `DURATION FOR TOKEN NONE` is rejected on `DEFINE ACCESS` and `ALTER ACCESS` for `TYPE RECORD` access methods, including when `NONE` would be the result of clearing the duration with `ALTER ACCESS … DURATION FOR TOKEN NONE`.
 
 For record access, be sure to use a finite `DURATION FOR TOKEN` (for example `15m` or `1h`) and keep session duration separate via `FOR SESSION`.
+
+## Revoking tokens
+
+A token that a record access method issued stays valid until its `exp` claim, and SurrealDB keeps no record of issued tokens that it could cancel. Changing the record's password, or deleting the record, does not end the tokens already issued for it. They keep authenticating until they expire.
+
+Three clauses limit this:
+
+- `DURATION FOR TOKEN` sets how long a token is valid, so a short duration (for example `15m`) shortens the time that an old token keeps working. See [token and session duration](#token-and-session-duration).
+- [`WITH REFRESH`](#with-refresh-token) issues a refresh token that you can [revoke](/docs/reference/query-language/statements/access#revoke) with the `ACCESS` statement. A revoked refresh token cannot obtain a new token, so the user is signed out when the current short-lived token expires.
+- `AUTHENTICATE` runs each time a token is used, so it can reject a token that is still within its expiry. The [auditing example](#example-auditing-and-revoking-tokens) rejects tokens by their `jti` claim.
+
+The next example rejects a token when its record no longer exists, or when the record's `password_changed_at` field is later than the time the token was issued (the `iat` claim). Check that the record exists first, because a deleted record has no `password_changed_at` field. Your own code must set `password_changed_at` whenever it changes a password. The `iat` claim is in whole seconds, so a token issued in the same second as the password change is not rejected.
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+
+DEFINE TABLE user SCHEMALESS PERMISSIONS FOR select WHERE id = $auth;
+
+DEFINE ACCESS account ON DATABASE TYPE RECORD
+    SIGNUP ( CREATE user SET email = $email,
+      pass = crypto::argon2::generate($pass),
+      password_changed_at = time::now() )
+    SIGNIN ( SELECT * FROM user WHERE email = $email
+      AND crypto::argon2::compare(pass, $pass) )
+    AUTHENTICATE {
+        IF !record::exists($auth) {
+            THROW "This user no longer exists";
+        };
+        IF $token.iat != NONE AND $token.iat < time::unix($auth.password_changed_at) {
+            THROW "The password has changed since this token was issued";
+        };
+        RETURN $auth;
+    }
+    DURATION FOR TOKEN 15m, FOR SESSION 1h
+;
+```
 
 ## Using `IF NOT EXISTS` clause
 

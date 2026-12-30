@@ -1,5 +1,5 @@
 /**
- * Checks that the capabilities guide names every HTTP route and experimental
+ * Checks that the capabilities reference names every HTTP route and experimental
  * feature that the newest stable release accepts, and no name it does not.
  *
  * The names come from `surrealdb/rpc/src/capabilities/mod.rs` of
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { readReleaseSource } from "./release-source";
 import { ROOT, releaseTags } from "./system-info/data";
 
-const GUIDE = join(ROOT, "src/content/learn/security/authorization/capabilities.mdx");
+const GUIDE = join(ROOT, "src/content/reference/server/capabilities.mdx");
 const SOURCE = "surrealdb/rpc/src/capabilities/mod.rs";
 /** The quoted names in the `from_str` match of an enum's `FromStr` impl. */
 function names(code: string, type: string): string[] {
@@ -62,18 +62,20 @@ for (const name of documentedRoutes) {
 }
 
 const option = guide.slice(
-    guide.indexOf("--allow-experimental"),
-    guide.indexOf("--allow-eval-query"),
+    guide.indexOf("## Experimental features"),
+    guide.indexOf("## GQL entry surfaces"),
 );
 
 for (const name of experimental) {
     if (!option.includes(`\`${name}\``))
-        problems.push(`Experimental feature \`${name}\` is not named under --allow-experimental.`);
+        problems.push(
+            `Experimental feature \`${name}\` is not in the experimental features table.`,
+        );
 }
 
 if (problems.length > 0) {
     console.error(
-        `[capabilities] the guide differs from SurrealDB ${latest}:\n- ${problems.join("\n- ")}`,
+        `[capabilities] the capabilities reference differs from SurrealDB ${latest}:\n- ${problems.join("\n- ")}`,
     );
     process.exit(1);
 }
