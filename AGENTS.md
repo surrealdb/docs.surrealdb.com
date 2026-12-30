@@ -107,6 +107,18 @@ edges.
 - Quoting SQL, or another database's own wording.
 
 ### Do not use a type name loosely
+### A command name is a command, not a product
+
+`surreal cloud`, `surreal db` and the other commands are lowercase because a shell needs them that way. Written alone, a reader can take one for a product name styled in lowercase, as in "manage instances with surreal cloud", so a command name in the text is always code, and outside the CLI reference its first mention in a page says what it is: "the `surreal cloud` command". That includes link text, where the backticks are as easy to forget as anywhere else: write "[the `surreal cloud` command](…)", not "[surreal cloud](…)".
+
+A page title, a menu label and a card title cannot show code, so a title that is not itself a command describes the task in words, such as "Managing instances from the command line" in place of "Instances with surreal cloud". A page in the CLI reference that documents one command is titled with that command, because its section already says that every title there is a command.
+
+| Avoid | Use |
+| --- | --- |
+| `You operate instances from Studio or with surreal cloud.` | ``You operate instances from Studio or with the `surreal cloud` command.`` |
+| `title: Authenticating surreal cloud` | `title: Signing in from the command line` |
+| `See [surreal cloud instances](…).` | `See [Managing instances from the command line](…).` |
+
 
 `set`, `array`, `object`, `record`, `range`, `duration` and the rest are
 SurrealQL types, so a reader takes them literally. Reaching for one as a casual

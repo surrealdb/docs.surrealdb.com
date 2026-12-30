@@ -2,11 +2,14 @@ import { Box } from "@mantine/core";
 import classes from "./style.module.scss";
 
 /**
- * Whether a link leaves the docs. A full address counts unless it points back
- * into the docs, and a path does not.
+ * Whether a link leaves surrealdb.com. A full address counts unless it points to
+ * surrealdb.com itself, such as the docs, the pricing page or the blog, and a
+ * path does not. This matches the selector in DocMarkdown's styles.
  */
 export function isExternalHref(href: string | undefined): boolean {
-    return !!href && /^https?:\/\//.test(href) && !href.startsWith("https://surrealdb.com/docs");
+    return (
+        !!href && /^https?:\/\//.test(href) && !/^https:\/\/(www\.)?surrealdb\.com(\/|$)/.test(href)
+    );
 }
 
 /**
