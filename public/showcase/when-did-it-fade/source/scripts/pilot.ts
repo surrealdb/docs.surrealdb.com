@@ -108,7 +108,15 @@ const FLASH: [string, RegExp][] = [
     ["swfobject", /swfobject/i],
     ["adobe-loader", /AC_FL_RunContent/],
 ];
-const strip = (html: string) => html.replace(/<!--[\s\S]*?-->/g, "");
+const strip = (html: string) => {
+    let current = html;
+    let previous: string;
+    do {
+        previous = current;
+        current = current.replace(/<!--[\s\S]*?-->/g, "");
+    } while (current !== previous);
+    return current;
+};
 const flashMarkers = (html: string) => FLASH.filter(([, re]) => re.test(html)).map(([name]) => name);
 
 async function check(year: number, host: string) {
