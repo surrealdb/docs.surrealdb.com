@@ -1,12 +1,12 @@
 ---
-position: 9
+position: 6
 title: Backups and recovery
-description: "Automated snapshots and retention tiers. Restoring a snapshot into a new instance."
+description: "Automated snapshots on Start and Scale instances, logical exports with surreal db export on every deployment, and restoring a database from either."
 ---
 
 # Backups and recovery
 
-A backup protects a database against loss and lets you recover it. Which kind of backup you have depends on how you run SurrealDB, and a [logical export](/docs/operate/instances/import-and-export), which is a portable copy of a database as SurrealQL, works on every deployment.
+A backup protects a database against loss and lets you recover it. Which kind of backup you have depends on how you run SurrealDB, and a [logical export](/docs/operate/operations/import-and-export), which is a portable copy of a database as SurrealQL, works on every deployment.
 
 ## Backups by deployment
 
@@ -28,13 +28,19 @@ SurrealDB Earth takes no snapshots. An instance has no backup schedule and canno
 
 <TabItem label="Self-hosted">
 
-On a self-hosted server, you take the backups. `surreal db export` writes a database as SurrealQL, and you can combine scheduled exports with storage or volume snapshots. See [Backups and recovery for a self-hosted server](/docs/operate/self-hosted/backups-and-recovery).
+On a self-hosted server, you take the backups. `surreal db export` writes the namespaces, databases, schemas and data of a server as SurrealQL, in a form you can version, compare and store outside the database. To restore, run [`surreal db import`](/docs/reference/cli/db/commands/import) against a running server with the endpoint, credentials, namespace and database to load into, then check record counts, critical queries and your application before you move production traffic to it.
+
+Schedule exports for times of lower traffic when a large database takes a long time to export, and give the export enough disk space and time to finish before the next one starts. Each export holds one moment, so the time between exports is the most data that a restore can lose. To lose less, export more often or keep a replica.
+
+Most strategies combine scheduled exports with snapshots of the storage volume. An export is portable between storage engines and versions. A volume snapshot is fast to take, but it depends on the file layout and on a compatible binary, so take one only of a datastore that no process has open, or one that your volume provider snapshots consistently.
+
+Keep copies off site and away from production credentials, encrypt them at rest, and restore one onto a clean server or namespace from time to time to check that the copy and your runbook both work. Keep exports for as long as audits and investigations need them, and remove older ones on a schedule so that storage use stays predictable.
 
 </TabItem>
 
 </Tabs>
 
-The sections below describe snapshots on Start and Scale instances.
+The next four sections describe snapshots on a Start or Scale instance. The two sections after them apply to an export on every deployment.
 
 ## Where backups are managed
 
@@ -95,8 +101,39 @@ Three constraints apply to a restore:
 - Its **storage size** must be at least as large as the size of the source.
 - Its **SurrealDB version** must be compatible with the snapshot. The deploy form only offers versions that are.
 
-## What backups do not cover
+## What snapshots do not cover
 
-- **They are not portable.** You cannot download a snapshot. It is not an archival format, not a way to seed a local development database, and not a route to another provider. Use [`surreal db export`](/docs/reference/cli/db/commands/export) for those cases. See [Import and export](/docs/operate/instances/import-and-export).
+- **They are not portable.** You cannot download a snapshot. It is not an archival format, not a way to seed a local development database, and not a route to another provider. Use [`surreal db export`](/docs/reference/cli/db/commands/export) for those cases. See [Import and export](/docs/operate/operations/import-and-export).
 - **They are not cross-region disaster recovery.** A snapshot restores into the region it was taken in. Recovering into a different region needs a logical export and import.
 - **They are not a substitute for testing a restore.** Restore into a throwaway instance periodically and check that the data is what you expect. That is the only way to know the recovery path works.
+
+## What an export does not restore
+
+An export holds the current state of each record and the definitions of the database, with two exceptions to plan for.
+
+**Access signing keys.** An export writes each [`DEFINE ACCESS`](/docs/reference/query-language/statements/define/access) statement with `'[REDACTED]'` in place of its key, so no dump holds a key. From SurrealDB 3.3.1, importing one of these statements fails with an error naming the access, the access is not created, and the rest of the import carries on. After a restore, define each such access again with its real key, kept somewhere other than the database. An access that verifies tokens through a JWKS URL holds no key and restores normally.
+
+> [!WARNING]
+> Before SurrealDB 3.3.1, importing a dump created each access with the literal string `[REDACTED]` as its key. Anyone who knows that string can sign tokens for such an access. If a database was restored from a dump on an earlier version, define its accesses again with new keys.
+
+**Record history.** An export holds no earlier versions of a record, even on a datastore that keeps them. From 3.3.1, `surreal db export --versions` fails rather than writing an ordinary dump.
+
+Three other details affect who can restore a dump and how large its transactions are:
+
+* A database with its own `COMMENT`, `CHANGEFEED` or `STRICT` clause is exported with a `DEFINE DATABASE OVERWRITE` statement that sets those clauses on the target database. That statement needs a namespace or root user, so import such a dump as one of those rather than as a database user.
+* An export groups records into `INSERT` statements of at most about 20,000 key writes each, so that each statement imports in a transaction of bounded size. From SurrealDB 4.1, each group is sized from the keys its own records write, including their full-text, array index and graph edge entries, and the export also keeps each group within the exporting server's [`SURREAL_TRANSACTION_MAX_WRITE_KEYS`](/docs/reference/server/environment-variables) when that is lower. A record that writes more keys than the limit on its own is still exported, in a statement of its own.
+* Where `SURREAL_TRANSACTION_MAX_WRITE_KEYS` is set, a dump from an earlier version can exceed it on import, most often for a table with a few very long full-text documents, large indexed arrays, or many graph edges. Before 3.3.1 the keys a `REFERENCE` field writes were not counted either. Take a new export after upgrading, or raise the limit while restoring the older dump. A dump made on a server with a higher limit, or none, can also exceed a lower limit on the server that imports it.
+
+## Backing up an embedded database
+
+An application that embeds SurrealDB, rather than connecting to a server, makes the same export from its own code. The SDKs have export and import methods that write and read the same SurrealQL file as the CLI, such as `.export()` and `.import()` in the [Rust SDK](/docs/reference/rust/methods/export):
+
+```rust title="Rust example"
+// Write a backup of the current namespace and database
+db.export("backup.surql").await?;
+
+// Restore it into another datastore
+restored.import("backup.surql").await?;
+```
+
+To copy the files of a SurrealKV datastore directly instead, copy the directory only while no process has the datastore open. A copy taken while the application is writing can be missing writes that were still in memory.

@@ -241,6 +241,11 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                 heading: "Operations",
                 items: [
                     {
+                        label: "Access, scaling and backups",
+                        href: "/docs/operate/operations",
+                        description: "Connect, scale, stay available and back up.",
+                    },
+                    {
                         label: "Observability",
                         href: "/docs/operate/observability",
                         description: "Monitor metrics, logs, and slow queries.",

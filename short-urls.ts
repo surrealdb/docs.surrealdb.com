@@ -115,7 +115,7 @@ const curated: ShortUrl[] = [
     ["cloud", "/docs/operate/instances"],
     ["kubernetes", "/docs/operate/self-hosted/kubernetes"],
     ["k8s", "/docs/operate/self-hosted/kubernetes"],
-    ["backups", "/docs/operate/self-hosted/backups-and-recovery"],
+    ["backups", "/docs/operate/operations/backups"],
     // The guide for the latest major version. Repoint it at each major release.
     ["upgrade", "/docs/operate/upgrading/3x-to-4x"],
     ["migrate", "/docs/integrate/migrating"],

@@ -1493,6 +1493,66 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/operate/instances/connect",
+            destination: "/docs/operate/operations/connect",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/connect/:path*",
+            destination: "/docs/operate/operations/connect/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/scaling",
+            destination: "/docs/operate/operations/scaling",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/high-availability",
+            destination: "/docs/operate/operations/high-availability",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/backups",
+            destination: "/docs/operate/operations/backups",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/import-and-export",
+            destination: "/docs/operate/operations/import-and-export",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/network-access",
+            destination: "/docs/operate/operations/network-access",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/monitoring",
+            destination: "/docs/operate/observability/monitoring",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/backups-and-recovery",
+            destination: "/docs/operate/operations/backups",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/surrealds",
+            destination: "/docs/operate/self-hosted/enterprise-edition/surrealds",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/surrealds/:path*",
+            destination: "/docs/operate/self-hosted/enterprise-edition/surrealds/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/organisations/faqs",
+            destination: "/docs/operate/instances/faqs",
+            statusCode: 301,
+        },
+        {
             source: "/operate/enterprise/product/database-enterprise",
             destination: "/docs/operate/self-hosted/enterprise-edition",
             statusCode: 301,
@@ -1504,7 +1564,7 @@ function shortPageFoldRedirects(): Redirect[] {
         },
         {
             source: "/operate/enterprise/product/surrealds/:path*",
-            destination: "/docs/operate/self-hosted/surrealds/:path*",
+            destination: "/docs/operate/self-hosted/enterprise-edition/surrealds/:path*",
             statusCode: 301,
         },
         {

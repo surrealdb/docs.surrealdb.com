@@ -52,6 +52,7 @@ export const COLLECTION_ROUTES: { prefix: string; id: string }[] = [
     { prefix: "learn/examples", id: "learn/examples" },
     { prefix: "operate/instances", id: "operate/instances" },
     { prefix: "operate/observability", id: "operate/observability" },
+    { prefix: "operate/operations", id: "operate/operations" },
     { prefix: "operate/organisations", id: "operate/organisations" },
     { prefix: "operate/schema-migration", id: "operate/schema-migration" },
     { prefix: "operate/self-hosted", id: "operate/self-hosted" },
