@@ -801,6 +801,12 @@ lines, so the choice is made for each example instead.
 **Callouts.** Use `> [!NOTE]`, `> [!WARNING]`, and `> [!IMPORTANT]` for
 exceptions, security caveats, and breaking or easy-to-miss details.
 
+A callout comes before the text or table that relies on it, so that a reader has
+the caveat in mind while reading. One that follows a passage making the same
+point reads as an afterthought: move it above that passage, or delete it where it
+adds nothing. A point can be made once in a callout and once elsewhere, such as
+in a table cell, with the callout first.
+
 **Page length.** The median page is around 480 words and the 90th percentile
 around 1,700. Those are the working range, not a rule: what matters is that the
 length follows from the page's job.
