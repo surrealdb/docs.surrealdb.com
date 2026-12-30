@@ -20,6 +20,7 @@ import {
     type NavSection,
 } from "~/utils/navigation";
 import { useReadHash } from "~/utils/reading";
+import { isSectionHub } from "~/utils/section-hubs";
 import { RailHeading, RailModel, RailOverview } from "./rail";
 import classes from "./style.module.scss";
 
@@ -472,10 +473,13 @@ function SidebarLeaf({
  */
 function SidebarGroup({ group, start = false }: { group: NavGroup; start?: boolean }) {
     const { urlPathname } = usePageContext();
-    // With no part holding the current page, the first part is the place to start.
-    const startPart = group.sections.some((section) => sectionContains(section, urlPathname))
-        ? -1
-        : 0;
+    // With no part holding the current page, the first part is the place to start,
+    // except on a section hub.
+    const startPart =
+        isSectionHub(urlPathname) ||
+        group.sections.some((section) => sectionContains(section, urlPathname))
+            ? -1
+            : 0;
 
     if (group.links.length === 0 && group.sections.length === 0) {
         return (
@@ -590,9 +594,13 @@ export interface SidebarProps extends BoxProps {
 export function Sidebar({ navigation, groups, versionSelector, ...props }: SidebarProps) {
     const { urlPathname } = usePageContext();
     const nav = useRevealCurrentPage(urlPathname);
-    // With no group holding the current page, as on a hub page, the first group
-    // is the place to start.
-    const startGroup = groups?.some((group) => groupContains(group, urlPathname)) ? -1 : 0;
+    // With no group holding the current page, the first group is the place to
+    // start. A section hub opens none: its cards are the place to start, and the
+    // headings of an open group would read as the reader's selection.
+    const startGroup =
+        isSectionHub(urlPathname) || groups?.some((group) => groupContains(group, urlPathname))
+            ? -1
+            : 0;
 
     return (
         <SidebarPane {...props}>

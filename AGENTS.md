@@ -1266,9 +1266,11 @@ that is a single collection, such as Agent Memory's Integrate. Every row at the
 top of a sidebar is a group and no page stands alone: `groupsFromSections`
 makes the first page of the first section the heading's page and its other
 pages the group's rows, and a first section that is a single page becomes the
-heading of the section after it. The group that holds the current page is open. When no group does, as on a hub page, the first
-group opens as the place to start, if it has twelve rows or fewer, and so does
-the first part inside an open group.
+heading of the section after it. The group that holds the current page is open.
+A section hub opens no group, because its cards are the place to start and the
+headings of an open group would look selected. On any other page that no group
+holds, the first group opens as the place to start, if it has twelve rows or
+fewer, and so does the first part inside an open group.
 
 The product switch at the top of the sidebar goes to the other product's home,
 except on a page that `COUNTERPART_PAGES` in `src/utils/product-counterparts.ts`
