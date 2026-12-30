@@ -210,6 +210,11 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         badge: "new",
                     },
                     {
+                        label: "Start and Scale",
+                        href: "/docs/operate/instances/start-and-scale",
+                        description: "Dedicated instances in one cloud region.",
+                    },
+                    {
                         label: "Organisations",
                         href: "/docs/operate/organisations",
                         description: "Manage members, roles, and billing for your team.",

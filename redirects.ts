@@ -1493,6 +1493,31 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/operate/instances/create",
+            destination: "/docs/operate/instances/start-and-scale/create",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/versions-and-upgrades",
+            destination: "/docs/operate/instances/start-and-scale/versions-and-upgrades",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/private-connectivity",
+            destination: "/docs/operate/instances/start-and-scale/private-connectivity",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/aws-privatelink",
+            destination: "/docs/operate/instances/start-and-scale/aws-privatelink",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/architecture",
+            destination: "/docs/operate/instances/start-and-scale",
+            statusCode: 301,
+        },
+        {
             source: "/operate/instances/connect",
             destination: "/docs/operate/operations/connect",
             statusCode: 301,
