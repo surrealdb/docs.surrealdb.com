@@ -246,9 +246,9 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                 heading: "Operations",
                 items: [
                     {
-                        label: "Access, scaling and backups",
-                        href: "/docs/operate/operations",
-                        description: "Connect, scale, stay available and back up.",
+                        label: "Access and scaling",
+                        href: "/docs/operate/access-and-scaling",
+                        description: "Connect, scale and stay available.",
                     },
                     {
                         label: "Observability",
@@ -256,9 +256,9 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         description: "Monitor metrics, logs, and slow queries.",
                     },
                     {
-                        label: "Upgrading",
-                        href: "/docs/operate/upgrading",
-                        description: "Move to a newer SurrealDB release.",
+                        label: "Backups and upgrades",
+                        href: "/docs/operate/backups-and-upgrades",
+                        description: "Back up, move data and upgrade.",
                     },
                     {
                         label: "Schema migration",

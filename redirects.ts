@@ -1529,37 +1529,37 @@ function shortPageFoldRedirects(): Redirect[] {
         },
         {
             source: "/operate/instances/connect",
-            destination: "/docs/operate/operations/connect",
+            destination: "/docs/operate/access-and-scaling/connect",
             statusCode: 301,
         },
         {
             source: "/operate/instances/connect/:path*",
-            destination: "/docs/operate/operations/connect/:path*",
+            destination: "/docs/operate/access-and-scaling/connect/:path*",
             statusCode: 301,
         },
         {
             source: "/operate/instances/scaling",
-            destination: "/docs/operate/operations/scaling",
+            destination: "/docs/operate/access-and-scaling/scaling",
             statusCode: 301,
         },
         {
             source: "/operate/instances/high-availability",
-            destination: "/docs/operate/operations/high-availability",
+            destination: "/docs/operate/access-and-scaling/high-availability",
             statusCode: 301,
         },
         {
             source: "/operate/instances/backups",
-            destination: "/docs/operate/operations/backups",
+            destination: "/docs/operate/backups-and-upgrades/backups",
             statusCode: 301,
         },
         {
             source: "/operate/instances/import-and-export",
-            destination: "/docs/operate/operations/import-and-export",
+            destination: "/docs/operate/backups-and-upgrades/import-and-export",
             statusCode: 301,
         },
         {
             source: "/operate/instances/network-access",
-            destination: "/docs/operate/operations/network-access",
+            destination: "/docs/operate/access-and-scaling/network-access",
             statusCode: 301,
         },
         {
@@ -1569,7 +1569,7 @@ function shortPageFoldRedirects(): Redirect[] {
         },
         {
             source: "/operate/self-hosted/backups-and-recovery",
-            destination: "/docs/operate/operations/backups",
+            destination: "/docs/operate/backups-and-upgrades/backups",
             statusCode: 301,
         },
         {
@@ -1624,7 +1624,7 @@ function shortPageFoldRedirects(): Redirect[] {
         },
         {
             source: "/operate/self-hosted/upgrades-and-patching",
-            destination: "/docs/operate/upgrading/self-hosted",
+            destination: "/docs/operate/backups-and-upgrades/self-hosted",
             statusCode: 301,
         },
         {
@@ -1851,7 +1851,7 @@ function sharedSectionRedirects(): Redirect[] {
         ["manage", "operate"],
         // Build became Integrate. Its tutorials joined Learn and its version
         // upgrade guides joined Operate, so those come before the folder rules.
-        ["build/migrating/from-old-surrealdb-versions", "operate/upgrading"],
+        ["build/migrating/from-old-surrealdb-versions", "operate/backups-and-upgrades"],
         ["build/tutorials", "learn/examples"],
         ["build/ai-agents", "integrate/ai-agents"],
         ["build/embedding", "integrate/embedding"],
@@ -2053,18 +2053,22 @@ function migratingOverviewRedirects(): Redirect[] {
 }
 
 /**
- * The upgrade guides open on `/operate/upgrading`, which is the page that was
+ * The upgrade guides open on `/operate/backups-and-upgrades`, which is the page that was
  * called `overview`. Its former address, and the same address under the old
  * `build/migrating/from-old-surrealdb-versions` folder, goes there in one hop.
  * Listed before the folder rule that would send the second one to
  * `/operate/upgrading/overview`.
  */
 function upgradingLandingRedirects(): Redirect[] {
-    return ["operate/upgrading", "build/migrating/from-old-surrealdb-versions"].flatMap((parent) =>
+    return [
+        "operate/upgrading",
+        "operate/backups-and-upgrades",
+        "build/migrating/from-old-surrealdb-versions",
+    ].flatMap((parent) =>
         [`/${parent}/overview`, `/docs/${parent}/overview`].map(
             (source): Redirect => ({
                 source,
-                destination: "/docs/operate/upgrading",
+                destination: "/docs/operate/backups-and-upgrades",
                 statusCode: 301,
             }),
         ),
@@ -2138,7 +2142,40 @@ function serverReferenceRedirects(): Redirect[] {
     }));
 }
 
+/**
+ * Access, scaling and backups was one group at `/operate/operations`. Its
+ * backup and export pages joined the upgrade guides at
+ * `/operate/backups-and-upgrades`, which was `/operate/upgrading`, and the rest
+ * is `/operate/access-and-scaling`. The two moved pages are named before the
+ * folder rules that would otherwise send them to the wrong group.
+ */
+function operateGroupSplitRedirects(): Redirect[] {
+    const moves: [string, string][] = [
+        ["operate/upgrading/overview", "operate/backups-and-upgrades"],
+        ["operate/operations/backups", "operate/backups-and-upgrades/backups"],
+        ["operate/operations/import-and-export", "operate/backups-and-upgrades/import-and-export"],
+    ];
+    const folders: [string, string][] = [
+        ["operate/operations", "operate/access-and-scaling"],
+        ["operate/upgrading", "operate/backups-and-upgrades"],
+    ];
+    return [
+        ...moves.map(
+            ([from, to]): Redirect => ({
+                source: `/${from}`,
+                destination: `/docs/${to}`,
+                statusCode: 301,
+            }),
+        ),
+        ...folders.flatMap(([from, to]): Redirect[] => [
+            { source: `/${from}`, destination: `/docs/${to}`, statusCode: 301 },
+            { source: `/${from}/:path*`, destination: `/docs/${to}/:path*`, statusCode: 301 },
+        ]),
+    ];
+}
+
 const baseRedirects: Redirect[] = [
+    ...operateGroupSplitRedirects(),
     // Ahead of every rule that matches an older `cookbooks` or `spectron` address.
     ...agentMemoryExamplesRedirects(),
     ...serverReferenceRedirects(),
@@ -2168,7 +2205,7 @@ const baseRedirects: Redirect[] = [
     ...["/surrealml", "/surrealml/:path*", "/explore/ml-models", "/explore/ml-models/:path*"].map(
         (source): Redirect => ({
             source,
-            destination: "/docs/operate/upgrading/3x-to-4x#surrealml-is-removed",
+            destination: "/docs/operate/backups-and-upgrades/3x-to-4x#surrealml-is-removed",
             statusCode: 301,
         }),
     ),

@@ -38,7 +38,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_BULK = 40;
 
 /** Upgrade guides each describe one version change and are not revised later. */
-const DEFAULT_EXCLUDED = ["operate/upgrading/"];
+const DEFAULT_EXCLUDED = ["operate/backups-and-upgrades/"];
 
 function git(...args: string[]): string {
     return execFileSync("git", args, {

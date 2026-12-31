@@ -2,5 +2,5 @@ import type { PageContext } from "vike/types";
 import { resolveDataFromCollection } from "~/utils/data";
 
 export default async function data(context: PageContext) {
-    return resolveDataFromCollection(context, "operate/operations");
+    return resolveDataFromCollection(context, "operate/access-and-scaling");
 }

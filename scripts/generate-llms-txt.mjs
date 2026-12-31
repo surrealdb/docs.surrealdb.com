@@ -128,7 +128,7 @@ function documentedMajors() {
     return [...source.matchAll(/\{\s*major:\s*(\d+)/g)].map((match) => Number(match[1]));
 }
 
-const UPGRADES = `${SITE}/docs/operate/upgrading`;
+const UPGRADES = `${SITE}/docs/operate/backups-and-upgrades`;
 const [LATEST_MAJOR, ...OLDER_MAJORS] = documentedMajors();
 
 /**

@@ -169,7 +169,7 @@ position: 9
 
 This page lists the built-in functions and constants that each stable release from ${first} to ${last} added or removed, so that a client library or a tool can tell which releases know a path such as \`array::add\`. It is generated from the source of each release: the table of paths that the parser uses to resolve a name from 3.0.0, and the list of functions that the engine runs before it. A path that was in ${first} is listed as present from the start, and nothing here says when it was added before that.
 
-The methods of a value, such as \`.len()\`, are not in the lists. A path that 3.0.0 renamed is listed under its new name, and counts as present in the earlier releases under its old one. The [2.x to 3.x upgrade guide](/docs/operate/upgrading/2x-to-3x) lists the old and new names.
+The methods of a value, such as \`.len()\`, are not in the lists. A path that 3.0.0 renamed is listed under its new name, and counts as present in the earlier releases under its old one. The [2.x to 3.x upgrade guide](/docs/operate/backups-and-upgrades/2x-to-3x) lists the old and new names.
 
 ## All functions and constants
 

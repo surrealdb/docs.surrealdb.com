@@ -793,7 +793,7 @@ const VERSION_PHRASES: [RegExp, string][] = [
 function checkVersions(file: string, lines: Line[]) {
     if (!/^src\/content\/learn\//.test(file)) return;
     for (const l of lines) {
-        if (l.kind !== "prose" || l.text.includes("/docs/operate/upgrading")) continue;
+        if (l.kind !== "prose" || l.text.includes("/docs/operate/backups-and-upgrades")) continue;
         const text = mask(l.text);
         for (const [pattern, what] of VERSION_PHRASES) {
             if (!pattern.test(text)) continue;

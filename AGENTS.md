@@ -465,7 +465,7 @@ words leave:
    `~/surrealdb`) or a release binary, and run the example if it changed.
 3. If the change is a migration, such as a rename, a removed feature or a rule
    that now rejects what used to work, it belongs in the
-   [3.x to 4.x upgrade guide](src/content/operate/upgrading/3x-to-4x.mdx), where
+   [3.x to 4.x upgrade guide](src/content/operate/backups-and-upgrades/3x-to-4x.mdx), where
    it is chronological by design. Reference links to it.
 4. Then edit the Learn sentence so that it states the current behaviour alone.
    Remove the sentence, not just its version: "A `CANCEL` inside an `IF` rolled
