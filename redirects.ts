@@ -1360,6 +1360,16 @@ function enterpriseConsolidationRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/manage/organisations/enterprise/roles",
+            destination: "/docs/operate/organisations/enterprises/teams",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/organisations/enterprises/roles",
+            destination: "/docs/operate/organisations/enterprises/teams",
+            statusCode: 301,
+        },
+        {
             source: "/manage/organisations/enterprise/:path*",
             destination: "/docs/operate/organisations/enterprises/:path*",
             statusCode: 301,
