@@ -107,6 +107,18 @@ edges.
 - Quoting SQL, or another database's own wording.
 
 ### Do not use a type name loosely
+### A command name is a command, not a product
+
+`surreal cloud`, `surreal db` and the other commands are lowercase because a shell needs them that way. Written alone, a reader can take one for a product name styled in lowercase, as in "manage instances with surreal cloud", so a command name in the text is always code, and outside the CLI reference its first mention in a page says what it is: "the `surreal cloud` command". That includes link text, where the backticks are as easy to forget as anywhere else: write "[the `surreal cloud` command](…)", not "[surreal cloud](…)".
+
+A page title, a menu label and a card title cannot show code, so a title that is not itself a command describes the task in words, such as "Managing instances from the command line" in place of "Instances with surreal cloud". A page in the CLI reference that documents one command is titled with that command, because its section already says that every title there is a command.
+
+| Avoid | Use |
+| --- | --- |
+| `You operate instances from Studio or with surreal cloud.` | ``You operate instances from Studio or with the `surreal cloud` command.`` |
+| `title: Authenticating surreal cloud` | `title: Signing in from the command line` |
+| `See [surreal cloud instances](…).` | `See [Managing instances from the command line](…).` |
+
 
 `set`, `array`, `object`, `record`, `range`, `duration` and the rest are
 SurrealQL types, so a reader takes them literally. Reaching for one as a casual
@@ -117,6 +129,26 @@ duplicates, so two records named `'Alice'` in one group give
 `['Alice', 'Alice']`. Calling that a set implies the deduplication a `set`
 actually performs. Where the unique values are wanted, `array::group()` is the
 function that gives them.
+
+### SurrealDB Cloud is the platform, and Earth runs on it
+
+**SurrealDB Cloud** is the service that runs SurrealDB for customers: the
+account, its organisations, members and billing, the console, the
+`surreal cloud` command and the hosted MCP server. It runs two kinds of
+instance. A **Start or Scale** instance is a dedicated one, in one cloud region
+with an instance type and node count the customer chooses. A **SurrealDB Earth**
+instance is serverless, on the Cloudflare network, and it is the kind a new
+instance gets unless the customer chooses a dedicated region.
+
+So "SurrealDB Cloud" covers both kinds, and a sentence that is only true of one
+names it, as "a Start or Scale instance" (or "a dedicated instance") or as "an
+Earth instance". The `deployment` tabs follow the same split, with the labels
+`SurrealDB Earth`, `Start and Scale` and `Self-hosted`.
+
+| Avoid | Use |
+| --- | --- |
+| `connects AI tools to your organisations on SurrealDB Cloud and Earth` | `connects AI tools to your SurrealDB Cloud organisations, with their Start, Scale and Earth instances` |
+| `On SurrealDB Cloud, the plan you choose decides how many nodes run` (about Start and Scale only) | `On a Start or Scale instance, the plan you choose decides how many nodes run` |
 
 ### Say "manual transaction" for `BEGIN` and `COMMIT`
 
@@ -209,8 +241,27 @@ not appear in this repo, in prose, headings, tables, code comments or these guid
 
 A parenthetical takes a hyphen with a space on each side, so the words either
 side stay separate. A numeric range takes a tight hyphen with no spaces.
-Where a sentence leans on the dash for its rhythm, a comma, a colon or a full
-stop usually reads better than either.
+Where a sentence leans on the dash for its rhythm, a comma or a full stop
+usually reads better than either, and a colon does where a list follows.
+
+### Colons
+
+A colon inside a sentence introduces a list, a quotation, code, or a
+definition of the words just before it. Anything else that follows a colon,
+such as an example, a reason or a contrast, leaves the reader to work out how
+the two halves relate, so write the relationship out with a word that names
+it: `such as` or `for example`, `because`, or `but`.
+
+| Avoid | Use |
+| ----- | --- |
+| `Memory is about connected things: a user reported a ticket, and the ticket concerns a product.` | `Memory is about connected things, such as a user who reported a ticket about a product.` |
+| `This needs a dedicated worker: synchronous OPFS access only works there.` | `This needs a dedicated worker, because synchronous OPFS access only works there.` |
+| `Graph edges are one option: SurrealDB can also connect records with record links.` | `Graph edges are one option, and record links are another.` |
+
+A definition stays: "A record link is a pointer from one record to another:
+any field that holds a record ID" says what the words before the colon mean.
+So does a short label before a list or a code block, as described under
+**What stays**.
 
 ### Line breaks in content
 
@@ -369,6 +420,8 @@ table of when to use each mode, depends on them and stays after them. A choice
 between this page's route and another one, such as "When to use MCP or the SDK
 instead", is about a different subject and goes last.
 
+**Cards come after the text.** A reader who reaches a grid of cards tends to take it as the end of the page and stops reading. So a card set that serves as the page's menu goes last, under a heading of its own where the text above it has headings, and a closing sentence or note goes above it. This takes priority over the order given above for a task menu and for related sections: a short route that has to stay near the top is a list or a table. Cards that are the content of their own section, such as the `Getting started` and `Learn` groups on an SDK hub, can stay there, with the written sections above the card sections and only `Contributing` and `Sources` below them. Cards that belong to a numbered step stay in the step.
+
 **Next steps.** A `## Next steps` section is for a different task that follows from the page: install, then connect, then sign in. A list of related reading is `## See also`, and a list of the page's own children is the task menu under the opening paragraph. A concept page needs neither at its foot, because Previous and Next and the sidebar already lead on, and a link the body already made is not repeated.
 
 **See also.** A `## See also` list closes a page and names pages the body has not linked. It never repeats a link the body already made, so a page whose closing list would only repeat its body has none. `See also` is the one heading for such a list: `Learn more`, `Related pages`, `Related reading` and `Resources` are the same thing under other names. A `Sources` list is attribution and stays.
@@ -412,7 +465,7 @@ words leave:
    `~/surrealdb`) or a release binary, and run the example if it changed.
 3. If the change is a migration, such as a rename, a removed feature or a rule
    that now rejects what used to work, it belongs in the
-   [3.x to 4.x upgrade guide](src/content/operate/upgrading/3x-to-4x.mdx), where
+   [3.x to 4.x upgrade guide](src/content/operate/backups-and-upgrades/3x-to-4x.mdx), where
    it is chronological by design. Reference links to it.
 4. Then edit the Learn sentence so that it states the current behaviour alone.
    Remove the sentence, not just its version: "A `CANCEL` inside an `IF` rolled
@@ -429,6 +482,17 @@ describes it with no marker, and the `Latest` marker goes on the Reference page.
 A sentence that says what a setting or default is today is not a version
 mention. "SurrealKV is the recommended engine" stays, and "RocksDB was the
 recommended engine before 4.0" goes.
+
+**State what a version has, not what a release did.** Outside Learn, where a
+page does name another version, it describes the reader's situation rather than
+the event: "For a database stored on RocksDB by a release before SurrealDB 4.0,
+see …" and "These variables apply to SurrealDB 3.x and earlier, which have a
+RocksDB engine", not "RocksDB was removed in SurrealDB 4.0" or "SurrealDB 4.0
+removed SurrealML". The reader arrives with a version and a datastore, and the
+sentence should tell them whether it applies to them. In December 2026, 21 such
+sentences in 17 files described the removal instead. The upgrade guides, release
+notes and the generated version history pages are chronological by design and
+keep their event wording.
 
 **Version markers.** `<Since v="…" />` renders as a badge, and a badge reads as
 a label for the block it heads. It goes in one of three places only: on its own
@@ -748,6 +812,12 @@ lines, so the choice is made for each example instead.
 **Callouts.** Use `> [!NOTE]`, `> [!WARNING]`, and `> [!IMPORTANT]` for
 exceptions, security caveats, and breaking or easy-to-miss details.
 
+A callout comes before the text or table that relies on it, so that a reader has
+the caveat in mind while reading. One that follows a passage making the same
+point reads as an afterthought: move it above that passage, or delete it where it
+adds nothing. A point can be made once in a callout and once elsewhere, such as
+in a table cell, with the callout first.
+
 **Page length.** The median page is around 480 words and the 90th percentile
 around 1,700. Those are the working range, not a rule: what matters is that the
 length follows from the page's job.
@@ -786,7 +856,7 @@ thing, not when it passes a word count.
 
 **A page stands on its own.** A page that adapts a blog post or another page explains the ideas itself, and does not narrate its source ("the post then shows", "the beginner guide compares"). A reader should not need to know the source exists. Where the original wording is worth keeping, quote it in a blockquote and name the source once near the top of the page and link it in the sentence that introduces the quote, as Wikipedia does, with no separate line of attribution below the quote ("a post on the SurrealDB blog explains it like this").
 
-**Do not narrate how the docs are made.** A page talks about its subject and the reader's task, not about the documentation as a thing that was built: how the sidebar is ordered, why a page sits where it does, what template each page follows, that a topic is "spread across the documentation", or what the docs choose to repeat. "Sidebar order: `start` and `sql` first, then alphabetically", "This page sits with the database commands because…", "Each leaf command gets a usage block, a table of its arguments and a note on how it refuses" and "Pick a demo from the sidebar" are all of this kind. A reader who arrives from a search result has no use for them. Say the thing itself, and put a fact that holds for a whole section once, on its hub, as a plain statement.
+**Do not narrate how the docs are made.** A page talks about its subject and the reader's task, not about the documentation as a thing that was built: how the sidebar is ordered, why a page sits where it does, what template each page follows, that a topic is "spread across the documentation", or what the docs choose to repeat. "Sidebar order: `start` and `sql` first, then alphabetically", "This page sits with the database commands because…", "Each leaf command gets a usage block, a table of its arguments and a note on how it refuses" and "Pick a demo from the sidebar" are all of this kind. A reader who arrives from a search result has no use for them. Say the thing itself, and put a fact that holds for a whole section once, on its hub, as a plain statement. A pointer to another part of the docs names the reader's task and links to the page for it, as in "To move your data to SurrealDB from another database, see Migrating to SurrealDB". It does not explain which section a topic belongs to, as in "Moving to SurrealDB is part of adopting it, and Integrate covers it", which makes the reader work out the docs' structure before learning where to go.
 
 Orientation for the reader is a different thing, and whether a page needs it depends on how well the reader already knows its subject:
 
@@ -1034,6 +1104,16 @@ bun run generate:function-page
 
 `scripts/function-history/page.ts` reads the data and the headings of the function pages, so each function links to the heading that documents it, and needs no clone of the engine. It also writes `public/function-history/data.json`, which the table on the page reads (`history.html` and `history.js` beside it). The paths that answer to another path are listed in `ALIASES` in that file, left out of the table and named at the end of the page, and the script stops when one of them or its target is not in the data. CI runs it and fails on `git diff --exit-code`. Do not edit the page by hand: the next run overwrites it.
 
+### Surreal Sync commands
+
+The [Surreal Sync command reference](src/content/reference/surreal-sync/commands.mdx) lists every `surreal-sync from` command with its flags, environment variables and defaults. It is generated from the `--help` output of a Surreal Sync binary, after each Surreal Sync release:
+
+```bash
+bun run generate:surreal-sync --release 0.7.0 --binary ~/surreal-sync/target/release/surreal-sync
+```
+
+Releases publish Linux binaries only, so on another platform build the tag with `cargo build --release`. Pass the tag to `--release`, because the version a binary reports can lag behind its tag. Do not edit the page by hand: change `scripts/surreal-sync/generate.ts` instead. The hand-written [Surreal Sync](src/content/reference/surreal-sync/index.mdx) page covers installation and the structure of the commands, so check it against each release as well.
+
 ### Capabilities names
 
 The [capabilities reference](src/content/reference/server/capabilities.mdx) is written by hand, and `bun run check:capabilities` keeps its lists of names current. It reads the `RouteTarget` and `ExperimentalTarget` enums of the newest stable release and fails, in CI as well, when the route names table or the experimental features table lacks a name, or lists one the release does not accept. The [capabilities guide](src/content/learn/security/authorization/capabilities.mdx) in Learn shows when to use each kind of capability and links to the reference for the names. The settings themselves, with their flags and defaults, are covered by `check:cli-reference`.
@@ -1173,7 +1253,7 @@ two aligned when adding a section or moving a page:
 | Section     | Database                                                                  | Agent Memory                                                             |
 | ----------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | Get started | Overview, running SurrealDB, language quickstarts, agent setup            | Welcome, quickstarts                                                     |
-| Learn       | `learn/*`: database basics, querying, schema, data models, security, extensions, and examples (demos, tutorials, showcase) | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the examples (showcase, builds, patterns, migrations) in the menu |
+| Learn       | `learn/*`: database basics, querying, schema, data models, security, extensions, and examples (demos, tutorials, showcase) | `agent-memory/learn`: mental model, ingest to tuning, architecture, plus the examples (showcase, tutorials) in the menu |
 | Integrate   | `integrate/*`: integrations, AI agents, embedding, migrating              | Integrations and migration guides                                        |
 | Operate     | `operate/*`: Cloud instances, Earth, organisations, enterprises, observability, self-hosting, upgrading | `agent-memory/operate`: Enterprise deployments and configuration |
 | Reference   | SurrealQL, protocols, server reference, extensions, CLI, Studio, SDKs     | REST API, MCP tools, CLI, SDKs, configuration                            |
@@ -1184,6 +1264,20 @@ Integrate, running and configuring under Operate. The names are chosen so that
 neither suggests a step towards the other. The Agent Memory Integrate hub is
 `agent-memory/index/integrate.mdx`, in its root collection like the database
 hubs, because its pages live in the `integrations` and `examples` collections.
+
+Integrate and Operate divide by where the reader is with SurrealDB. Integrate
+is adopting it: connecting code and tools, embedding the engine, and moving
+data, schemas and queries over from the product the reader used before.
+Operate is running it once an application depends on it: deployments, accounts
+and members, backups, monitoring, schema rollouts and upgrades to a newer
+SurrealDB version. To place a page, ask whether its reader is still choosing
+and adopting, or already responsible for a running system. Moving from
+PostgreSQL or from Mem0 is Integrate, and moving from SurrealDB 3.x to 4.x is
+Operate. A tool that keeps syncing data in, such as a Kafka consumer, is an
+integration rather than a migration. A tool that serves both, such as
+SurrealKit with its type generation and its schema rollouts, stays whole in
+the section of its main job. Each hub says in a sentence where the other
+section's nearest topic is, so a reader who guesses wrong is one link away.
 
 Each level of navigation appears in one place. The top bar lists the sections,
 a section's menu and hub page list its parts, and the sidebar lists the whole
@@ -1201,9 +1295,11 @@ that is a single collection, such as Agent Memory's Integrate. Every row at the
 top of a sidebar is a group and no page stands alone: `groupsFromSections`
 makes the first page of the first section the heading's page and its other
 pages the group's rows, and a first section that is a single page becomes the
-heading of the section after it. The group that holds the current page is open. When no group does, as on a hub page, the first
-group opens as the place to start, if it has twelve rows or fewer, and so does
-the first part inside an open group.
+heading of the section after it. The group that holds the current page is open.
+A section hub opens no group, because its cards are the place to start and the
+headings of an open group would look selected. On any other page that no group
+holds, the first group opens as the place to start, if it has twelve rows or
+fewer, and so does the first part inside an open group.
 
 The product switch at the top of the sidebar goes to the other product's home,
 except on a page that `COUNTERPART_PAGES` in `src/utils/product-counterparts.ts`
@@ -1447,14 +1543,36 @@ to the page. Each home component has a rule in `src/utils/mdx-to-markdown.ts`,
 so a new one needs a rule there too, or the markdown copy of the page shows its
 raw tag.
 
-## Language tabs
+## Tab groups and remembered choices
 
-A `<Tabs syncKey="language">` group makes the chosen tab follow the reader. A
-page that groups its examples by language uses the key, with the labels `Rust`,
-`JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`, `Swift` and
-`Mojo`, so that one choice applies to all of them.
+Groups in a `<Tabs>` with the same `syncKey` switch together. Whether the choice also follows the reader to other pages depends on the key: `REMEMBERED_KEYS` in `src/utils/synced-tabs.ts` lists the keys that do. A key belongs on the list when the choice says something about the reader that is still true on the next page, such as how they deploy, their language, shell or package manager. Any other key links groups on its own page only, and a group with no key switches by itself.
+
+| Key | Labels |
+| --- | --- |
+| `language` | `Rust`, `JavaScript`, `Python`, `Go`, `.NET`, `Java`, `Kotlin`, `PHP`, `Swift`, `Mojo` |
+| `node-package-manager` | `bun`, `npm`, `yarn`, `pnpm` |
+| `operating-system` | `macOS`, `Linux`, `Windows` |
+| `shell` | `Bash`, `PowerShell` |
+| `python-sync-async` | `Synchronous`, `Asynchronous` |
+| `sql-dialect` | `PostgreSQL`, `MySQL` |
+| `surrealdb-version` | See **Version tabs** |
+| `deployment` | `SurrealDB Earth`, `Start and Scale`, `Self-hosted`, as [Deployment types in Operate](#deployment-types-in-operate) describes |
+
+A page that sets the choices against each other, such as a comparison of two languages or a page that shows one query language beside another, uses no key from this list, so that reading it does not change what other pages show.
+
+### Deployment types in Operate
+
+A reader of the Operate section has usually chosen how to deploy, so each page says whether it applies to them. Each page falls into one of three cases:
+
+1. **The subject is the same however SurrealDB is deployed**, such as schema migration. The page needs nothing.
+2. **Each type of deployment has something of its own to say**, such as backups or logging. Put what differs in a `<Tabs syncKey="deployment">` group with the labels `SurrealDB Earth`, `Start and Scale` and `Self-hosted`, in that order, under a `## <Topic> by deployment` heading near the top of the page. Earth comes first because it is the kind of instance a new customer gets by default, and the first tab is the one a reader sees before choosing.
+3. **The page applies to only some types**, such as PrivateLink. Name them in the opening paragraph, as in "A self-hosted SurrealDB server…" or "A Start or Scale instance…", so that "an instance" or "the server" is not left to be guessed.
+
+In a tab group, keep what every deployment shares above the tabs, and start each tab's text by naming its deployment, because the raw `.md` endpoints and search can show a passage without its tab label. Where the rest of the page covers only one type, say so directly after the group, as in "The sections below apply to a self-hosted server." A type with no such feature gets a tab that says so, and a tab states only what has been confirmed for that deployment: where that is not known, clarify the page as in case 3 instead of adding tabs.
 
 ## Concept pages share their addresses across SDKs
+The choice filters steps, not awareness. A step is something the reader does, such as a command, a setting or a procedure, and a step that works for only some deployments goes in their tab, so that a reader never reads past another deployment's instructions to find theirs. A short mention of what another deployment offers, such as the fact that a `surreal cloud` command exists, can stay outside the tabs once, because it costs a sentence and the reader can still choose that deployment. The test is whether a reader on this deployment could act on the sentence here: if they could, it is a step and goes in a tab, and if not, it can stay where it is, provided it names the deployment it is about, as in "Manage SurrealDB Cloud organisations and instances with `surreal cloud`".
+
 
 An SDK reference puts its guides under `/docs/reference/<sdk>/concepts/<concept>`,
 and the same concept has the same slug, title and sidebar position in every SDK.

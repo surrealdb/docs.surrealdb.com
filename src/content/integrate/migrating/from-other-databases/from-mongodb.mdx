@@ -6,7 +6,78 @@ description: "How to map existing data and concepts from MongoDB to SurrealDB"
 
 # Migrating from MongoDB to SurrealDB
 
-This page details some MongoDB data types and their SurrealQL equivalents, followed by links to the [Surreal Sync](https://github.com/surrealdb/surreal-sync/) tool which allows data from MongoDB to be automatically imported to SurrealDB.
+This page shows how to import a MongoDB database into SurrealDB with Surreal Sync, how MongoDB queries are written in SurrealQL, and how MongoDB data types map to SurrealQL types.
+
+## Importing from MongoDB using Surreal Sync
+
+The [Surreal Sync](/docs/reference/surreal-sync) tool reads a MongoDB database through its connection string and writes each collection to a SurrealDB table of the same name. The following command copies every collection of the `shop` database once:
+
+```bash
+surreal-sync from mongodb full \
+  --connection-string "mongodb://localhost:27017" \
+  --database shop \
+  --to-namespace app \
+  --to-database main \
+  --surreal-endpoint http://localhost:8000 \
+  --surreal-password secret
+```
+
+Add `--tables` with a comma-separated list to copy only some collections. Each document's `_id` becomes the key of its record ID, so a document with the `ObjectId` `6b3309f6…` becomes `user:6b3309f6…`.
+
+To keep following changes after the first copy, `surreal-sync from mongodb incremental` reads MongoDB's change streams from a checkpoint, which needs a replica set or a sharded cluster. The [Surreal Sync guide for MongoDB](https://github.com/surrealdb/surreal-sync/blob/main/docs/mongodb.md) shows how to take the checkpoint during the full copy.
+
+Every flag of these commands, with its environment variable, is listed in the [Surreal Sync command reference](/docs/reference/surreal-sync/commands#mongodb).
+
+## MongoDB queries in SurrealQL
+
+A MongoDB collection becomes a SurrealDB table, and each document becomes a record. A table is schemaless unless you define it otherwise, so records in one table can hold different fields, as documents in a collection can. The document's `_id` becomes the record ID, such as `user:alice`, which is the table name and a key joined by a colon.
+
+| MongoDB | SurrealQL |
+| --- | --- |
+| `db.user.insertOne({ name: 'Alice' })` | `CREATE user CONTENT { name: 'Alice' }` |
+| `db.user.find({ age: { $gt: 30 } })` | `SELECT * FROM user WHERE age > 30` |
+| `db.user.find({ 'address.city': 'Lyon' })` | `SELECT * FROM user WHERE address.city = 'Lyon'` |
+| `db.user.find({ tags: 'admin' })` | `SELECT * FROM user WHERE tags CONTAINS 'admin'` |
+| `db.user.updateOne({ _id: 'bob' }, { $set: { age: 28 } })` | `UPDATE user:bob SET age = 28` |
+| `$push: { tags: 'editor' }` | `SET tags += 'editor'` |
+| `db.user.deleteMany({ age: { $lt: 18 } })` | `DELETE user WHERE age < 18` |
+| `$group` in an aggregation pipeline | `GROUP BY` with functions such as `count()` and `math::sum()` |
+| `$lookup` to join another collection | A record link, followed with a path such as `author.name` |
+
+Nested objects and arrays work the same way as in a document, and a path such as `address.city` reaches into them. A field that holds a record ID is a record link, so a query can follow it without a separate lookup stage:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+value = "[{ author: 'Alice', title: 'Hello' }]"
+
+[[test.results]]
+value = "[{ country: 'FR', users: 1 }, { country: 'IT', users: 1 }]"
+
+*/
+-- Setup
+CREATE user:alice CONTENT { name: 'Alice', address: { city: 'Lyon', country: 'FR' } };
+CREATE user:bob CONTENT { name: 'Bob', address: { city: 'Turin', country: 'IT' } };
+CREATE post:one CONTENT { title: 'Hello', author: user:alice };
+
+SELECT title, author.name AS author FROM post;
+//- [{ author: 'Alice', title: 'Hello' }]
+
+SELECT address.country AS country, count() AS users FROM user GROUP BY country;
+//- [{ country: 'FR', users: 1 }, { country: 'IT', users: 1 }]
+```
+
+A collection that you later want to constrain can be given a schema one field at a time with [`DEFINE FIELD`](/docs/reference/query-language/statements/define/field), while the table stays schemaless for every field you have not defined.
 
 ## Data types
 
@@ -36,14 +107,3 @@ The following chart shows MongoDB data types along with the equivalent or near-e
 | **DBRef**                 | Document                | `{"$ref": "users", "$id": "123"}`                                                                          | `thing`           |
 | **Min key**               | MinKey                  | `{"$minKey": 1}`                                                                                           | `object`          |
 | **Max key**               | MaxKey                  | `{"$maxKey": 1}`                                                                                           | `object`          |
-
-## Importing from MongoDB using Surreal Sync
-
-Surreal Sync can be used to export MongoDB collections to SurrealDB.
-
-It supports inconsistent full syncs and consistent incremental syncs, and together these provide the ability to reproduce consistent snapshots from the source MongoDB collections onto the target SurrealDB tables.
-
-For more on how to import data from MongoDB to SurrealDB, please see the following pages in the Surreal Sync repo.
-
-* [Surreal Sync for MongoDB](https://github.com/surrealdb/surreal-sync/blob/main/docs/mongodb.md)
-* [MongoDB Data Types Support in Surreal Sync](https://github.com/surrealdb/surreal-sync/blob/main/docs/mongodb-data-types.md)

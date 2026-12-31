@@ -1,0 +1,185 @@
+---
+position: 2
+title: Amazon Bedrock
+description: "Generate embeddings with Amazon Titan Text Embeddings V2 on Amazon Bedrock and store them in SurrealDB for vector search, in Python and JavaScript."
+---
+
+# Amazon Bedrock
+
+[Amazon Bedrock](https://aws.amazon.com/bedrock/) is the AWS service for foundation models. Its Amazon Titan Text Embeddings V2 model, `amazon.titan-embed-text-v2:0`, turns a text into a vector of 1024, 512 or 256 dimensions. This page stores those vectors in SurrealDB and searches them by similarity.
+
+## Requirements
+
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- An AWS account with access to the Titan Text Embeddings V2 model in Amazon Bedrock, and AWS credentials and a region set up for the AWS SDK, for example with `aws configure`
+
+## Store and search embeddings
+
+The program embeds three sentences, stores each one with its embedding in a `document` table with an HNSW index of 1024 dimensions, then embeds a question and prints the two stored sentences nearest to it, with their cosine distance.
+
+<Tabs syncKey="language">
+
+<TabItem label="Python">
+
+Install the packages:
+
+```bash
+pip install boto3 surrealdb
+```
+
+The AWS SDK reads your credentials and region from the usual AWS configuration. The model embeds one text for each request, so `embed()` sends one request for each text.
+
+```python
+import json
+
+import boto3
+from surrealdb import Surreal
+
+DIMENSION = 1024
+
+client = boto3.client("bedrock-runtime")
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    embeddings = []
+    for text in texts:
+        response = client.invoke_model(
+            modelId="amazon.titan-embed-text-v2:0",
+            body=json.dumps({"inputText": text, "dimensions": DIMENSION}),
+        )
+        embeddings.append(json.loads(response["body"].read())["embedding"])
+    return embeddings
+
+
+texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+]
+
+with Surreal("ws://localhost:8000") as db:
+    db.signin({"username": "root", "password": "secret"})
+    db.use("main", "main")
+    db.query(f"""
+        DEFINE TABLE document;
+        DEFINE FIELD text ON document TYPE string;
+        DEFINE FIELD embedding ON document TYPE array<float>;
+        DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION {DIMENSION} DIST COSINE;
+    """).execute()
+
+    docs = [{"text": text, "embedding": embedding} for text, embedding in zip(texts, embed(texts))]
+    db.query("INSERT INTO document $docs", {"docs": docs}).execute()
+
+    results = db.query(
+        """
+        SELECT text, vector::distance::knn() AS distance
+        FROM document
+        WHERE embedding <|2,40|> $query
+        ORDER BY distance;
+        """,
+        {"query": embed(["A city in Alberta"])[0]},
+    ).first()
+    for row in results:
+        print(f"{row['distance']:.3f}  {row['text']}")
+```
+
+### With LangChain
+
+The `langchain-aws` package provides `BedrockEmbeddings`, which you can pass to `SurrealDBVectorStore` as shown on the [LangChain](/docs/integrate/integrations/ai-frameworks/langchain) page:
+
+```python
+from langchain_aws import BedrockEmbeddings
+
+vector_store = SurrealDBVectorStore(
+    BedrockEmbeddings(model_id="amazon.titan-embed-text-v2:0"),
+    conn,
+)
+```
+
+</TabItem>
+<TabItem label="JavaScript">
+
+Install the packages:
+
+```bash
+npm install @aws-sdk/client-bedrock-runtime surrealdb
+```
+
+The AWS SDK reads your credentials and region from the usual AWS configuration. The model embeds one text for each request, so `embed()` sends one request for each text.
+
+Save the program as `index.mjs` and run it with `node index.mjs` or `bun index.mjs`.
+
+```js
+import { BedrockRuntimeClient, InvokeModelCommand } from "@aws-sdk/client-bedrock-runtime";
+import { Surreal } from "surrealdb";
+
+const DIMENSION = 1024;
+
+const bedrock = new BedrockRuntimeClient({});
+
+async function embed(texts) {
+    const embeddings = [];
+    for (const text of texts) {
+        const response = await bedrock.send(
+            new InvokeModelCommand({
+                modelId: "amazon.titan-embed-text-v2:0",
+                contentType: "application/json",
+                body: JSON.stringify({ inputText: text, dimensions: DIMENSION }),
+            }),
+        );
+        embeddings.push(JSON.parse(new TextDecoder().decode(response.body)).embedding);
+    }
+    return embeddings;
+}
+
+const texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+];
+
+const db = new Surreal();
+await db.connect("ws://localhost:8000", {
+    namespace: "main",
+    database: "main",
+    authentication: { username: "root", password: "secret" },
+});
+
+await db.query(`
+    DEFINE TABLE document;
+    DEFINE FIELD text ON document TYPE string;
+    DEFINE FIELD embedding ON document TYPE array<float>;
+    DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION ${DIMENSION} DIST COSINE;
+`);
+
+const embeddings = await embed(texts);
+const docs = texts.map((text, i) => ({ text, embedding: embeddings[i] }));
+await db.query("INSERT INTO document $docs", { docs });
+
+const [queryEmbedding] = await embed(["A city in Alberta"]);
+const [results] = await db.query(
+    `SELECT text, vector::distance::knn() AS distance
+     FROM document
+     WHERE embedding <|2,40|> $query
+     ORDER BY distance`,
+    { query: queryEmbedding },
+);
+for (const row of results) {
+    console.log(`${row.distance.toFixed(3)}  ${row.text}`);
+}
+await db.close();
+```
+
+</TabItem>
+
+</Tabs>
+
+## Match the index to the model
+
+Titan Text Embeddings V2 returns 1024 dimensions by default, and the `dimensions` field of the request asks for 512 or 256 instead. The examples send `DIMENSION` in the request and use the same constant in the index, so the two always match:
+
+| Dimensions | Use |
+| --- | --- |
+| 1024 | The default, and the most accurate |
+| 512 | Half the storage, with a small loss of accuracy |
+| 256 | A quarter of the storage, for large collections |

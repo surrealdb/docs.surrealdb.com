@@ -73,8 +73,8 @@ export const LLMS_BUNDLES: LlmsBundle[] = [
     {
         slug: "cli",
         title: "CLI and Studio",
-        description: "surreal db, surreal cloud, Studio.",
-        prefixes: ["/reference/cli", "/reference/studio"],
+        description: "surreal db, surreal cloud, Studio, Surreal Sync.",
+        prefixes: ["/reference/cli", "/reference/studio", "/reference/surreal-sync"],
     },
     ...SDKS.map(([slug, name]) => ({
         slug: `sdk-${slug}`,

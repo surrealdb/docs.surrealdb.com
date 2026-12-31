@@ -7,6 +7,7 @@ import { defineConfig } from "vite";
 import { vercel } from "vite-plugin-vercel/vite";
 import { docsSitemap } from "./plugins/docs-sitemap";
 import { viteDevRedirects } from "./plugins/vite-dev-redirects";
+import { imageSize } from "./plugins/vite-image-size";
 
 loadEnvFile(".env.shared");
 
@@ -45,6 +46,7 @@ export default defineConfig(async ({ mode }) => ({
     },
     plugins: [
         viteDevRedirects(mode),
+        imageSize(),
         vike(),
         react(),
         // Exactly one deploy adapter is active: both build from the `ssr`

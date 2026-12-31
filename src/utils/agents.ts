@@ -59,16 +59,16 @@ export const SETUP_PROMPT =
 export const AGENT_MEMORY_SETUP_PROMPT =
     "Set me up for SurrealDB Agent Memory. Fetch https://surrealdb.com/docs/agent-memory/agents/instructions.md and follow it.";
 
-/** Installs the official Agent Skills into the project it runs in. */
+/** Installs the official agent skills into the project it runs in. */
 export const SKILLS_COMMAND = "npx skills add surrealdb/agent-skills";
 
-/** The official Agent Skills repository. */
+/** The official agent skills repository. */
 const AGENT_SKILLS_REPO = "https://github.com/surrealdb/agent-skills";
 
-/** Installs the official Agent Skills, as the button beside "Copy page" shows it. */
+/** Installs the official agent skills, as the button beside "Copy page" shows it. */
 export const SKILLS_INSTALL_COMMAND = `npx skills add ${AGENT_SKILLS_REPO}`;
 
-/** Installs only the Agent Memory docs skill from the official Agent Skills. */
+/** Installs only the Agent Memory docs skill from the official agent skills. */
 export const AGENT_MEMORY_SKILLS_COMMAND = `${SKILLS_INSTALL_COMMAND} --skill surrealdb-agent-memory-docs`;
 
 /** The JSON body of an MCP configuration that holds only the SurrealDB server. */
@@ -105,11 +105,11 @@ export const AGENT_MEMORY_SETUPS: Record<string, AgentSetup & { href: string }> 
         where: `Add to \`~/.codex/config.toml\` and set \`AGENT_MEMORY_API_KEY\` to your key in your shell. Then run \`${AGENT_MEMORY_SKILLS_COMMAND}\` in your project root.`,
         href: `${AGENT_MEMORY_ASSISTANTS}/codex`,
     },
-    cursor: {
+    "grok-build": {
         language: "bash",
         code: installMcp("cursor"),
         where: INSTALL_MCP_WHERE,
-        href: `${AGENT_MEMORY_ASSISTANTS}/cursor`,
+        href: `${AGENT_MEMORY_ASSISTANTS}/grok-build`,
     },
     vscode: {
         language: "bash",
@@ -173,11 +173,11 @@ export const AGENTS: AgentSummary[] = [
         },
     },
     {
-        id: "cursor",
-        name: "Cursor",
-        vendor: "Cursor",
+        id: "grok-build",
+        name: "Grok Build",
+        vendor: "SpaceXSI",
         description:
-            "AI-first editor built on VS Code, with multi-file edits and agents that run in the background.",
+            "AI-first editor built on VS Code, formerly called Cursor, with multi-file edits and agents that run in the background.",
         workflows: ["ide"],
         model: "Multi-provider",
         context: "Indexed codebase",

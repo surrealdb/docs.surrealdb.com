@@ -4,8 +4,8 @@ You are an AI coding agent, and the person you are working with has asked you to
 
 Setup connects two things:
 
-1. **Agent Skills** - packaged knowledge of SurrealQL, vector search, and the SurrealDB Python SDK, so the code you write matches how SurrealDB behaves.
-2. **The SurrealDB MCP Server** - tools you can call against the user's SurrealDB Cloud account: deploy and manage instances, run SurrealQL against them, read metrics and logs, and check usage.
+1. **Agent skills** - packaged knowledge of SurrealQL, vector search, the SurrealDB SDKs and the `surreal` command, so the code you write matches how SurrealDB behaves.
+2. **The hosted SurrealDB MCP server** - tools you can call against the user's SurrealDB Cloud organisations, with their Start, Scale and Earth instances: deploy and manage instances, run SurrealQL against them, read metrics and logs, and check usage.
 
 Install both unless the user asks for one of them.
 
@@ -24,13 +24,13 @@ The MCP configuration differs per client. Identify yourself from the list below 
 | [Claude Code](/docs/agents/claude-code) | `claude mcp add` |
 | Claude Desktop, or the Claude app | Settings → Connectors |
 | [Codex](/docs/agents/codex) | `codex mcp add`, or `~/.codex/config.toml` |
-| [Cursor](/docs/agents/cursor) | `mcpServers` with `url` |
+| [Grok Build](/docs/agents/grok-build), formerly Cursor | `mcpServers` with `url` |
 | [GitHub Copilot](/docs/agents/github-copilot), or [VS Code](/docs/agents/vscode) | `servers` with `"type": "http"` |
 | [Windsurf](/docs/agents/windsurf), or Antigravity | `mcpServers` with `serverUrl` |
 | [Zed](/docs/agents/zed) | `context_servers` with `url` |
 | JetBrains IDEs, OpenCode, or anything else | Generic `mcpServers` with `url` |
 
-## Step 2: Install the Agent Skills
+## Step 2: Install the agent skills
 
 Run this in the root of the user's project:
 
@@ -272,9 +272,9 @@ Every stdio call runs with owner-level access, because there is no network hands
 ## Where to read more
 
 - [Agent setup](/docs/agents) - this document as a page, with per-agent steps
-- [SurrealDB MCP Server](/docs/integrate/ai-agents/mcp) - the hosted server in full
-- [Embedded MCP](/docs/integrate/ai-agents/mcp/embedded) - the server inside SurrealDB
-- [Agent Skills](/docs/integrate/ai-agents/agent-skills) - what each skill covers
+- [hosted MCP server](/docs/integrate/ai-agents/mcp/hosted) - the hosted server in full
+- [Built-in MCP server](/docs/integrate/ai-agents/mcp/built-in) - the server inside SurrealDB
+- [Agent skills](/docs/integrate/ai-agents/agent-skills) - what each skill covers
 - [AI agents](/docs/integrate/ai-agents) - frameworks, memory, and what the database gives an agent
 - [SurrealDB Agent Memory](/docs/agent-memory) - memory that persists across sessions
 - [SurrealDB documentation](https://surrealdb.com/docs/llms.txt) - the full documentation index, as markdown

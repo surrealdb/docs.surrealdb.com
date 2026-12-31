@@ -1,0 +1,215 @@
+---
+position: 7
+title: Google ADK
+description: "Give agents built with Google's Agent Development Kit (ADK) a long-term memory in SurrealDB, with a memory service that finds past conversation by vector search, and a document search tool."
+---
+
+# Google ADK
+
+The [Agent Development Kit](https://google.github.io/adk-docs/) (ADK) is Google's open-source Python framework for building agents, usually on Gemini models, that run locally or on Vertex AI Agent Engine. An ADK agent keeps the current conversation in a session, and can keep what it learns across conversations in a memory service, which it searches with the `load_memory` and `preload_memory` tools.
+
+This page gives a memory service that stores conversation in SurrealDB and finds it by vector search, and a tool that searches documents stored in SurrealDB. Both work with any ADK agent, wherever it runs.
+
+## Requirements
+
+- Python 3.11 or later
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- A Gemini API key in the `GOOGLE_API_KEY` environment variable, for the agent's model and for the `gemini-embedding-001` embeddings
+
+## Install
+
+```bash
+pip install google-adk surrealdb
+```
+
+## The memory service
+
+An ADK memory service subclasses `BaseMemoryService` and implements `add_session_to_memory()` and `search_memory()`. Save the class below as `surreal_memory_service.py`.
+
+```python title="surreal_memory_service.py"
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import datetime, timezone
+
+from google.adk.events import Event
+from google.adk.memory import BaseMemoryService
+from google.adk.memory.base_memory_service import SearchMemoryResponse
+from google.adk.memory.memory_entry import MemoryEntry
+from google.adk.sessions import Session
+from google.genai import types
+from surrealdb import AsyncSurrealConnection
+
+Embedder = Callable[[list[str]], Awaitable[list[list[float]]]]
+
+
+class SurrealMemoryService(BaseMemoryService):
+    """An ADK memory service that stores conversation events in SurrealDB and finds them by meaning."""
+
+    def __init__(self, db: AsyncSurrealConnection, embed: Embedder, dimension: int, limit: int = 5):
+        self.db = db
+        self.embed = embed
+        self.dimension = dimension
+        self.limit = limit
+
+    async def setup(self) -> None:
+        await self.db.query(f"""
+            DEFINE TABLE IF NOT EXISTS memory;
+            DEFINE INDEX IF NOT EXISTS memory_embedding ON memory FIELDS embedding HNSW DIMENSION {self.dimension} DIST COSINE;
+        """).execute()
+
+    async def add_session_to_memory(self, session: Session) -> None:
+        await self.add_events_to_memory(
+            app_name=session.app_name, user_id=session.user_id, events=session.events, session_id=session.id
+        )
+
+    async def add_events_to_memory(self, *, app_name: str, user_id: str, events: Sequence[Event],
+                                   session_id: str | None = None,
+                                   custom_metadata: Mapping[str, object] | None = None) -> None:
+        found = [
+            (event, event.content, " ".join(part.text for part in event.content.parts if part.text))
+            for event in events
+            if event.content and event.content.parts
+        ]
+        found = [item for item in found if item[2]]
+        if not found:
+            return
+        embeddings = await self.embed([text for _, _, text in found])
+        rows = [
+            {
+                "id": [app_name, user_id, event.id],
+                "data": {
+                    "app_name": app_name,
+                    "user_id": user_id,
+                    "session_id": session_id,
+                    "author": event.author,
+                    "created_at": datetime.fromtimestamp(event.timestamp, tz=timezone.utc),
+                    "text": text,
+                    "content": content.model_dump(mode="json", exclude_none=True),
+                    "embedding": embedding,
+                },
+            }
+            for (event, content, text), embedding in zip(found, embeddings)
+        ]
+        await self.db.query(
+            "FOR $row IN $rows { UPSERT type::record('memory', $row.id) CONTENT $row.data; }", {"rows": rows}
+        ).execute()
+
+    async def search_memory(self, *, app_name: str, user_id: str, query: str) -> SearchMemoryResponse:
+        [embedding] = await self.embed([query])
+        rows = await self.db.query(
+            f"""SELECT meta::id(id)[2] AS id, author, created_at, content, vector::distance::knn() AS distance
+                FROM memory
+                WHERE embedding <|{self.limit},40|> $embedding AND app_name = $app AND user_id = $user
+                ORDER BY distance""",
+            {"embedding": embedding, "app": app_name, "user": user_id},
+        ).first()
+        return SearchMemoryResponse(memories=[
+            MemoryEntry(
+                id=row["id"],
+                author=row["author"],
+                timestamp=row["created_at"].isoformat(),
+                content=types.Content.model_validate(row["content"]),
+            )
+            for row in rows
+        ])
+```
+
+`setup()` defines a `memory` table with an HNSW index on the `embedding` field. The index's `DIMENSION` has to match the embedding model.
+
+- `add_events_to_memory()` embeds the text of each event and upserts it under the record ID `memory:[app_name, user_id, event_id]`. An array record ID keeps each user's events apart and makes adding the same session again overwrite its events instead of copying them. `add_session_to_memory()` passes it every event of a session.
+- `search_memory()` finds the nearest events with the `<|K,EF|>` [KNN operator](/docs/reference/query-language/language-primitives/operators#hnsw), only among the events of the same app and user, and turns each one back into a `MemoryEntry`.
+
+## Give an agent the memory
+
+The program below makes an embedding function from Gemini's `gemini-embedding-001`, at 768 dimensions, and passes the memory service to the `Runner`. The agent's `load_memory` tool searches it when the agent decides that an earlier conversation can help:
+
+```python
+import asyncio
+
+from google import genai
+from google.adk.agents import Agent
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.adk.tools import load_memory
+from google.genai import types
+from surrealdb import AsyncSurreal
+
+from surreal_memory_service import SurrealMemoryService
+
+client = genai.Client()
+
+
+async def embed(texts: list[str]) -> list[list[float]]:
+    result = await client.aio.models.embed_content(
+        model="gemini-embedding-001",
+        contents=texts,
+        config={"output_dimensionality": 768},
+    )
+    return [embedding.values for embedding in result.embeddings]
+
+
+async def main():
+    db = AsyncSurreal("ws://localhost:8000")
+    await db.signin({"username": "root", "password": "secret"})
+    await db.use("adk", "agents")
+
+    memory = SurrealMemoryService(db, embed, dimension=768)
+    await memory.setup()
+
+    agent = Agent(
+        name="support_agent",
+        model="gemini-2.5-flash",
+        instruction="Help customers with their orders. Use load_memory to recall earlier conversations.",
+        tools=[load_memory],
+    )
+    sessions = InMemorySessionService()
+    runner = Runner(agent=agent, app_name="support", session_service=sessions, memory_service=memory)
+
+    async def ask(session_id: str, text: str):
+        message = types.Content(role="user", parts=[types.Part(text=text)])
+        async for event in runner.run_async(user_id="jo", session_id=session_id, new_message=message):
+            if event.is_final_response() and event.content and event.content.parts:
+                print(event.content.parts[0].text)
+
+    first = await sessions.create_session(app_name="support", user_id="jo")
+    await ask(first.id, "My order 4417 arrived damaged.")
+    await memory.add_session_to_memory(await sessions.get_session(app_name="support", user_id="jo", session_id=first.id))
+
+    second = await sessions.create_session(app_name="support", user_id="jo")
+    await ask(second.id, "Which order did I have a problem with?")
+
+
+asyncio.run(main())
+```
+
+The program adds the first session to memory when it ends, so the agent finds it from the second session. To give the agent the most relevant memories at the start of every turn instead of when it asks, use the `preload_memory` tool in place of `load_memory`.
+
+## Search documents with a tool
+
+An ADK tool can be a plain Python function: the agent reads its name, its parameters and its docstring to decide when to call it. The function below searches a `document` table that holds a `text` field and an `embedding` field, with an HNSW index on `embedding`, and returns the text of the three nearest documents. It uses the `db` connection and the `embed()` function from the program above:
+
+```python
+async def search_docs(question: str) -> list[str]:
+    """Search the product documentation for passages that answer the question."""
+    [embedding] = await embed([question])
+    return await db.query(
+        "SELECT VALUE text FROM document WHERE embedding <|3,40|> $embedding",
+        {"embedding": embedding},
+    ).first()
+```
+
+Pass it to the agent with the memory tool, as `tools=[search_docs, load_memory]`. The [embeddings providers](/docs/integrate/integrations/embeddings-providers/gemini) pages show how to store documents with their embeddings.
+
+## Look at the memories
+
+The memories are ordinary SurrealDB records. In the `adk` namespace and `agents` database, the query below lists one user's memories:
+
+```surql notest
+SELECT author, created_at, text
+FROM memory
+WHERE app_name = 'support' AND user_id = 'jo'
+ORDER BY created_at;
+```
+
+## See also
+
+- [Memory in the ADK documentation](https://google.github.io/adk-docs/sessions/memory/)

@@ -49,7 +49,10 @@ export const COUNTERPART_PAGES: CounterpartPair[] = [
 
     { surrealdb: "/reference/cli", "agent-memory": "/agent-memory/reference/cli" },
     { surrealdb: "/operate/instances", "agent-memory": "/agent-memory/operate/cloud" },
-    { surrealdb: "/operate/enterprise", "agent-memory": "/agent-memory/operate/enterprise" },
+    {
+        surrealdb: "/operate/self-hosted/enterprise-edition",
+        "agent-memory": "/agent-memory/operate/enterprise",
+    },
 ];
 
 /**

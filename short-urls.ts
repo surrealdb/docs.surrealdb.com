@@ -115,9 +115,9 @@ const curated: ShortUrl[] = [
     ["cloud", "/docs/operate/instances"],
     ["kubernetes", "/docs/operate/self-hosted/kubernetes"],
     ["k8s", "/docs/operate/self-hosted/kubernetes"],
-    ["backups", "/docs/operate/self-hosted/backups-and-recovery"],
+    ["backups", "/docs/operate/backups-and-upgrades/backups"],
     // The guide for the latest major version. Repoint it at each major release.
-    ["upgrade", "/docs/operate/upgrading/3x-to-4x"],
+    ["upgrade", "/docs/operate/backups-and-upgrades/3x-to-4x"],
     ["migrate", "/docs/integrate/migrating"],
     ["postgres", "/docs/integrate/migrating/from-other-databases/from-postgresql"],
     ["postgresql", "/docs/integrate/migrating/from-other-databases/from-postgresql"],
@@ -128,8 +128,8 @@ const curated: ShortUrl[] = [
     ["env", "/docs/reference/server/environment-variables"],
     ["observability", "/docs/operate/observability"],
     ["metrics", "/docs/operate/observability/metrics"],
-    ["enterprise", "/docs/operate/enterprise"],
-    ["sso", "/docs/operate/enterprise/single-sign-on"],
+    ["enterprise", "/docs/operate/self-hosted/enterprise-edition"],
+    ["sso", "/docs/operate/organisations/enterprises/single-sign-on"],
 ];
 
 /**

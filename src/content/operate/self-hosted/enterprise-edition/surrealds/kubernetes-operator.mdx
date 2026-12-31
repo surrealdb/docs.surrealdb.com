@@ -1,0 +1,565 @@
+---
+position: 2
+title: Kubernetes operator
+description: "Install the SurrealDB operator, create a SurrealDS group from one SurrealDS resource with its object store, TLS, root credentials and licence Secrets, connect to it, change its size, and read its status. Includes the SurrealDS resource reference."
+---
+
+# Deploy SurrealDS with the Kubernetes operator
+
+<Since v="v4.0.0" />
+
+The SurrealDB operator runs [SurrealDS](/docs/operate/self-hosted/enterprise-edition/surrealds) groups on Kubernetes. You describe a group in one `SurrealDS` resource, and the operator creates the nodes, their storage, their configuration and the Services that clients connect to.
+
+When you finish this guide, you will have a three-node SurrealDS group, each node in its own zone, that you can query with the Surreal CLI.
+
+To plan environments, GitOps, a private registry, security settings and telemetry for a production deployment, see [Production deployment](/docs/operate/self-hosted/enterprise-edition/surrealds/production-deployment). To run Agent Memory against a SurrealDS group on Kubernetes, see [Run Agent Memory with the Kubernetes operator](/docs/agent-memory/operate/enterprise/kubernetes-operator).
+
+## How the operator runs a group
+
+<img src="~/assets/img/surrealdb/surrealds/operator-light.webp" darkSrc="~/assets/img/surrealdb/surrealds/operator-dark.webp" alt="The SurrealDS resource and its Secrets go to the SurrealDB operator. In the namespace, the operator creates a client Service, one StatefulSet and volume for each node in its own zone, a headless Service, ConfigMaps and a PodDisruptionBudget. The object store bucket is outside the cluster." />
+
+For a `SurrealDS` resource named `<name>`, the operator creates:
+
+| Resource | Name | Purpose |
+| --- | --- | --- |
+| StatefulSet, one per node | `surrealdb-<name>-shale-<id>` | Runs node `<id>` as pod `surrealdb-<name>-shale-<id>-0`, pinned to one zone. |
+| PersistentVolumeClaim, one per node | `data-surrealdb-<name>-shale-<id>-0` | Holds the node's commit log, mounted at `/var/lib/shale`. |
+| Service | `surrealdb-<name>` | The client endpoint on port 8000. It balances over the ready nodes. |
+| Headless Service | `surrealdb-<name>-shale-headless` | Lets the nodes find each other on ports 7400 (UDP) and 7401 (TCP). It also carries the client port 8000. |
+| ConfigMaps | `surrealdb-<name>-shale-config` and `surrealdb-<name>-shale-config-<id>` | The node configuration. |
+| PodDisruptionBudget | `surrealdb-<name>-shale` | Keeps all nodes but one available during a drain. |
+| HTTPRoute, one per route | `<name>-shale-<index>` | Optional. Publishes the client Service through a Gateway API Gateway. |
+
+Node ids start at 1. Each node is its own StatefulSet with one replica, because each node has a fixed identity and a fixed zone.
+
+## Requirements
+
+- **Kubernetes 1.34 or later**, with `kubectl` and [`helm`](https://helm.sh/docs/intro/install/).
+- **Zone labels on your Kubernetes nodes.** Each node that can run SurrealDS needs a `topology.kubernetes.io/zone` label. By default the operator gives each SurrealDS node a zone that no other SurrealDS node has, so a group of three needs three zones. To choose the zones yourself, see [`spec.shale.zones`](#shale-fields).
+- **A StorageClass with `volumeBindingMode: WaitForFirstConsumer`.** The operator creates each volume before its pod, and a class that binds at once can create the volume in a zone other than the pod's.
+- **An object store bucket** and credentials that can read, write, list and delete in it. See [What a deployment needs](/docs/operate/self-hosted/enterprise-edition/surrealds#what-a-deployment-needs). On Amazon EKS, Azure AKS or Google GKE, also see [AWS, Azure and Google Cloud](/docs/operate/self-hosted/enterprise-edition/surrealds/cloud-providers).
+- **A licence key, or a licence file for nodes without internet access.** See [Licensing](/docs/operate/self-hosted/enterprise-edition/licensing).
+- **`openssl`** to make the TLS certificates, or **[cert-manager](https://cert-manager.io/)** to issue them. See [Take the TLS certificates from cert-manager](#take-the-tls-certificates-from-cert-manager).
+- **The [Surreal CLI](/docs/reference/cli/db)**, to connect when the group is running.
+- **Optional: Gateway API.** Only needed if you publish the group with [`spec.routes`](#publish-the-group-through-a-gateway).
+
+Check the zone labels of your Kubernetes nodes:
+
+```bash
+kubectl get nodes -L topology.kubernetes.io/zone
+```
+
+## Install the operator
+
+Install the chart into its own namespace:
+
+```bash
+helm repo add surrealdb https://helm.surrealdb.com
+helm repo update
+helm install surrealdb-operator surrealdb/surrealdb-operator -n surrealdb-operator-system --create-namespace
+```
+
+The chart installs the `SurrealDS` CustomResourceDefinition (`surrealds.operator.surrealdb.com`), the operator Deployment, its ServiceAccount, and two ClusterRoles: one to manage the resources of a group, and one to read Kubernetes nodes for their zone labels.
+
+Check that the operator is running:
+
+```bash
+kubectl -n surrealdb-operator-system get pods
+```
+
+### Chart values
+
+| Value | Default | Meaning |
+| --- | --- | --- |
+| `watchAllNamespaces` | `true` | Manage `SurrealDS` resources in every namespace. With `false`, the operator manages only its own namespace. |
+| `rustLog` | `info` | The operator's log level. |
+| `resources` | requests `10m` CPU and `64Mi` memory, limits `500m` CPU and `128Mi` memory | The operator container's resources. |
+| `image.repository`, `image.tag` | the published image | The operator image. An empty tag uses the chart's `appVersion`. |
+| `image.pullPolicy` | `IfNotPresent` | The pull policy of the operator image. |
+| `imagePullSecrets`, `nodeSelector`, `tolerations`, `affinity` | empty | Pod settings for the operator itself. |
+
+### Install from your own registry
+
+For a cluster without internet access, copy the chart and the images to a registry that the cluster can reach. You need these images:
+
+| Image | Copy from |
+| --- | --- |
+| The operator | `ghcr.io/surrealdb/surrealdb-operator:<app-version>`. The command `helm show chart surrealdb/surrealdb-operator` shows the chart's `appVersion`. |
+| SurrealDB Enterprise | `docker.io/surrealdb/surrealdb-enterprise:<version>`, the version that you set in `spec.image`. |
+
+On a machine with internet access, download the chart:
+
+```bash
+helm pull surrealdb/surrealdb-operator
+```
+
+Install the chart from the downloaded file, with the operator image from your registry:
+
+```bash
+helm install surrealdb-operator ./surrealdb-operator-<chart-version>.tgz \
+  -n surrealdb-operator-system --create-namespace \
+  --set image.repository=<your-registry>/surrealdb-operator
+```
+
+If your registry needs credentials, create the namespace and an image pull Secret in it first. Then add `--set 'imagePullSecrets[0].name=<your-pull-secret>'` to the command. A registry that can mirror Helm repositories can also mirror `https://helm.surrealdb.com`. In that case, use `helm repo add` with the URL of your mirror.
+
+For each group, set `spec.image` to your copy of the SurrealDB Enterprise image, and set `spec.imagePullSecrets` if your registry needs credentials. The nodes also need a [licence file](/docs/operate/self-hosted/enterprise-edition/licensing#run-offline-with-a-licence-file), because a licence key needs access to the licence service. They also need an object store that they can reach: set `s3.endpoint` for a store in your own network.
+
+### Upgrade the operator
+
+Helm installs a chart's CustomResourceDefinitions on the first install only, and never upgrades them. Apply the new definition before you upgrade the chart:
+
+```bash
+helm repo update
+helm pull surrealdb/surrealdb-operator --untar
+kubectl apply --server-side --force-conflicts -f surrealdb-operator/crds/
+helm upgrade surrealdb-operator surrealdb/surrealdb-operator -n surrealdb-operator-system
+```
+
+The first `helm install` created the CustomResourceDefinition, so Helm owns its fields. The `--force-conflicts` flag lets the server-side apply take those fields over. Without it, the apply stops with a conflict on `.spec.versions` when the new chart changes the definition.
+
+An operator upgrade does not restart running nodes unless it must change their pod template for another reason. Uninstalling the chart leaves the CustomResourceDefinition and your `SurrealDS` resources in place.
+
+## Create a group
+
+The steps below create a group named `surrealds` in the namespace `surrealds`. Change both names as you need.
+
+```bash
+kubectl create namespace surrealds
+```
+
+### 1. Store the object store credentials
+
+For an S3-compatible store, the Secret holds `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The operator passes every key in this Secret to the nodes as an environment variable.
+
+```bash
+kubectl -n surrealds create secret generic surrealds-s3 \
+  --from-literal=AWS_ACCESS_KEY_ID='<access-key-id>' \
+  --from-literal=AWS_SECRET_ACCESS_KEY='<secret-access-key>'
+```
+
+For Azure Blob Storage, store `AZURE_STORAGE_ACCOUNT_KEY` instead. For Google Cloud Storage, store a service account key's JSON as `GOOGLE_SERVICE_ACCOUNT_KEY`. On Amazon EKS, Azure AKS and Google GKE, the nodes can use a workload identity instead of a Secret. See [AWS, Azure and Google Cloud](/docs/operate/self-hosted/enterprise-edition/surrealds/cloud-providers).
+
+### 2. Make the TLS certificates
+
+Nodes authenticate each other with mutual TLS. Each group needs one certificate authority, and one certificate and private key for each node. The certificate of node `<id>` must carry the DNS name `shale-<id>`, and the private key must be in PKCS#8 format.
+
+Save this script as `surrealds-certs.sh`. It works with OpenSSL and with the LibreSSL that macOS includes. It creates the certificate authority once, and creates a certificate only for a node that does not have one yet, so you can run it again to add nodes.
+
+```bash title="surrealds-certs.sh"
+#!/usr/bin/env bash
+# Usage: surrealds-certs.sh <output-directory> <node-count>
+set -euo pipefail
+out="$1"; count="$2"; days=3650
+mkdir -p "$out"
+if [ ! -f "$out/ca.key" ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "$days" \
+    -subj "/CN=surrealds-ca" -keyout "$out/ca.key" -out "$out/ca.crt" 2>/dev/null
+fi
+for i in $(seq 1 "$count"); do
+  [ -f "$out/node-$i.crt" ] && continue
+  printf 'subjectAltName=DNS:shale-%s\nextendedKeyUsage=serverAuth,clientAuth\nbasicConstraints=CA:FALSE\n' "$i" > "$out/node-$i.ext"
+  openssl req -new -newkey rsa:2048 -nodes -sha256 -subj "/CN=shale-$i" \
+    -keyout "$out/node-$i.rsa.key" -out "$out/node-$i.csr" 2>/dev/null
+  openssl pkcs8 -topk8 -nocrypt -in "$out/node-$i.rsa.key" -out "$out/node-$i.key"
+  openssl x509 -req -in "$out/node-$i.csr" -CA "$out/ca.crt" -CAkey "$out/ca.key" -CAcreateserial \
+    -sha256 -days "$days" -extfile "$out/node-$i.ext" -out "$out/node-$i.crt" 2>/dev/null
+  rm -f "$out/node-$i.rsa.key" "$out/node-$i.csr" "$out/node-$i.ext"
+done
+chmod 600 "$out"/*.key
+echo "Wrote ca.crt and node-1 to node-$count certificates in $out"
+```
+
+Run it for three nodes, and store everything except the certificate authority's private key in a Secret:
+
+```bash
+bash surrealds-certs.sh ./surrealds-tls 3
+kubectl -n surrealds create secret generic surrealds-tls --save-config \
+  --from-file=ca.crt=surrealds-tls/ca.crt \
+  --from-file=surrealds-tls/node-1.crt --from-file=surrealds-tls/node-1.key \
+  --from-file=surrealds-tls/node-2.crt --from-file=surrealds-tls/node-2.key \
+  --from-file=surrealds-tls/node-3.crt --from-file=surrealds-tls/node-3.key
+```
+
+`--save-config` lets you update the Secret with `kubectl apply` when you [add nodes](#add-nodes).
+
+Keep `ca.key` outside the cluster in a safe place. You need it to make certificates for nodes that you add later.
+
+Each node trusts its peers by their exact certificates, not only by the certificate authority. A new certificate for an existing node therefore changes that node's identity for its peers. The script uses a ten-year validity for this reason. Do not replace the certificate of an existing node without guidance from SurrealDB support.
+
+To have cert-manager issue and renew the certificates instead of this script, skip this step and see [Take the TLS certificates from cert-manager](#take-the-tls-certificates-from-cert-manager). Choose before you create the group: a group cannot move between the two kinds of TLS Secret later.
+
+### 3. Store the root credentials
+
+The root user is the first user of the database. The Secret keys are `username` and `password` by default.
+
+```bash
+kubectl -n surrealds create secret generic surrealds-root \
+  --from-literal=username=root \
+  --from-literal=password='<a-strong-password>'
+```
+
+### 4. Store the licence
+
+Each node checks a licence key online, so the nodes need outbound HTTPS to `api.keygen.sh`. Store the key in a Secret:
+
+```bash
+kubectl -n surrealds create secret generic surrealdb-license --from-literal=key='<your-licence-key>'
+```
+
+For nodes without internet access, use a licence file instead. [Run offline with a licence file](/docs/operate/self-hosted/enterprise-edition/licensing#configure-a-node) shows its Secret, and the `spec.licenseFile` field that replaces both licence variables in the next step.
+
+### 5. Create the `SurrealDS` resource
+
+Save this as `surrealds.yaml`. Replace the bucket, prefix, region, endpoint and storage class with your own values.
+
+```yaml title="surrealds.yaml"
+apiVersion: operator.surrealdb.com/v1alpha1
+kind: SurrealDS
+metadata:
+  name: surrealds
+  namespace: surrealds
+spec:
+  image: surrealdb/surrealdb-enterprise:v4.1.0
+  replicas: 3
+  rootCredentials:
+    secretRef:
+      name: surrealds-root
+  env:
+    - name: SURREAL_LICENSE_KEY
+      valueFrom:
+        secretKeyRef:
+          name: surrealdb-license
+          key: key
+    - name: SURREAL_LICENSE_STATE_PATH
+      value: /var/lib/shale/license-state.json
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi
+  shale:
+    volumeClaimTemplate:
+      storageClassName: <your-storage-class>
+      resources:
+        requests:
+          storage: 50Gi
+    tlsSecretRef:
+      name: surrealds-tls
+    s3:
+      bucket: <your-bucket>
+      prefix: surrealds
+      region: <your-region>
+      # Leave out `endpoint` for Amazon S3. Set it for any other S3-compatible store.
+      # endpoint: https://<your-s3-endpoint>
+      credentialsSecretRef:
+        name: surrealds-s3
+```
+
+Apply it:
+
+```bash
+kubectl apply -f surrealds.yaml
+```
+
+> [!WARNING]
+> Use a prefix that no other group uses. A prefix holds one database. Two groups that write to the same bucket and prefix damage each other's data.
+
+Set a memory limit. Each node sizes its caches from the container's memory limit, and without a limit it uses the allocatable memory of the Kubernetes node that it runs on.
+
+Also set a CPU limit, in whole cores, no higher than the per-node core limit of your licence. The licence counts a node's cores from its CPU limit. A node without a CPU limit counts every core of the Kubernetes node that it runs on, and it refuses to start if that number is over the per-node limit. See [How a node counts its cores](/docs/operate/self-hosted/enterprise-edition/licensing#how-a-node-counts-its-cores).
+
+### 6. Wait for the group
+
+```bash
+kubectl -n surrealds get surrealds surrealds -w
+```
+
+The `Ready` column becomes `True` when every node serves. A new group can take a few minutes. Node 1 creates the database, and the other nodes join it.
+
+Show each node's zone and readiness:
+
+```bash
+kubectl -n surrealds get surrealds surrealds -o jsonpath='{range .status.nodes[*]}{.id}{"\t"}{.zone}{"\t"}{.statefulSet}{"\t"}{.ready}{"\n"}{end}'
+```
+
+## Connect to the group
+
+Clients connect to the Service `surrealdb-<name>` on port 8000. From your machine, forward the port:
+
+```bash
+kubectl -n surrealds port-forward svc/surrealdb-surrealds 8000:8000
+```
+
+Then connect with the root credentials:
+
+```bash
+surreal db sql -e ws://127.0.0.1:8000 -u root -p '<a-strong-password>'
+```
+
+Applications in the cluster connect to `ws://surrealdb-surrealds.surrealds.svc.cluster.local:8000`.
+
+### Publish the group through a Gateway
+
+To publish the client Service outside the cluster, add one or more routes. Each route becomes an HTTPRoute that sends traffic to the Service on port 8000. The cluster needs the [Gateway API](https://gateway-api.sigs.k8s.io/) and a Gateway.
+
+```yaml
+spec:
+  routes:
+    - gatewayRef:
+        name: <your-gateway>
+        namespace: <gateway-namespace>
+      hostnames:
+        - surrealds.example.com
+```
+
+Each route takes either `hostnames` or `matches`, not both. If the Gateway API is not installed, a resource with routes reports `HTTPRouteReady=False` with the reason `GatewayAPINotInstalled`, and it does not become ready.
+
+## Operate the group
+
+### Change the configuration
+
+The operator applies a change to one node at a time, in node order, and continues to the next node only after the previous node is ready again. Changes that restart nodes this way include the image, `spec.env`, probes, `extraAnnotations`, and the contents of the TLS, object store credentials, root credentials and licence file Secrets. While nodes wait for their turn, the `StatefulSetReady` condition reports `RollingConfig`.
+
+These fields cannot change after the group exists: `spec.shale.s3` except `credentialsSecretRef`, `spec.shale.scope`, `spec.shale.tlsSecretRef`, `spec.shale.nodeTlsSecrets.nameTemplate`, the choice between those two, and the zone of each node. A change to one of them sets `SpecValid=False`.
+
+### Add nodes
+
+1. Make certificates for the new nodes. Run the certificate script again with the new node count. It keeps the existing certificates.
+2. Add the new certificates to the TLS Secret, and keep the existing keys. The nodes restart one at a time to read the new Secret.
+3. Raise `spec.replicas`.
+
+```bash
+bash surrealds-certs.sh ./surrealds-tls 5
+kubectl -n surrealds create secret generic surrealds-tls \
+  --from-file=ca.crt=surrealds-tls/ca.crt \
+  $(for i in 1 2 3 4 5; do printf -- '--from-file=surrealds-tls/node-%s.crt --from-file=surrealds-tls/node-%s.key ' "$i" "$i"; done) \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n surrealds patch surrealds surrealds --type merge -p '{"spec":{"replicas":5}}'
+```
+
+Each new node needs a zone. Without `spec.shale.zones`, each new node needs a zone that no other SurrealDS node in the group has. To put more nodes than you have zones into a group, list a zone for every node in `spec.shale.zones`. A zone can repeat in that list.
+
+### Remove nodes
+
+Lower `spec.replicas`. The operator removes the nodes with the highest ids. Their volumes stay, so delete the PersistentVolumeClaims yourself when you no longer need them. A group that has had more than one node cannot go to one node.
+
+### Pause and resume
+
+Set `spec.replicas` to `0` to stop every node. The volumes and the object store keep the data. Set it back to the previous value to start the group again.
+
+### Grow the commit log volumes
+
+Raise `spec.shale.volumeClaimTemplate.resources.requests.storage`. The StorageClass must allow volume expansion. The operator refuses to shrink a volume.
+
+A node keeps up to `SURREALDS_LOG_DISK_BYTES` of its log on its volume, and drops segments that the object store already holds once it has more. The node's default is 4 GiB, whatever the size of the volume. To give the log more room on a larger volume, set `SURREALDS_LOG_DISK_BYTES` in `spec.env`. A node reads the budget when its pod starts, so a change restarts the nodes one at a time.
+
+### Delete the group
+
+```bash
+kubectl -n surrealds delete surrealds surrealds
+```
+
+This deletes every resource the operator created for the group. By default it also deletes the PersistentVolumeClaims that the operator created. Set `spec.deletionPolicy: Retain` before the delete to keep every claim, or `Delete` to delete every claim of the group, including one that existed before the group. The operator never deletes data in the object store. To remove the database completely, delete the bucket prefix yourself.
+
+## Take the TLS certificates from cert-manager
+
+From chart 0.16.0 (operator 0.2.0), `spec.shale.nodeTlsSecrets` takes the Secrets that cert-manager writes, one for each node, in place of the single TLS Secret from step 2. Set it instead of `spec.shale.tlsSecretRef` when you create the group. A group cannot move between the two later.
+
+Create one cert-manager `Certificate` for each node id. The certificate of node `<id>` carries the DNS name `shale-<id>`, because a node checks its peer by that name, and its private key is in PKCS#8 format:
+
+```yaml title="surrealds-certificates.yaml"
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: surrealds-shale-1
+  namespace: surrealds
+spec:
+  secretName: surrealds-shale-1-tls
+  commonName: shale-1
+  dnsNames: [shale-1]
+  usages: [server auth, client auth]
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8}
+  duration: 8760h
+  renewBefore: 720h
+  issuerRef: {kind: Issuer, name: surrealds-ca}
+# Repeat for shale-2, shale-3 and every other node id.
+```
+
+Then name the Secrets in the `SurrealDS` resource, with `{id}` in place of the node id:
+
+```yaml
+spec:
+  shale:
+    nodeTlsSecrets:
+      nameTemplate: surrealds-shale-{id}-tls
+      peerIdentity: Name
+```
+
+Every Secret must hold `tls.crt`, `tls.key` and `ca.crt`. Without `caSecretRef`, every node's `ca.crt` must be the same, because a node trusts only the CA that it mounts. A missing key sets `SpecValid=False` with the reason `TLSSecretIncomplete`, and different CAs set it with `TLSCAMismatch`.
+
+To move to a new CA, set `caSecretRef` to a Secret that holds both CAs (trust-manager can write one), let the group restart, issue the certificates again from the new CA, and then remove the old CA from the bundle. `caSecretRef` can change on a running group.
+
+### What a renewal restarts
+
+`peerIdentity` decides how a node recognises its peers, and so what a renewed certificate restarts:
+
+| `peerIdentity` | A node accepts a peer's certificate when | A renewed certificate restarts |
+| --- | --- | --- |
+| `Certificate` (default) | it is the exact certificate that the node mounted for that peer | every node, one at a time |
+| `Name` | the CA verifies it and it carries the peer's name `shale-<id>` | only the node whose certificate changed |
+
+A change to the CA, or to `peerIdentity` itself, still restarts every node one at a time.
+
+`Name` has two requirements:
+
+- **SurrealDB Enterprise 4.1.1 or later** in `spec.image`. An earlier image ignores the setting and keeps checking exact certificates, so a renewal that restarts one node leaves its peers unable to accept it until they restart too.
+- **A CA for this group only.** Under `Name`, any certificate that the CA issues for `shale-<id>` is node `<id>`. A CA shared with another group lets a node of one group connect as a node of the other. Use one cert-manager `Issuer` and CA for each group.
+
+## Status and troubleshooting
+
+The resource reports these conditions. `Ready` is `True` when every condition in the table is `True`, with two exceptions: `StorageResizeComplete` does not count, and `MembersJoined` holds `Ready` back only when it is `False`.
+
+| Condition | Reports |
+| --- | --- |
+| `SpecValid` | The spec is valid and the Secrets it names are complete. |
+| `ZonesResolved` | Each node has a zone. `InsufficientZones` means there are fewer zones than nodes. |
+| `ConfigMapReady`, `HeadlessServiceReady`, `ServiceReady` | The configuration and the Services exist. |
+| `StatefulSetReady` | The nodes are running. `RollingConfig` means a change is being applied one node at a time. |
+| `MembersJoined` | Every node has joined the group. `Forming` means that the group has not formed yet. `NodeUnanswered` (status `Unknown`) means that the operator could not ask a node, for example because a network policy blocks it. |
+| `StorageReady` | The volumes are bound. |
+| `HTTPRouteReady` | The routes exist, or none are configured. |
+| `MigrationComplete` | Only with `spec.migrateFrom`: the copy of the source data has finished. |
+| `StorageResizeComplete` | A volume expansion has finished. |
+
+```bash
+kubectl -n surrealds describe surrealds surrealds
+kubectl -n surrealds logs surrealdb-surrealds-shale-1-0
+```
+
+Common causes of a group that does not become ready:
+
+- **`SpecValid=False`.** A Secret is missing or incomplete. For example, the TLS Secret has no certificate for one of the nodes. The operator checks again every minute, and at once when a named Secret changes.
+- **`ZonesResolved=False` with `InsufficientZones`.** There are fewer zone-labelled Kubernetes nodes than SurrealDS nodes. Label more nodes, or set `spec.shale.zones`.
+- **A pod stays `Pending`.** No Kubernetes node in its zone has capacity, or its volume was created in another zone. Check the StorageClass binding mode.
+- **A node does not start.** Read its log. A licence problem stops the process with a message that names the cause. See [Licensing](/docs/operate/self-hosted/enterprise-edition/licensing#what-happens-to-a-node).
+
+The readiness probe fails while a node starts, and that is expected. Before the node opens its client port, the probe fails with `connection refused`. While the node joins the group, `/health` answers with an HTTP error. The startup probe allows two minutes for this before the liveness probe starts. Each node also starts with `SURREAL_STARTUP_OPERATION_TIMEOUT=1200s`, so that SurrealDB waits for a long recovery.
+
+## `SurrealDS` reference
+
+The resource is `SurrealDS` in the API group `operator.surrealdb.com/v1alpha1`. Its short name is `sds`.
+
+### Spec fields
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `image` | Required | A SurrealDB Enterprise image, 4.0.0 or later. |
+| `replicas` | `3` | The number of nodes. `0` pauses the group. |
+| `imagePullPolicy`, `imagePullSecrets` | - | Passed to the pods. |
+| `serviceAccountName` | - | The pods' ServiceAccount. If not set, the operator creates `surrealdb-sa`. With `createServiceAccount` left at `true`, the operator also manages a ServiceAccount that you name here and applies `serviceAccountAnnotations` to it. |
+| `createServiceAccount` | `true` | Set `false` to use the ServiceAccount in `serviceAccountName` as it is, for example one that Terraform created. The operator then does not create or change it, `serviceAccountAnnotations` is not allowed, and a missing account sets `SpecValid=False` (`ServiceAccountMissing`). Chart 0.16.0 and later. |
+| `serviceAccountAnnotations` | - | Annotations for the ServiceAccount, for example for workload identity. |
+| `licenseFile.secretRef.name` | - | A Secret that holds a [licence file](/docs/operate/self-hosted/enterprise-edition/licensing#run-offline-with-a-licence-file), for nodes without internet access. Needs an image of 4.0.1 or later. The operator mounts the file read-only and sets `SURREAL_LICENSE_FILE`. |
+| `licenseFile.key` | `license.lic` | The key of the licence file in that Secret. |
+| `migrateFrom` | - | Fills a new group from another SurrealDB instance, or from an export of one in object storage. It can only be set when you create the resource, and it cannot change. |
+| `resources` | - | The node container's resources. Set a memory limit, and a CPU limit no higher than the per-node core limit of your licence. |
+| `scheduling` | - | `nodeSelector`, `tolerations`, `affinity` and `topologySpreadConstraints` for the pods. Do not use the `topology.kubernetes.io/zone` key here: the operator sets it. |
+| `env` | - | Extra environment variables, as Kubernetes `EnvVar` entries, so `valueFrom` works. Variables that the operator sets itself are refused. |
+| `extraLabels`, `extraPodLabels`, `extraAnnotations` | - | Labels and annotations for the created resources, for the pods, or for both. |
+| `podAnnotations` | - | Annotations for the node pods only. Keys under `operator.surrealdb.com/` are refused. Chart 0.16.0 and later. |
+| `priorityClassName` | - | The priority class of the node pods. A class that does not exist sets `SpecValid=False` (`PriorityClassMissing`). Chart 0.16.0 and later. |
+| `terminationGracePeriodSeconds` | `15` | The seconds a node pod has to stop before it is killed. Chart 0.16.0 and later. |
+| `podSecurity` | `profile: Standard` | The node pods' security settings: `profile` (`Standard` or `Restricted`), and `podSecurityContext`, `securityContext` and `automountServiceAccountToken` to replace what the profile sets. `Restricted` adds a read-only root file system and does not mount a service account token. Chart 0.16.0 and later. |
+| `extraVolumes`, `extraVolumeMounts`, `extraContainers`, `extraInitContainers` | - | Volumes, mounts, sidecars and init containers added to every node pod. Names and paths that the operator uses are refused. Chart 0.16.0 and later. |
+| `telemetry.otlp` | - | An OpenTelemetry collector that every node sends traces, metrics and log records to over OTLP/gRPC: `endpoint`, and optional `headersSecretRef` (`name`, `key`), `traces`, `metrics` and `resourceAttributes`. Chart 0.16.0 and later. |
+| `caBundle` | - | The CA certificates that the nodes trust for outbound TLS, such as to the object store or the collector, from `configMapRef` or `secretRef` (`name`, `key`). It replaces the CA certificates in the image, so include the public roots if a node also connects to a public endpoint. Peer TLS between nodes does not use it. Chart 0.16.0 and later. |
+| `service` | - | The client Service: `type` (`ClusterIP`, `NodePort` or `LoadBalancer`) and `annotations`, for example for an internal load balancer. If not set, it is a `ClusterIP` Service. Chart 0.16.0 and later. |
+| `deletionPolicy` | - | What deleting the `SurrealDS` does to the node volumes' PersistentVolumeClaims: `Retain` keeps every claim, `Delete` deletes every claim of the group. If not set, the claims that the operator created are deleted. Chart 0.16.0 and later. |
+| `rootCredentials.secretRef.name` | - | The Secret with the root user. |
+| `rootCredentials.usernameKey`, `rootCredentials.passwordKey` | `username`, `password` | The keys in that Secret. |
+| `importScript` | - | SurrealQL that each node runs at every start. A change restarts the nodes. |
+| `routes` | - | HTTPRoutes for the client Service. Each has `gatewayRef` (`name`, `namespace`, `sectionName`) and either `hostnames` or `matches`, and optional `timeouts` (`request`, `backendRequest`). |
+| `startupProbe`, `readinessProbe`, `livenessProbe` | See below | Replace the default probes. |
+| `shale` | Required | The SurrealDS settings below. |
+
+### `shale` fields
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `s3.kind` | `s3` | `s3`, `azure` or `gcs`. `gcs` is available from SurrealDB 4.1. |
+| `s3.bucket` | Required | The S3 or Google Cloud Storage bucket, or the Azure container. |
+| `s3.prefix` | Required | The key prefix that holds this group's database. |
+| `s3.endpoint` | - | The store's URL. Leave it out for Amazon S3. It is not allowed with `gcs`. |
+| `s3.region` | - | The S3 region. It is not allowed with `gcs`. |
+| `s3.account` | - | The Azure storage account. If not set, the node reads `AZURE_STORAGE_ACCOUNT_NAME`. It is not allowed with `gcs`. |
+| `s3.credentialsSecretRef.name` | - | A Secret whose keys become environment variables of the nodes. |
+| `tlsSecretRef.name` | - | The TLS Secret: `ca.crt`, and `node-<id>.crt` and `node-<id>.key` for every node. Set this or `nodeTlsSecrets`. |
+| `nodeTlsSecrets.nameTemplate` | - | The name of each node's TLS Secret, with `{id}` in place of the node id, for example `db-shale-{id}-tls`. Set this or `tlsSecretRef`. See [Take the TLS certificates from cert-manager](#take-the-tls-certificates-from-cert-manager). Chart 0.16.0 and later. |
+| `nodeTlsSecrets.caSecretRef` | - | A Secret (`name`, and `key` with the default `ca.crt`) whose CA certificates every node trusts in place of its own `ca.crt`. |
+| `nodeTlsSecrets.peerIdentity` | `Certificate` | `Certificate` or `Name`. See [What a renewal restarts](#what-a-renewal-restarts). |
+| `volumeClaimTemplate` | Required | `storageClassName` and `resources.requests.storage` for each node's commit log volume. |
+| `zones` | - | The zone of each node, in node order: the first entry is node 1. A zone can repeat. If not set, the operator reads zones from the Kubernetes nodes. |
+| `scope` | `1` | The scope number. Keep the default. |
+| `versioned` | `false` | Keep a window of old versions, so that `SELECT ... VERSION` works. It can change on a running group, and a node that turns it on answers only versions from about its restart onward. |
+| `upgradeStrategy` | `Rolling` | How a change of `spec.image` reaches a running group. `Rolling` and `Auto` change one node at a time. `Recreate` stops every node together, and starts them all on the new image. |
+| `progressDeadlineSeconds` | `600` | How long the operator waits for a changed node to become ready before it stops waiting for that node and continues with the next one. `StatefulSetReady` then reports the node as stalled. Set it longer than your nodes take to stop, start and recover. |
+
+### Default probes
+
+| Probe | Check | Timing |
+| --- | --- | --- |
+| Startup | `GET /live` on port 7401 | Every 2 seconds, 60 failures allowed. |
+| Readiness | `GET /health` on port 8000 | Every 2 seconds, timeout 1 second, 1 failure. |
+| Liveness | TCP connection to port 8000 | Every 5 seconds, timeout 2 seconds, 4 failures. |
+
+### Azure Blob Storage
+
+Set `s3.kind: azure`, set `s3.bucket` to the container and `s3.account` to the storage account. For AKS workload identity, do not set `credentialsSecretRef`. Instead, name a ServiceAccount for the group, label the pods and annotate the ServiceAccount:
+
+```yaml
+spec:
+  serviceAccountName: surrealds
+  extraPodLabels:
+    azure.workload.identity/use: "true"
+  serviceAccountAnnotations:
+    azure.workload.identity/client-id: <managed-identity-client-id>
+  shale:
+    s3:
+      kind: azure
+      bucket: <container>
+      prefix: surrealds
+      account: <storage-account>
+```
+
+[Azure AKS](/docs/operate/self-hosted/enterprise-edition/surrealds/cloud-providers#azure-aks) gives the full setup, with the managed identity and its access to the container.
+
+### Google Cloud Storage
+
+<Since v="v4.1.0" />
+
+Set `s3.kind: gcs` and `s3.bucket` to the bucket. The `region`, `account` and `endpoint` fields are refused with `gcs`. A group cannot change its object store kind after it is created, so it cannot move to or from `gcs`.
+
+With a service account key, store the key's JSON in a Secret as `GOOGLE_SERVICE_ACCOUNT_KEY` and name the Secret in `credentialsSecretRef`. For GKE workload identity, do not set `credentialsSecretRef`. Instead, give the ServiceAccount the `iam.gke.io/gcp-service-account` annotation with the Google service account that holds the bucket's role:
+
+```yaml
+spec:
+  serviceAccountName: surrealds
+  serviceAccountAnnotations:
+    iam.gke.io/gcp-service-account: <name>@<project>.iam.gserviceaccount.com
+  shale:
+    s3:
+      kind: gcs
+      bucket: <bucket>
+      prefix: surrealds
+```
+
+The annotation gives no access by itself. Grant the member `serviceAccount:<project>.svc.id.goog[<namespace>/<service account>]` the role `roles/iam.workloadIdentityUser` on the Google service account, or grant the bucket's role to the Kubernetes ServiceAccount's own principal and set no annotation. Without a binding, the nodes cannot read the bucket. With no Secret, the nodes take their credentials from the GKE metadata server.
+
+[Google GKE](/docs/operate/self-hosted/enterprise-edition/surrealds/cloud-providers#google-gke) gives the full setup, with Workload Identity Federation and the bucket's role.
+
+### One-node groups
+
+A resource with `replicas: 1` runs one node with no peers. It still needs the TLS Secret, with `ca.crt`, `node-1.crt` and `node-1.key`. There is one copy of the data, on the node's volume, until the node uploads it to the object store. A restart or a drain stops the database until the node is back. You can raise `replicas` later.

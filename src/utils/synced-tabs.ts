@@ -9,13 +9,38 @@ const STORAGE_PREFIX = "surreal-synced-tabs__";
 /** The tab group key that every major version tab group and the header menu share. */
 export const MAJOR_VERSION_KEY = "surrealdb-version";
 
+/**
+ * Keys whose choice follows the reader to every later page and visit, because it
+ * says something about the reader: how they deploy, or what they write code in.
+ * A group with any other key switches with the groups of that key on its own
+ * page only. A page that compares the choices, such as one setting two languages
+ * side by side, uses no key from this list.
+ */
+const REMEMBERED_KEYS: ReadonlySet<string> = new Set([
+    "deployment",
+    "language",
+    "node-package-manager",
+    "operating-system",
+    "python-sync-async",
+    "shell",
+    "sql-dialect",
+    MAJOR_VERSION_KEY,
+]);
+
+/** Where a selection is held: a key that is not remembered belongs to one page. */
+function scoped(key: string): string {
+    return REMEMBERED_KEYS.has(key) ? key : `${window.location.pathname}|${key}`;
+}
+
 type Listener = () => void;
 
 const selected = new Map<string, string>();
 const listeners = new Map<string, Set<Listener>>();
 
 function read(key: string): string | null {
-    if (selected.has(key)) return selected.get(key) ?? null;
+    const slot = scoped(key);
+    if (selected.has(slot)) return selected.get(slot) ?? null;
+    if (!REMEMBERED_KEYS.has(key)) return null;
 
     try {
         return localStorage.getItem(STORAGE_PREFIX + key);
@@ -35,17 +60,20 @@ function notify(key: string) {
 export const SYNCED_TAB_SELECT_EVENT = "docs:synced-tab-select";
 
 /**
- * Selects `label` in every tab group that shares `key`, on this page and on
- * every later page, and in other browser tabs through the `storage` event.
+ * Selects `label` in every tab group that shares `key` on this page. A remembered
+ * key keeps it on every later page too, and passes it to other browser tabs
+ * through the `storage` event.
  */
 export function selectSyncedTab(key: string, label: string) {
-    selected.set(key, label);
+    selected.set(scoped(key), label);
     window.dispatchEvent(new CustomEvent(SYNCED_TAB_SELECT_EVENT, { detail: key }));
 
-    try {
-        localStorage.setItem(STORAGE_PREFIX + key, label);
-    } catch {
-        // Storage can be blocked; the choice still applies to this page.
+    if (REMEMBERED_KEYS.has(key)) {
+        try {
+            localStorage.setItem(STORAGE_PREFIX + key, label);
+        } catch {
+            // Storage can be blocked; the choice still applies to this page.
+        }
     }
 
     notify(key);

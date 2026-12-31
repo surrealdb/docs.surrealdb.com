@@ -1,0 +1,101 @@
+---
+position: 4
+title: Connect to an Earth instance
+description: "Connect to a SurrealDB Earth instance with Studio, an SDK, the CLI or HTTP, connect PostgreSQL and MySQL clients, limit the addresses that can connect, and handle busy responses."
+---
+
+# Connect to an Earth instance
+
+You connect to an Earth instance in the same way as to any other instance: with [SurrealDB Studio](/docs/operate/access-and-scaling/connect/via-studio), [an SDK](/docs/operate/access-and-scaling/connect/via-sdk), [the CLI](/docs/operate/access-and-scaling/connect/via-cli) or [HTTP](/docs/operate/access-and-scaling/connect/via-http). Use the public endpoint that the instance's dashboard in Studio shows, in the form `wss://<instance-id>.surrealdb.earth/rpc`. `surreal cloud instance endpoint` prints the same endpoint in a terminal. The dashboard also shows the instance's cell limit and its PostgreSQL endpoint, and its **Usage** section shows the requests, active hours and storage the instance has used in the current billing period, each with a projection to the end of the month.
+
+![The dashboard of an Earth instance named elegant-comet in SurrealDB Studio, running SurrealDB 4.0.0 on Earth in the European Union. The Instance section has three tiles: the region, Earth, served from Cloudflare's network; cells, up to 10, added as load grows; and the version, v4.0.0. Below them are the public endpoint, wss://06gq7rerilpj12gv0o92kbshsk.surrealdb.earth/rpc, and the PostgreSQL endpoint, each with a copy button.](~/assets/img/surrealdb/manage/earth-dashboard.webp)
+
+A session that does not select a namespace and a database uses the namespace `main` and the database `main`.
+
+A user defined on a database, which is the usual choice for an application, signs in with the namespace and database it is defined on. Each SDK has its own way to pass them. In the JavaScript SDK, for example, they go in the `authentication` option of `connect()`, which also signs in again after a dropped connection:
+
+```ts
+import { Surreal } from "surrealdb";
+
+const db = new Surreal();
+
+await db.connect("wss://<instance-id>.surrealdb.earth/rpc", {
+    namespace: "main",
+    database: "main",
+    authentication: {
+        namespace: "main",
+        database: "main",
+        username: "app_user",
+        password: "<password>",
+    },
+});
+```
+
+A sign-in that sends only a username and password is read as a root user, so it is refused for a user that is defined on a database or a namespace. See [Providing credentials on connect](/docs/reference/javascript/concepts/authentication#providing-credentials-on-connect) for the other user levels.
+
+Use a WebSocket connection when a client sends many queries. A long series of HTTP requests is slower than the same queries on one open WebSocket, and [costs more request units](/docs/operate/instances/earth/plans-and-usage#what-is-measured).
+
+A Cloudflare Worker that connects to Earth opens its connection inside each request, because a Worker cannot use a connection that another request opened. To run a transaction without a WebSocket connection, send its queries as one request. See [Connecting from serverless and edge](/docs/learn/querying/concepts-and-guides/connecting-from-serverless-and-edge#cloudflare-workers).
+
+A Worker can connect to the `wss://` endpoint, which opens a WebSocket connection in each request, or to the `https://` endpoint, where each request costs more request units than a WebSocket message. A Worker that sends many queries can instead send them through a Durable Object that holds one open WebSocket connection to Earth. Cloudflare then bills each request to the Durable Object, so compare both bills for the workload before changing the design.
+
+## Connect with PostgreSQL or MySQL clients
+
+PostgreSQL and MySQL clients connect to an Earth instance over TCP. TLS is required, and a connection without TLS is closed.
+
+A client names the instance in one of two ways: in the TLS server name (SNI), or in the user name as `<user>@<instance-id>`.
+
+| Client | Host | Port | User name |
+| --- | --- | --- | --- |
+| PostgreSQL client that sends SNI | `<instance-id>.sql.surrealdb.earth` | `5432` | `<user>` |
+| PostgreSQL client that does not send SNI | `sql.surrealdb.earth` | `5432` | `<user>@<instance-id>` |
+| MySQL client | `sql.surrealdb.earth` | `3306` | `<user>@<instance-id>` |
+
+MySQL clients, such as the `mysql` CLI and other clients built on libmysqlclient, do not send SNI, so a MySQL user name always includes `@<instance-id>`.
+
+When a client does not send SNI and the user name has no `@<instance-id>`, Earth closes the connection without an error message. `psql` then reports `server closed the connection unexpectedly`. Add `@<instance-id>` to the user name, or connect to `<instance-id>.sql.surrealdb.earth` with a client that sends SNI.
+
+Sign in with a user defined `ON DATABASE`. Users defined `ON ROOT` or `ON NAMESPACE` cannot run queries over PostgreSQL or MySQL, so [define a database user](/docs/reference/query-language/statements/define/user) first:
+
+```surql title="Define a database user"
+/**[test]
+
+[[test.results]]
+error = false
+
+*/
+DEFINE USER app ON DATABASE PASSWORD 'change-me' ROLES EDITOR;
+```
+
+Name the namespace and database as `<namespace>/<database>`, with a slash:
+
+```bash title="Connect with psql"
+psql "host=<instance-id>.sql.surrealdb.earth port=5432 user=app dbname=main/main sslmode=require"
+```
+
+```bash title="Connect with psql, without SNI"
+psql "host=sql.surrealdb.earth port=5432 user=app@<instance-id> dbname=main/main sslmode=require"
+```
+
+```bash title="Connect with the mysql CLI"
+mysql -h sql.surrealdb.earth -P 3306 -u 'app@<instance-id>' -p --ssl-mode=REQUIRED main/main
+```
+
+## Limit the addresses that can connect
+
+A network policy lists the client addresses that can connect to an Earth instance, as IP addresses and CIDR blocks such as `203.0.113.0/24`. Set it on the deploy page, or later in the **Network policy** subsection of the instance's **Capabilities** settings.
+
+- **Allowed:** when the list has entries, only those addresses can connect. When it is empty, every address can connect.
+- **Denied:** these addresses cannot connect, even when they are also in the allowed list.
+
+A policy holds at most 256 entries. An address that the policy refuses gets HTTP status `403`.
+
+The policy applies to HTTP and WebSocket connections. It does not apply to PostgreSQL and MySQL clients yet.
+
+## Handle busy responses
+
+When an instance is adding compute, Earth can answer a new request with HTTP status `503`. The request did not start, so it is safe to send again. Retry it after a short delay, and increase the delay for each retry.
+
+A request that needs more memory than a cell can give it is stopped before it commits, and answered with HTTP status `507`, or with an error over a WebSocket connection. Nothing of it is written. Send it again, and split the work into smaller requests if it fails again.
+
+Earth does not refuse work that belongs to a transaction it has already accepted. A transaction that has started continues to its commit or rollback.

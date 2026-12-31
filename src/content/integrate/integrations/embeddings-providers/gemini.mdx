@@ -1,0 +1,174 @@
+---
+position: 4
+title: Gemini
+description: "Generate embeddings with the Gemini API's gemini-embedding-001 model and store them in SurrealDB for vector search, in Python and JavaScript."
+---
+
+# Gemini
+
+The [Gemini API](https://ai.google.dev/gemini-api/docs/embeddings) from Google provides the `gemini-embedding-001` embedding model. It returns vectors of 3072 dimensions by default, and shorter vectors when a request sets the output dimensionality. This page stores those vectors in SurrealDB and searches them by similarity.
+
+## Requirements
+
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- A [Gemini API key](https://aistudio.google.com/apikey), set in the `GEMINI_API_KEY` environment variable
+
+## Store and search embeddings
+
+The program embeds three sentences, stores each one with its embedding in a `document` table with an HNSW index of 768 dimensions, then embeds a question and prints the two stored sentences nearest to it, with their cosine distance.
+
+<Tabs syncKey="language">
+
+<TabItem label="Python">
+
+Install the packages:
+
+```bash
+pip install google-genai surrealdb
+```
+
+```python
+from google import genai
+from google.genai import types
+from surrealdb import Surreal
+
+DIMENSION = 768
+
+client = genai.Client()
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    response = client.models.embed_content(
+        model="gemini-embedding-001",
+        contents=texts,
+        config=types.EmbedContentConfig(output_dimensionality=DIMENSION),
+    )
+    return [embedding.values for embedding in response.embeddings]
+
+
+texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+]
+
+with Surreal("ws://localhost:8000") as db:
+    db.signin({"username": "root", "password": "secret"})
+    db.use("main", "main")
+    db.query(f"""
+        DEFINE TABLE document;
+        DEFINE FIELD text ON document TYPE string;
+        DEFINE FIELD embedding ON document TYPE array<float>;
+        DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION {DIMENSION} DIST COSINE;
+    """).execute()
+
+    docs = [{"text": text, "embedding": embedding} for text, embedding in zip(texts, embed(texts))]
+    db.query("INSERT INTO document $docs", {"docs": docs}).execute()
+
+    results = db.query(
+        """
+        SELECT text, vector::distance::knn() AS distance
+        FROM document
+        WHERE embedding <|2,40|> $query
+        ORDER BY distance;
+        """,
+        {"query": embed(["A city in Alberta"])[0]},
+    ).first()
+    for row in results:
+        print(f"{row['distance']:.3f}  {row['text']}")
+```
+
+### With LangChain
+
+The `langchain-google-genai` package provides `GoogleGenerativeAIEmbeddings`, which reads the key from `GOOGLE_API_KEY`. Pass it to `SurrealDBVectorStore` as shown on the [LangChain](/docs/integrate/integrations/ai-frameworks/langchain) page:
+
+```python
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+vector_store = SurrealDBVectorStore(
+    GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001"),
+    conn,
+)
+```
+
+</TabItem>
+<TabItem label="JavaScript">
+
+Install the packages:
+
+```bash
+npm install @google/genai surrealdb
+```
+
+Save the program as `index.mjs` and run it with `node index.mjs` or `bun index.mjs`.
+
+```js
+import { GoogleGenAI } from "@google/genai";
+import { Surreal } from "surrealdb";
+
+const DIMENSION = 768;
+
+const ai = new GoogleGenAI({});
+
+async function embed(texts) {
+    const response = await ai.models.embedContent({
+        model: "gemini-embedding-001",
+        contents: texts,
+        config: { outputDimensionality: DIMENSION },
+    });
+    return response.embeddings.map((embedding) => embedding.values);
+}
+
+const texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+];
+
+const db = new Surreal();
+await db.connect("ws://localhost:8000", {
+    namespace: "main",
+    database: "main",
+    authentication: { username: "root", password: "secret" },
+});
+
+await db.query(`
+    DEFINE TABLE document;
+    DEFINE FIELD text ON document TYPE string;
+    DEFINE FIELD embedding ON document TYPE array<float>;
+    DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION ${DIMENSION} DIST COSINE;
+`);
+
+const embeddings = await embed(texts);
+const docs = texts.map((text, i) => ({ text, embedding: embeddings[i] }));
+await db.query("INSERT INTO document $docs", { docs });
+
+const [queryEmbedding] = await embed(["A city in Alberta"]);
+const [results] = await db.query(
+    `SELECT text, vector::distance::knn() AS distance
+     FROM document
+     WHERE embedding <|2,40|> $query
+     ORDER BY distance`,
+    { query: queryEmbedding },
+);
+for (const row of results) {
+    console.log(`${row.distance.toFixed(3)}  ${row.text}`);
+}
+await db.close();
+```
+
+</TabItem>
+
+</Tabs>
+
+## Match the index to the model
+
+`gemini-embedding-001` returns 3072 dimensions unless the request sets the output dimensionality. The examples ask for 768 to keep the vectors small, and use the same `DIMENSION` constant in the index:
+
+| Dimensions | Use |
+| --- | --- |
+| 3072 | The default, and the most accurate |
+| 1536 | Half the storage, with a small loss of accuracy |
+| 768 | A quarter of the storage, as in the examples |
+
+Google normalises only the 3072-dimension vectors. The shorter ones have a different length for each text, which cosine distance ignores, so an index with `DIST COSINE` gives the same results either way.

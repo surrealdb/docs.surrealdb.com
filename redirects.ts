@@ -769,17 +769,36 @@ function sdkGettingStartedRedirects(): Redirect[] {
 }
 
 /**
- * The AI agents section no longer carries its own editor tutorial or agent
- * rules page. Editor setup for the built-in MCP server now lives on the
- * Embedded MCP page, and agent rules are documented under Integrations.
+ * Editor setup for the built-in MCP server is on its own page, and
+ * agent rules are a section of the agent skills page.
  */
 function aiAgentsRedirects(): Redirect[] {
     const moves: [string, string][] = [
-        ["build/ai-agents/connect-mcp-to-your-editor", "integrate/ai-agents/mcp/embedded"],
-        // Points at the folder index, not at the old stuttering filename that
-        // `stutteringPathRedirects` now moves - otherwise this rule redirects
-        // to a path that immediately redirects again.
-        ["build/ai-agents/agent-rules", "integrate/integrations/agent-rules"],
+        ["build/ai-agents/connect-mcp-to-your-editor", "integrate/ai-agents/mcp/built-in"],
+        // The built-in MCP server page was called Embedded MCP.
+        ["integrate/ai-agents/mcp/embedded", "integrate/ai-agents/mcp/built-in"],
+        // Every former address of the page, each in one hop.
+        // Agent rules are a section of the agent skills page.
+        [
+            "integrate/ai-agents/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "build/ai-agents/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "integrate/integrations/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "build/integrations/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
+        [
+            "build/integrations/agent-rules/agent-rules",
+            "integrate/ai-agents/agent-skills#using-a-skill-as-a-rule-file",
+        ],
     ];
 
     const out: Redirect[] = [];
@@ -1250,6 +1269,27 @@ function timeSeriesGuideRedirects(): Redirect[] {
 }
 
 /**
+ * Cursor was renamed Grok Build, so each page about it moved to a `grok-build`
+ * address, each former address in one hop.
+ */
+function grokBuildRedirects(): Redirect[] {
+    const moves: [string, string][] = [
+        ["/integrate/ai-agents/mcp/cursor", "/docs/integrate/ai-agents/mcp/grok-build"],
+        ["/build/ai-agents/mcp/cursor", "/docs/integrate/ai-agents/mcp/grok-build"],
+        ["/agents/cursor", "/docs/agents/grok-build"],
+        [
+            "/agent-memory/integrations/mcp-server/coding-assistants/cursor",
+            "/docs/agent-memory/integrations/mcp-server/coding-assistants/grok-build",
+        ],
+    ];
+
+    return moves.flatMap(([source, destination]) => [
+        { source, destination, statusCode: 301 },
+        { source: `/docs${source}`, destination, statusCode: 301 },
+    ]);
+}
+
+/**
  * The AWS and Azure Marketplace guides are sections of one page about cloud
  * marketplaces, so each old address goes to its section.
  */
@@ -1300,7 +1340,7 @@ function enterpriseConsolidationRedirects(): Redirect[] {
 
     const out: Redirect[] = removed.map((slug) => ({
         source: `/manage/enterprise/${slug}`,
-        destination: "/docs/operate/enterprise",
+        destination: "/docs/operate/self-hosted/enterprise-edition",
         statusCode: 301 as const,
     }));
 
@@ -1316,12 +1356,22 @@ function enterpriseConsolidationRedirects(): Redirect[] {
     out.push(
         {
             source: "/manage/organisations/enterprise",
-            destination: "/docs/operate/enterprise",
+            destination: "/docs/operate/organisations/enterprises",
+            statusCode: 301,
+        },
+        {
+            source: "/manage/organisations/enterprise/roles",
+            destination: "/docs/operate/organisations/enterprises/teams",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/organisations/enterprises/roles",
+            destination: "/docs/operate/organisations/enterprises/teams",
             statusCode: 301,
         },
         {
             source: "/manage/organisations/enterprise/:path*",
-            destination: "/docs/operate/enterprise/:path*",
+            destination: "/docs/operate/organisations/enterprises/:path*",
             statusCode: 301,
         },
     );
@@ -1332,11 +1382,11 @@ function enterpriseConsolidationRedirects(): Redirect[] {
 /**
  * Pages whose filename repeated the folder they sat in, so the URL said the
  * same word twice: `…/authentication/authentication`,
- * `…/schema-design/schema-design`, `…/agent-rules/agent-rules`.
+ * `…/schema-design/schema-design`.
  *
- * The first of the three was the worse case, because the page is titled "Users"
- * - the URL named neither the folder's subject nor the page's. The other two
- * became their folder's index, which drops a segment as well as the repeat.
+ * The first was the worse case, because the page is titled "Users" - the URL
+ * named neither the folder's subject nor the page's. The second became its
+ * folder's index, which drops a segment as well as the repeat.
  */
 function stutteringPathRedirects(): Redirect[] {
     const moves: [string, string][] = [
@@ -1345,7 +1395,6 @@ function stutteringPathRedirects(): Redirect[] {
             "learn/schema-management/schema-design/schema-design",
             "learn/schema-management/schema-design",
         ],
-        ["build/integrations/agent-rules/agent-rules", "integrate/integrations/agent-rules"],
         [
             "learn/schema-management/schema-design/sample-industry-schemas",
             "learn/schema-management/sample-industry-schemas",
@@ -1444,8 +1493,219 @@ function shortPageFoldRedirects(): Redirect[] {
             statusCode: 301,
         },
         {
+            source: "/integrate/integrations/embeddings-providers/python-quickstart",
+            destination: "/docs/integrate/integrations/embeddings-providers/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/embeddings-providers/rust-quickstart",
+            destination: "/docs/integrate/integrations/embeddings-providers/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/create",
+            destination: "/docs/operate/instances/start-and-scale/create",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/versions-and-upgrades",
+            destination: "/docs/operate/instances/start-and-scale/versions-and-upgrades",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/private-connectivity",
+            destination: "/docs/operate/instances/start-and-scale/private-connectivity",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/aws-privatelink",
+            destination: "/docs/operate/instances/start-and-scale/aws-privatelink",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/architecture",
+            destination: "/docs/operate/instances/start-and-scale",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/connect",
+            destination: "/docs/operate/access-and-scaling/connect",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/connect/:path*",
+            destination: "/docs/operate/access-and-scaling/connect/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/scaling",
+            destination: "/docs/operate/access-and-scaling/scaling",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/high-availability",
+            destination: "/docs/operate/access-and-scaling/high-availability",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/backups",
+            destination: "/docs/operate/backups-and-upgrades/backups",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/import-and-export",
+            destination: "/docs/operate/backups-and-upgrades/import-and-export",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/network-access",
+            destination: "/docs/operate/access-and-scaling/network-access",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/instances/monitoring",
+            destination: "/docs/operate/observability/monitoring",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/backups-and-recovery",
+            destination: "/docs/operate/backups-and-upgrades/backups",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/surrealds",
+            destination: "/docs/operate/self-hosted/enterprise-edition/surrealds",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/surrealds/:path*",
+            destination: "/docs/operate/self-hosted/enterprise-edition/surrealds/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/organisations/faqs",
+            destination: "/docs/operate/instances/faqs",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product/database-enterprise",
+            destination: "/docs/operate/self-hosted/enterprise-edition",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product/licensing",
+            destination: "/docs/operate/self-hosted/enterprise-edition/licensing",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product/surrealds/:path*",
+            destination: "/docs/operate/self-hosted/enterprise-edition/surrealds/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/product",
+            destination: "/docs/operate/self-hosted/enterprise-edition",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise/:path*",
+            destination: "/docs/operate/organisations/enterprises/:path*",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/enterprise",
+            destination: "/docs/operate/organisations/enterprises",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/monitoring-and-observability",
+            destination: "/docs/operate/observability/health-checks",
+            statusCode: 301,
+        },
+        {
+            source: "/operate/self-hosted/upgrades-and-patching",
+            destination: "/docs/operate/backups-and-upgrades/self-hosted",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel/ai-sdk",
+            destination: "/docs/integrate/integrations/ai-frameworks/vercel-ai-sdk",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel/eve",
+            destination: "/docs/integrate/integrations/ai-frameworks/eve",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel/nextjs",
+            destination: "/docs/integrate/integrations/frontend-frameworks/nextjs",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel/vercel-sandbox",
+            destination: "/docs/integrate/integrations/serverless-platforms/vercel-sandbox",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/vercel",
+            destination: "/docs/integrate/integrations/serverless-platforms/vercel",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/backend-platforms/encore",
+            destination: "/docs/integrate/integrations/backend-frameworks/encore",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/backend-platforms",
+            destination: "/docs/integrate/integrations/backend-frameworks/encore",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/overview",
+            destination: "/docs/integrate/integrations/authentication/better-auth",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/getting-started",
+            destination: "/docs/integrate/integrations/authentication/better-auth-getting-started",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/plugins",
+            destination: "/docs/integrate/integrations/authentication/better-auth-plugins",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/authentication/better-auth/transactions-and-limitations",
+            destination:
+                "/docs/integrate/integrations/authentication/better-auth-transactions-and-limitations",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/google-agent",
+            destination: "/docs/integrate/integrations/ai-frameworks/google-adk",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/dagster",
+            destination: "/docs/integrate/integrations/ai-frameworks/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/smolagents",
+            destination: "/docs/integrate/integrations/ai-frameworks/overview",
+            statusCode: 301,
+        },
+        {
+            source: "/integrate/integrations/ai-frameworks/kreuzberg",
+            destination: "/docs/integrate/integrations/ai-frameworks/xberg",
+            statusCode: 301,
+        },
+        {
             source: "/build/ai-agents/ai-frameworks",
-            destination: "/integrate/integrations/ai-frameworks/overview",
+            destination: "/docs/integrate/integrations/ai-frameworks/overview",
             statusCode: 301,
         },
         // Storage engines is a section of Deployment models, so that one page answers
@@ -1591,7 +1851,7 @@ function sharedSectionRedirects(): Redirect[] {
         ["manage", "operate"],
         // Build became Integrate. Its tutorials joined Learn and its version
         // upgrade guides joined Operate, so those come before the folder rules.
-        ["build/migrating/from-old-surrealdb-versions", "operate/upgrading"],
+        ["build/migrating/from-old-surrealdb-versions", "operate/backups-and-upgrades"],
         ["build/tutorials", "learn/examples"],
         ["build/ai-agents", "integrate/ai-agents"],
         ["build/embedding", "integrate/embedding"],
@@ -1620,7 +1880,6 @@ const TUTORIAL_PAGES = [
     "build-a-real-time-presence-app",
     "build-an-ai-agent",
     "connect-via-ngrok",
-    "define-a-schema",
     "gen-ai-chatbot",
     "github-actions",
     "how-to-build-a-knowledge-graph-for-ai",
@@ -1632,12 +1891,17 @@ const TUTORIAL_PAGES = [
 ];
 
 /**
- * The Auth0 and AWS Cognito guides are sections of one page about identity
- * providers, so each old slug goes to its section on that page.
+ * Tutorials with no page of their own, and where each one's content is. The
+ * Auth0 and AWS Cognito guides are sections of one page about identity
+ * providers, and schemas are taught in the schema management section.
  */
-const IDENTITY_PROVIDER_GUIDES: [string, string][] = [
-    ["auth0-integration", "auth0"],
-    ["aws-cognito-integration", "aws-cognito"],
+const MOVED_TUTORIALS: [string, string][] = [
+    ["auth0-integration", "/docs/learn/examples/tutorials/identity-provider-integration#auth0"],
+    [
+        "aws-cognito-integration",
+        "/docs/learn/examples/tutorials/identity-provider-integration#aws-cognito",
+    ],
+    ["define-a-schema", "/docs/learn/schema-management"],
 ];
 
 /**
@@ -1646,32 +1910,63 @@ const IDENTITY_PROVIDER_GUIDES: [string, string][] = [
  * section, and the slug directly under `/tutorials`, `/explore/tutorials`,
  * `/build/tutorials` or `/learn/tutorials`. Each goes to the page in one hop,
  * so these rules come before the prefix rules that would send them to
- * `/learn/examples/<slug>`, where no page exists. The Auth0 and AWS Cognito
- * guides are now sections of one page, so their old slugs go to those sections.
+ * `/learn/examples/<slug>`, where no page exists. A tutorial whose content has
+ * moved goes from all of its addresses to the page that now holds it.
  */
 function tutorialPathRedirects(): Redirect[] {
     const walkthroughs = "/docs/learn/examples/tutorials";
     const parents = ["tutorials", "explore/tutorials", "build/tutorials", "learn/tutorials"];
     const forms = (path: string) => [`/${path}`, `/docs/${path}`];
 
-    const identityProviders = IDENTITY_PROVIDER_GUIDES.flatMap(([page, section]): Redirect[] =>
+    const moved = MOVED_TUTORIALS.flatMap(([page, destination]): Redirect[] =>
         [
+            ...forms(`learn/examples/tutorials/${page}`),
             ...forms(`learn/tutorials/walkthroughs/${page}`),
             ...parents.flatMap((parent) => [
                 ...forms(`${parent}/${page}`),
                 ...forms(`${parent}/tutorials/${page}`),
             ]),
-        ].map((source) => ({
-            source,
-            destination: `${walkthroughs}/identity-provider-integration#${section}`,
-            statusCode: 301,
-        })),
+        ].map((source) => ({ source, destination, statusCode: 301 })),
     );
 
     return [
-        ...identityProviders,
+        ...moved,
         ...parents.flatMap((parent) => tutorialParentRedirects(parent, walkthroughs, forms)),
     ];
+}
+
+/**
+ * The Agent Memory `build` and `patterns` examples are tutorials, and its
+ * migration guides sit with the integrations. Listed before the rules for the
+ * older `cookbooks` and `spectron` addresses, so each needs one hop.
+ */
+function agentMemoryExamplesRedirects(): Redirect[] {
+    const moves: [string, string][] = [
+        ["build", "/docs/agent-memory/examples/tutorials"],
+        ["patterns", "/docs/agent-memory/examples/tutorials"],
+        ["migrate", "/docs/agent-memory/integrations/migrate"],
+    ];
+    const roots = ["agent-memory", "spectron"].flatMap((product) => [
+        `/${product}/examples`,
+        `/${product}/cookbooks`,
+    ]);
+    return roots.flatMap((root) =>
+        moves.flatMap(([folder, destination]): Redirect[] => [
+            {
+                source: `${root}/${folder}`,
+                destination:
+                    folder === "migrate"
+                        ? "/docs/agent-memory/integrations#migrating"
+                        : "/docs/agent-memory/examples/tutorials",
+                statusCode: 301,
+            },
+            {
+                source: `${root}/${folder}/:path*`,
+                destination: `${destination}/:path*`,
+                statusCode: 301,
+            },
+        ]),
+    );
 }
 
 /**
@@ -1722,18 +2017,20 @@ function tutorialParentRedirects(
  * The migrating section has one overview page, and the two sources that once
  * had pages of their own are its sections. Their old addresses go to those
  * sections in one hop, under the current and the former `build` prefix. Only
- * these exact addresses move: the pages under them keep their paths.
+ * these exact addresses move: the pages under them keep their paths, except
+ * Kafka, which is a data management integration.
  */
 function migratingOverviewRedirects(): Redirect[] {
     const hub = "/docs/integrate/migrating";
     const moves: [string, string][] = [
         ["from-other-databases/overview", "from-other-databases"],
         ["from-other-databases", "from-other-databases"],
-        ["from-files-and-streams", "from-files-and-streams"],
+        ["from-files-and-streams", "from-files"],
     ];
+    const kafka = "/docs/integrate/integrations/data-management/kafka";
 
-    return ["integrate/migrating", "build/migrating"].flatMap((parent) =>
-        moves.flatMap(([page, section]) =>
+    return ["integrate/migrating", "build/migrating"].flatMap((parent) => [
+        ...moves.flatMap(([page, section]) =>
             [`/${parent}/${page}`, `/docs/${parent}/${page}`].map(
                 (source): Redirect => ({
                     source,
@@ -1742,22 +2039,36 @@ function migratingOverviewRedirects(): Redirect[] {
                 }),
             ),
         ),
-    );
+        ...[
+            `/${parent}/from-files-and-streams/kafka`,
+            `/docs/${parent}/from-files-and-streams/kafka`,
+        ].map(
+            (source): Redirect => ({
+                source,
+                destination: kafka,
+                statusCode: 301,
+            }),
+        ),
+    ]);
 }
 
 /**
- * The upgrade guides open on `/operate/upgrading`, which is the page that was
+ * The upgrade guides open on `/operate/backups-and-upgrades`, which is the page that was
  * called `overview`. Its former address, and the same address under the old
  * `build/migrating/from-old-surrealdb-versions` folder, goes there in one hop.
  * Listed before the folder rule that would send the second one to
  * `/operate/upgrading/overview`.
  */
 function upgradingLandingRedirects(): Redirect[] {
-    return ["operate/upgrading", "build/migrating/from-old-surrealdb-versions"].flatMap((parent) =>
+    return [
+        "operate/upgrading",
+        "operate/backups-and-upgrades",
+        "build/migrating/from-old-surrealdb-versions",
+    ].flatMap((parent) =>
         [`/${parent}/overview`, `/docs/${parent}/overview`].map(
             (source): Redirect => ({
                 source,
-                destination: "/docs/operate/upgrading",
+                destination: "/docs/operate/backups-and-upgrades",
                 statusCode: 301,
             }),
         ),
@@ -1831,11 +2142,47 @@ function serverReferenceRedirects(): Redirect[] {
     }));
 }
 
+/**
+ * Access, scaling and backups was one group at `/operate/operations`. Its
+ * backup and export pages joined the upgrade guides at
+ * `/operate/backups-and-upgrades`, which was `/operate/upgrading`, and the rest
+ * is `/operate/access-and-scaling`. The two moved pages are named before the
+ * folder rules that would otherwise send them to the wrong group.
+ */
+function operateGroupSplitRedirects(): Redirect[] {
+    const moves: [string, string][] = [
+        ["operate/upgrading/overview", "operate/backups-and-upgrades"],
+        ["operate/operations/backups", "operate/backups-and-upgrades/backups"],
+        ["operate/operations/import-and-export", "operate/backups-and-upgrades/import-and-export"],
+    ];
+    const folders: [string, string][] = [
+        ["operate/operations", "operate/access-and-scaling"],
+        ["operate/upgrading", "operate/backups-and-upgrades"],
+    ];
+    return [
+        ...moves.map(
+            ([from, to]): Redirect => ({
+                source: `/${from}`,
+                destination: `/docs/${to}`,
+                statusCode: 301,
+            }),
+        ),
+        ...folders.flatMap(([from, to]): Redirect[] => [
+            { source: `/${from}`, destination: `/docs/${to}`, statusCode: 301 },
+            { source: `/${from}/:path*`, destination: `/docs/${to}/:path*`, statusCode: 301 },
+        ]),
+    ];
+}
+
 const baseRedirects: Redirect[] = [
+    ...operateGroupSplitRedirects(),
+    // Ahead of every rule that matches an older `cookbooks` or `spectron` address.
+    ...agentMemoryExamplesRedirects(),
     ...serverReferenceRedirects(),
     ...authDiscoveryRedirects(),
     ...overviewConsolidationRedirects(),
     ...timeSeriesGuideRedirects(),
+    ...grokBuildRedirects(),
     ...cloudMarketplaceRedirects(),
     ...legacyPrefixRedirects("surrealql", "reference/query-language"),
     // `surrealist/*` cannot map path-for-path: the tree it points at was
@@ -1858,7 +2205,7 @@ const baseRedirects: Redirect[] = [
     ...["/surrealml", "/surrealml/:path*", "/explore/ml-models", "/explore/ml-models/:path*"].map(
         (source): Redirect => ({
             source,
-            destination: "/docs/operate/upgrading/3x-to-4x#surrealml-is-removed",
+            destination: "/docs/operate/backups-and-upgrades/3x-to-4x#surrealml-is-removed",
             statusCode: 301,
         }),
     ),

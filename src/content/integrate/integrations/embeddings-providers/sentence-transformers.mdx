@@ -1,0 +1,165 @@
+---
+position: 8
+title: Sentence Transformers
+description: "Generate embeddings locally with Sentence Transformers models such as all-MiniLM-L6-v2 and store them in SurrealDB for vector search, in Python and JavaScript."
+---
+
+# Sentence Transformers
+
+[Sentence Transformers](https://www.sbert.net) is a Python library that runs embedding models from Hugging Face on your own machine, so embeddings need no API key. This page uses `all-MiniLM-L6-v2`, which turns a text into a vector of 384 dimensions, stores those vectors in SurrealDB and searches them by similarity. In JavaScript, [Transformers.js](https://huggingface.co/docs/transformers.js) runs the same model.
+
+## Requirements
+
+- SurrealDB 3.x or later. The examples connect to `ws://localhost:8000` and sign in as `root` with the password `secret`, so [install SurrealDB](/docs/running/installation) and start it with `surreal start --user root --pass secret`, or change the connection to your own server or a [SurrealDB Cloud](/docs/operate/instances) instance.
+- Python 3.10 or later, or Node.js 18 or later. The model downloads once, the first time the program runs.
+
+## Store and search embeddings
+
+The program embeds three sentences, stores each one with its embedding in a `document` table with an HNSW index of 384 dimensions, then embeds a question and prints the two stored sentences nearest to it, with their cosine distance.
+
+<Tabs syncKey="language">
+
+<TabItem label="Python">
+
+Install the packages:
+
+```bash
+pip install sentence-transformers surrealdb
+```
+
+```python
+from sentence_transformers import SentenceTransformer
+from surrealdb import Surreal
+
+DIMENSION = 384
+
+model = SentenceTransformer("all-MiniLM-L6-v2")
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    return model.encode(texts).tolist()
+
+
+texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+]
+
+with Surreal("ws://localhost:8000") as db:
+    db.signin({"username": "root", "password": "secret"})
+    db.use("main", "main")
+    db.query(f"""
+        DEFINE TABLE document;
+        DEFINE FIELD text ON document TYPE string;
+        DEFINE FIELD embedding ON document TYPE array<float>;
+        DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION {DIMENSION} DIST COSINE;
+    """).execute()
+
+    docs = [{"text": text, "embedding": embedding} for text, embedding in zip(texts, embed(texts))]
+    db.query("INSERT INTO document $docs", {"docs": docs}).execute()
+
+    results = db.query(
+        """
+        SELECT text, vector::distance::knn() AS distance
+        FROM document
+        WHERE embedding <|2,40|> $query
+        ORDER BY distance;
+        """,
+        {"query": embed(["A city in Alberta"])[0]},
+    ).first()
+    for row in results:
+        print(f"{row['distance']:.3f}  {row['text']}")
+```
+
+### With LangChain
+
+The `langchain-huggingface` package provides `HuggingFaceEmbeddings`, which runs Sentence Transformers models. Pass it to `SurrealDBVectorStore` as shown on the [LangChain](/docs/integrate/integrations/ai-frameworks/langchain) page:
+
+```python
+from langchain_huggingface import HuggingFaceEmbeddings
+
+vector_store = SurrealDBVectorStore(
+    HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2"),
+    conn,
+)
+```
+
+</TabItem>
+<TabItem label="JavaScript">
+
+Install the packages:
+
+```bash
+npm install @huggingface/transformers surrealdb
+```
+
+Transformers.js loads the ONNX version of the model, `Xenova/all-MiniLM-L6-v2`, and the `mean` pooling with normalisation gives the same vectors that Sentence Transformers does.
+
+Save the program as `index.mjs` and run it with `node index.mjs` or `bun index.mjs`.
+
+```js
+import { pipeline } from "@huggingface/transformers";
+import { Surreal } from "surrealdb";
+
+const DIMENSION = 384;
+
+const extractor = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
+
+async function embed(texts) {
+    const output = await extractor(texts, { pooling: "mean", normalize: true });
+    return output.tolist();
+}
+
+const texts = [
+    "Calgary is a city in the Canadian province of Alberta.",
+    "King Arthur was a mythical king of Britain.",
+    "Octopuses are among the most intelligent invertebrates.",
+];
+
+const db = new Surreal();
+await db.connect("ws://localhost:8000", {
+    namespace: "main",
+    database: "main",
+    authentication: { username: "root", password: "secret" },
+});
+
+await db.query(`
+    DEFINE TABLE document;
+    DEFINE FIELD text ON document TYPE string;
+    DEFINE FIELD embedding ON document TYPE array<float>;
+    DEFINE INDEX embedding_index ON document FIELDS embedding HNSW DIMENSION ${DIMENSION} DIST COSINE;
+`);
+
+const embeddings = await embed(texts);
+const docs = texts.map((text, i) => ({ text, embedding: embeddings[i] }));
+await db.query("INSERT INTO document $docs", { docs });
+
+const [queryEmbedding] = await embed(["A city in Alberta"]);
+const [results] = await db.query(
+    `SELECT text, vector::distance::knn() AS distance
+     FROM document
+     WHERE embedding <|2,40|> $query
+     ORDER BY distance`,
+    { query: queryEmbedding },
+);
+for (const row of results) {
+    console.log(`${row.distance.toFixed(3)}  ${row.text}`);
+}
+await db.close();
+```
+
+</TabItem>
+
+</Tabs>
+
+## Match the index to the model
+
+Each model returns vectors of one length, and the index uses the same `DIMENSION`. Change the model name and `DIMENSION` together:
+
+| Model | Dimensions |
+| --- | --- |
+| `all-MiniLM-L6-v2` | 384 |
+| `all-mpnet-base-v2` | 768 |
+
+The [list of pretrained models](https://www.sbert.net/docs/sentence_transformer/pretrained_models.html) gives the others. In Rust, [Fastembed](/docs/integrate/integrations/embeddings-providers/fastembed) runs `all-MiniLM-L6-v2` as `EmbeddingModel::AllMiniLML6V2`.

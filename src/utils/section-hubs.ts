@@ -25,6 +25,11 @@ function normalize(path: string): string {
     return path.replace(/\/$/, "") || "/";
 }
 
+/** Whether a path is the hub page of a top-bar section, in either product. */
+export function isSectionHub(pathname: string): boolean {
+    return HUB_PATHS.has(normalize(pathname));
+}
+
 /**
  * Removes the section hub pages from a sidebar.
  *

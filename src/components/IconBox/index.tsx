@@ -1,5 +1,6 @@
 import { Anchor, Badge, Box, Group, Image, Stack, Text } from "@mantine/core";
 import type { ReactNode } from "react";
+import { ExternalMark, isExternalHref } from "~/components/ExternalMark";
 import { getImageUrl } from "~/utils/image-urls";
 import classes from "./style.module.scss";
 
@@ -127,6 +128,7 @@ export function IconBox({
                                     className={classes.title}
                                 >
                                     {title}
+                                    {isExternalHref(href) && <ExternalMark />}
                                 </Text>
                             )}
                             {subtitle && <Text fz="sm">{subtitle}</Text>}

@@ -6,6 +6,27 @@ const imageModules = import.meta.glob<{ default: string }>(
     },
 );
 
+// The pixel size of each of those images, from plugins/vite-image-size.ts.
+const sizeModules = import.meta.glob<{ width: number; height: number } | null>(
+    "../assets/img/**/*.{png,jpg,jpeg,webp}",
+    {
+        eager: true,
+        query: "?size",
+        import: "default",
+    },
+);
+
+const sizeMap: Record<string, { width: number; height: number }> = {};
+
+for (const [path, size] of Object.entries(sizeModules)) {
+    if (size) sizeMap[imageModules[path].default] = size;
+}
+
+/** The pixel size of a bundled image, by the URL it is served at. */
+export function getImageSize(url: string): { width: number; height: number } | undefined {
+    return sizeMap[url];
+}
+
 // Create a unified mapping from various path formats to the imported image URL
 const imageMap: Record<string, string> = {};
 

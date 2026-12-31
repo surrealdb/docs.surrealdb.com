@@ -1,88 +1,200 @@
 ---
-position: 4
+position: 6
 title: Example usages
-description: "Prompts that show what an assistant can do with the SurrealDB MCP Server, from deploying an instance to querying its data."
+description: "Prompts that show what an assistant does with the hosted SurrealDB MCP server, from deploying an instance to querying its data, with the tools it calls and the results that come back."
 ---
 
 # Example usages
 
-These are prompts to try once you have connected the [SurrealDB MCP Server](/docs/integrate/ai-agents/mcp) to your AI tool. Each one explains what the assistant does behind the prompt, so you know what to expect before you ask.
+These are prompts to try once you have connected the [hosted MCP server](/docs/integrate/ai-agents/mcp/hosted) to your AI tool. Each one shows the tools the assistant calls behind the prompt, in the order it calls them, and for the prompts that work with data, the call and the result that comes back. Most clients show the same calls in the conversation as they run.
 
 ## See what you have
 
 > What SurrealDB instances do I have, and which ones are paused?
 
-The assistant lists your organisations, picks the one you meant or asks which, and reports every instance with its region, size, version, and state. This is a good first prompt, because it confirms the connection is working.
+| Tool | What it returns |
+| --- | --- |
+| `list_organizations` | The organisations you belong to, so the assistant can pick the one you meant or ask |
+| `list_instances` | Every instance in the organisation, whether Start, Scale or Earth, with its product, region, size, version and state |
+
+The assistant then answers from the list. This is a good first prompt, because it confirms that the connection works.
 
 > Which of my instances is on an old version of SurrealDB?
 
-It reads the version of each instance and compares them against the versions available to deploy.
+| Tool | What it returns |
+| --- | --- |
+| `list_instances` | The version each instance runs |
+| `list_instance_versions` | The versions available to deploy, to compare against |
 
 ## Deploy an instance
 
 > I need a small instance in Frankfurt for a side project. What would it cost, and can my organisation deploy it?
 
-The assistant looks up the regions and instance types available to you, puts a configuration together, prices it, and checks whether the organisation can deploy at all: free instances left on the plan, billing details filled in, payment method on file. You get the cost and any blockers before anything is created.
+| Tool | What it returns |
+| --- | --- |
+| `list_regions`, `list_instance_types` | The regions and sizes available to you, from which the assistant puts a configuration together |
+| `estimate_cluster_cost` | The monthly price of that configuration |
+| `get_organization_deployment_readiness` | Anything that would stop a deploy: no free instances left on the plan, missing billing details, or no payment method |
+
+You get the cost and any blockers before anything is created.
 
 > Go ahead and deploy it, and tell me how to connect once it is up.
 
-Only after you say so does it create the instance. It then reports the new instance and how to reach it. If billing is not set up yet, it asks for the contact details it needs and hands you a secure checkout link to add a card yourself.
+| Tool | What it returns |
+| --- | --- |
+| `deploy_cluster` | The new instance, once you have said yes |
+| `get_cluster` | Its state and address, checked until it is running |
 
-Clients with a prompt menu also offer a **Deploy a Cloud Instance** wizard, which walks the same path step by step.
+If billing is not set up yet, the assistant asks for the contact details it needs and hands you a secure checkout link to add a card yourself. Clients with a prompt menu also offer a **Deploy a Cloud Instance** wizard, which walks the same path step by step.
 
 ## Query and shape your data
 
-> In my dev instance, create a `task` table with a title and a done flag, add a couple of rows, then show me the ones that are not done.
+Every SurrealDB instance runs the [built-in MCP server](/docs/integrate/ai-agents/mcp/built-in), and the hosted server passes data calls on to it with `call_instance_tool`, which names the instance, the tool and the tool's own arguments. The instance has to be running and on SurrealDB 3.1 or later. The results below come from SurrealDB 4.1.
 
-The assistant selects the namespace and database, writes the SurrealQL, and shows you both the statements and the results. The instance has to be running and on SurrealDB 3.1 or later.
+> In my dev instance, create a `task` table with a title and a done flag, add a few records, then show me the ones that are not done.
+
+The assistant writes the SurrealQL and sends it to the instance's `query` tool in one call:
+
+```json title="Tool call"
+{
+	"name": "call_instance_tool",
+	"arguments": {
+		"organization_id": "acme",
+		"product": "instances",
+		"instance_id": "dev",
+		"tool": "query",
+		"arguments": {
+			"namespace": "shop",
+			"database": "dev",
+			"query": "DEFINE TABLE task SCHEMAFULL; DEFINE FIELD title ON task TYPE string; DEFINE FIELD done ON task TYPE bool DEFAULT false; CREATE task:1 SET title = 'Write the release notes'; CREATE task:2 SET title = 'Fix the login page', done = true; CREATE task:3 SET title = 'Update the docs'; SELECT id, title FROM task WHERE !done;"
+		}
+	}
+}
+```
+
+The result holds one entry for each statement, and the last one is the answer:
+
+```json title="Result of the last statement"
+[
+	{ "id": "task:1", "title": "Write the release notes" },
+	{ "id": "task:3", "title": "Update the docs" }
+]
+```
 
 > How many orders did we take last week, grouped by status?
 
-It inspects the schema to find the right table and fields, then writes the aggregate query rather than asking you for the shape of your data.
+The assistant looks at the data before it writes the query, rather than asking you for its shape. `list` with `"kind": "tables"` returns the tables (`customer`, `order` and `task`), and a `select` of one record shows the fields of an order:
+
+```json title="Result of select on order:1"
+[{ "created_at": "2026-12-21T10:00:00Z", "id": "order:1", "status": "shipped", "total": 42.5 }]
+```
+
+With the field names known, it writes the aggregate:
+
+```json title="Tool call"
+{
+	"name": "call_instance_tool",
+	"arguments": {
+		"organization_id": "acme",
+		"product": "instances",
+		"instance_id": "dev",
+		"tool": "query",
+		"arguments": {
+			"namespace": "shop",
+			"database": "dev",
+			"query": "SELECT status, count() AS orders, math::sum(total) AS revenue FROM order WHERE created_at >= d'2026-12-21' AND created_at < d'2026-12-28' GROUP BY status ORDER BY orders DESC;"
+		}
+	}
+}
+```
+
+```json title="Result"
+[
+	{ "orders": 3, "revenue": 124.5, "status": "shipped" },
+	{ "orders": 1, "revenue": 12, "status": "cancelled" },
+	{ "orders": 1, "revenue": 99.9, "status": "pending" }
+]
+```
 
 > Something looks wrong with the `customer` table. What does its schema actually say?
 
-It describes the table, its fields, and its indexes, which is often faster than opening a dashboard to check a definition. If you have put operational detail in [`COMMENT`](/docs/reference/query-language/statements/define/overview#comments-on-definitions) clauses, that text comes back with the schema and steers the next query.
+The `info` tool with the table name as its `target` returns each definition as SurrealQL:
+
+```json title="Result of info on customer"
+{
+	"events": {},
+	"fields": {
+		"deleted_at": "DEFINE FIELD deleted_at ON customer TYPE none | datetime COMMENT 'Set instead of deleting, so orders keep their customer' PERMISSIONS FULL",
+		"email": "DEFINE FIELD email ON customer TYPE string ASSERT string::is_email($value) PERMISSIONS FULL",
+		"name": "DEFINE FIELD name ON customer TYPE string PERMISSIONS FULL"
+	},
+	"indexes": {
+		"customer_email": "DEFINE INDEX customer_email ON customer FIELDS email UNIQUE"
+	},
+	"lives": {},
+	"tables": {}
+}
+```
+
+The [`COMMENT`](/docs/reference/query-language/statements/define/overview#comments-on-definitions) on `deleted_at` comes back with the schema, so the assistant learns that a customer with `deleted_at` set is deleted, and leaves those customers out of the next query without being told.
 
 ## Investigate a problem
 
 > My production instance felt slow this morning. Have a look and tell me what you find.
 
-The assistant checks the instance's status, pulls metrics for the window you describe, and reads the logs around it. Because it can also query the database, it can follow a hunch about a missing index in the same conversation.
+| Tool | What it returns |
+| --- | --- |
+| `get_instance_status` | Whether the instance is running and healthy now |
+| `get_instance_metrics` | CPU, memory and other metrics for the window you described |
+| `get_instance_logs` | The log lines from around that time |
+
+Because the same connection can query the database, the assistant can follow a hunch about a missing index in the same conversation, for example by running `EXPLAIN` on the query it suspects.
 
 > Compare CPU and memory over the last day against the same period last week.
 
-It requests both windows and summarises the difference.
+The assistant calls `get_instance_metrics` once for each window and summarises the difference.
 
 ## Manage your team
 
 > Invite alex@example.com to the Acme organisation as a developer, and show me who else has access.
 
-It lists the roles the organisation offers, sends the invitation with the role you chose, and reports current members along with any invitations still outstanding.
+| Tool | What it returns |
+| --- | --- |
+| `list_organization_roles` | The roles the organisation offers |
+| `invite_organization_member` | The invitation, sent with the role you chose |
+| `list_organization_members`, `list_organization_invitations` | Who has access, and the invitations still outstanding |
 
 ## Keep costs in check
 
 > What have we spent on SurrealDB this month, and which instance accounts for most of it?
 
-The assistant reads usage for the organisation and for each instance, and pulls up recent invoices.
+| Tool | What it returns |
+| --- | --- |
+| `get_organization_usage` | Usage for the whole organisation this month |
+| `get_instance_spend` | The spend of each instance |
+| `list_invoices` | Recent invoices |
 
 > Pause anything in the sandbox organisation that nobody has touched this week.
 
-It works out which instances are idle from their usage, tells you what it plans to pause, and waits for you to confirm. Paused instances keep their data.
+The assistant reads each instance's usage with `get_cluster_usage`, lists the idle ones and what it plans to pause, and waits for you to confirm before it calls `pause_instance`. Paused instances keep their data.
 
 ## Give an agent long-term memory
 
 > Set up a SurrealDB Agent Memory context for this project in Frankfurt, then remember that we settled on event sourcing for the orders service.
 
-The assistant creates the [SurrealDB Agent Memory](/docs/agent-memory) context, registers a scope path for the project, and stores the decision in it.
+| Tool | What it returns |
+| --- | --- |
+| `deploy_cluster` | The new [SurrealDB Agent Memory](/docs/agent-memory) context |
+| `create_agent_memory_context_scope` | A scope path for the project inside the context |
+| `call_agent_memory_tool` with `remember` | The stored decision |
 
 > What do we already know about the orders service?
 
-It recalls what has been stored for that project and answers from it, so a decision made weeks ago still turns up in today's conversation.
+The assistant calls `call_agent_memory_tool` with `recall` for that project and answers from what comes back, so a decision made weeks ago still turns up in today's conversation.
 
 ## Getting better results
 
 - **Name the instance or organisation** when you have more than one. Otherwise the assistant has to stop and ask.
 - **Ask for a plan first** on anything expensive or irreversible: "tell me what you would change, then wait".
 - **Let it check before it deploys.** Readiness and cost checks cost nothing, and they stop a deploy failing halfway.
-- **Keep approvals on write tools.** Auto-approving read-only tools saves clicks; auto-approving the rest removes the pause that lets you catch a mistake.
+- **Keep approvals on write tools.** Auto-approving read-only tools saves clicks, but auto-approving the rest removes the pause that lets you catch a mistake.

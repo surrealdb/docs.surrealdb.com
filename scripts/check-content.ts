@@ -148,6 +148,8 @@ const NAMES = new Set([
     "Surrealist",
     // Part of the names "VS Code" and "Claude Code".
     "Code",
+    // Part of the name "Grok Build".
+    "Build",
     "Server",
     "Context",
     "Rollouts",
@@ -272,7 +274,10 @@ function mask(text: string): string {
         .replace(/\]\([^)]*\)/g, (m) => "]" + " ".repeat(m.length - 1))
         .replace(/\b(?:href|src|darkSrc)="[^"]*"/g, (m) => " ".repeat(m.length))
         .replace(/https?:\/\/\S+/g, (m) => " ".repeat(m.length))
-        .replace(/(?<![\w-])--[a-z][\w-]*/g, (m) => " ".repeat(m.length));
+        .replace(/(?<![\w-])--[a-z][\w-]*/g, (m) => " ".repeat(m.length))
+        .replace(/"(?:name|short|value|env|type|default)":\s*"[^"]*"/g, (m) =>
+            " ".repeat(m.length),
+        );
 }
 
 const pages = new Map<string, Line[]>();
@@ -788,7 +793,7 @@ const VERSION_PHRASES: [RegExp, string][] = [
 function checkVersions(file: string, lines: Line[]) {
     if (!/^src\/content\/learn\//.test(file)) return;
     for (const l of lines) {
-        if (l.kind !== "prose" || l.text.includes("/docs/operate/upgrading")) continue;
+        if (l.kind !== "prose" || l.text.includes("/docs/operate/backups-and-upgrades")) continue;
         const text = mask(l.text);
         for (const [pattern, what] of VERSION_PHRASES) {
             if (!pattern.test(text)) continue;

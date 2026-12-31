@@ -160,12 +160,22 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
         href: "/docs/integrate",
         sections: [
             {
+                heading: "Migrate",
+                items: [
+                    {
+                        label: "Migrating",
+                        href: "/docs/integrate/migrating",
+                        description: "Import data and schemas from other databases.",
+                    },
+                ],
+            },
+            {
                 heading: "Connect",
                 items: [
                     {
-                        label: "Integrations",
-                        href: "/docs/integrate/integrations",
-                        description: "Connect SDKs, frameworks, and tools.",
+                        label: "Embedding SurrealDB",
+                        href: "/docs/integrate/embedding",
+                        description: "Embed the engine natively or with WebAssembly.",
                     },
                     {
                         label: "AI Agents",
@@ -173,19 +183,9 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         description: "Integrate SurrealDB with your agents.",
                     },
                     {
-                        label: "Embedding SurrealDB",
-                        href: "/docs/integrate/embedding",
-                        description: "Embed the engine natively or with WebAssembly.",
-                    },
-                ],
-            },
-            {
-                heading: "Migrate",
-                items: [
-                    {
-                        label: "Migrating",
-                        href: "/docs/integrate/migrating",
-                        description: "Import data and schemas from other databases.",
+                        label: "Integrations",
+                        href: "/docs/integrate/integrations",
+                        description: "Connect SDKs, frameworks, and tools.",
                     },
                 ],
             },
@@ -210,35 +210,20 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         badge: "new",
                     },
                     {
+                        label: "Start and Scale",
+                        href: "/docs/operate/instances/start-and-scale",
+                        description: "Dedicated instances in one cloud region.",
+                    },
+                    {
                         label: "Organisations",
                         href: "/docs/operate/organisations",
                         description: "Manage members, roles, and billing for your team.",
                     },
                     {
                         label: "Enterprises",
-                        href: "/docs/operate/enterprise",
+                        href: "/docs/operate/organisations/enterprises",
                         description: "Manage your enterprises and their single sign-on.",
                         badge: "new",
-                    },
-                ],
-            },
-            {
-                heading: "Operations",
-                items: [
-                    {
-                        label: "Observability",
-                        href: "/docs/operate/observability",
-                        description: "Monitor metrics, logs, and slow queries.",
-                    },
-                    {
-                        label: "Schema migration",
-                        href: "/docs/operate/schema-migration",
-                        description: "Promote schema updates safely.",
-                    },
-                    {
-                        label: "Upgrading",
-                        href: "/docs/operate/upgrading",
-                        description: "Move to a newer major or minor version.",
                     },
                 ],
             },
@@ -246,9 +231,39 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                 heading: "Self-hosted",
                 items: [
                     {
-                        label: "Self-hosted instance",
+                        label: "Self-hosted",
                         href: "/docs/operate/self-hosted",
                         description: "Run and operate SurrealDB on your own infrastructure.",
+                    },
+                    {
+                        label: "Enterprise Edition",
+                        href: "/docs/operate/self-hosted/enterprise-edition",
+                        description: "Fault-tolerant clusters, audit logging and FIPS.",
+                    },
+                ],
+            },
+            {
+                heading: "Operations",
+                items: [
+                    {
+                        label: "Access and scaling",
+                        href: "/docs/operate/access-and-scaling",
+                        description: "Connect, scale and stay available.",
+                    },
+                    {
+                        label: "Observability",
+                        href: "/docs/operate/observability",
+                        description: "Monitor metrics, logs, and slow queries.",
+                    },
+                    {
+                        label: "Backups and upgrades",
+                        href: "/docs/operate/backups-and-upgrades",
+                        description: "Back up, move data and upgrade.",
+                    },
+                    {
+                        label: "Schema migration",
+                        href: "/docs/operate/schema-migration",
+                        description: "Promote schema updates safely.",
                     },
                 ],
             },
@@ -297,6 +312,12 @@ export const SURREALDB_NAV_LINKS: NavEntry[] = [
                         label: "SurrealDB Studio",
                         href: "/docs/reference/studio",
                         description: "Explore data in the official SurrealDB dashboard.",
+                    },
+                    {
+                        label: "Surreal Sync",
+                        href: "/docs/reference/surreal-sync",
+                        description:
+                            "Every command, flag and environment variable of Surreal Sync.",
                     },
                 ],
             },
@@ -458,14 +479,9 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
                         description: "Use finished demos in the page.",
                     },
                     {
-                        label: "Build",
-                        href: "/docs/agent-memory/examples#build",
-                        description: "Build an agent step by step.",
-                    },
-                    {
-                        label: "Patterns",
-                        href: "/docs/agent-memory/examples#patterns",
-                        description: "Add one memory behaviour to an app.",
+                        label: "Tutorials",
+                        href: "/docs/agent-memory/examples/tutorials",
+                        description: "Build agents and add memory behaviours.",
                     },
                 ],
             },
@@ -520,7 +536,7 @@ export const AGENT_MEMORY_NAV_LINKS: NavEntry[] = [
                 items: [
                     {
                         label: "Migrating",
-                        href: "/docs/agent-memory/examples#migrate",
+                        href: "/docs/agent-memory/integrations#migrating",
                         description: "Move from another memory layer.",
                     },
                 ],

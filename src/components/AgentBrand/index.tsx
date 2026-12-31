@@ -33,7 +33,8 @@ interface ThemedMark {
 const AGENT_BRANDS: Record<string, string | ThemedMark> = {
     "claude-code": brandClaude,
     codex: brandCodex,
-    cursor: { light: brandCursorDark, dark: brandCursorLight },
+    // The UI kit has no Grok Build logo yet, so Grok Build keeps the logo of Cursor, its former name.
+    "grok-build": { light: brandCursorDark, dark: brandCursorLight },
     "github-copilot": { light: brandGithubDark, dark: brandGithubLight },
     vscode: brandVSCode,
     // The kit publishes no Windsurf brand mark, so this one stays on its picto.

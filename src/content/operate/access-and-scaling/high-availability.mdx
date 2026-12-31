@@ -1,0 +1,113 @@
+---
+position: 5
+title: High availability
+description: "Which failures each deployment survives, from an Earth instance, a Start instance and a Scale cluster to a self-hosted server and a SurrealDS cluster, how to keep clients working through a failure, and how to plan for the rest."
+---
+
+# High availability
+
+This page explains which failures a deployment survives, and how to plan for the ones it does not.
+
+High availability means the database stays reachable and consistent when a component fails or during planned maintenance. How much of that you get depends on how you run SurrealDB.
+
+## Availability by deployment
+
+<Tabs syncKey="deployment">
+
+<TabItem label="SurrealDB Earth">
+
+On SurrealDB Earth, no single cell holds data that only it can serve. If a cell fails, a new cell serves its sessions and reads the data from storage, and there is no topology to choose. See [How Earth works](/docs/operate/instances/earth#how-earth-works).
+
+</TabItem>
+
+<TabItem label="Start and Scale">
+
+On a Start or Scale instance, the plan you choose when you [create an instance](/docs/operate/instances/start-and-scale/create) sets the topology: one node on Start, or a cluster of at least three nodes on Scale.
+
+</TabItem>
+
+<TabItem label="Self-hosted">
+
+A self-hosted single-node server has no failover. To keep serving when a node or a zone fails, run [SurrealDS](/docs/operate/self-hosted/enterprise-edition/surrealds) in SurrealDB Enterprise.
+
+</TabItem>
+
+</Tabs>
+
+## Keep clients working through a failure
+
+Every deployment has short windows in which connections fail, such as a resize, a version upgrade, a host being replaced or a node taking over a role. A client written for those windows carries on through them, and the same practices help on every kind of deployment:
+
+- **Reconnect with backoff.** The SDKs reconnect a WebSocket connection when it drops, and the JavaScript SDK's [`reconnect` option](/docs/reference/javascript/concepts/connecting-to-surrealdb#reconnection-behaviour) sets the number of attempts and the delay between them.
+- **Make writes safe to retry.** A write whose response was lost may or may not have committed. Give the record a fixed ID and write it with `UPSERT`, so that sending the same statement twice leaves one record.
+- **Group related writes in a manual transaction**, with `BEGIN` and `COMMIT`, so that a failure part-way leaves none of them applied rather than some of them.
+- **Catch up on changes after a reconnect.** A live query does not deliver the notifications for changes made while its client was disconnected. The JavaScript SDK restarts a live query created with `.live()` automatically, and a [change feed](/docs/learn/querying/real-time/changefeeds) returns the changes made in the gap. Change feeds are not available on SurrealDB Earth.
+
+The example below writes an order that is safe to retry, and then reads the changes to the `order` table since a given time, as a client does after it reconnects:
+
+```surql
+/**[test]
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+[[test.results]]
+error = false
+
+*/
+DEFINE TABLE order CHANGEFEED 1d;
+
+-- Sending this twice still leaves one record
+UPSERT order:a1b2 CONTENT { customer: customer:tobie, total: 42 };
+UPSERT order:a1b2 CONTENT { customer: customer:tobie, total: 42 };
+
+SHOW CHANGES FOR TABLE order SINCE d"2026-01-01T00:00:00Z" LIMIT 100;
+```
+
+The sections below compare the two topologies of a Start or Scale instance. An Earth instance has no topology to choose, so the Earth tab above and the practices in this section are what apply to it.
+
+## Start: single node
+
+A **Start** instance runs on one compute node with a dedicated disk. That is simple and inexpensive, and it means there is no failover inside the instance. If the node, the disk, or the host underneath fails, connections drop until the instance recovers.
+
+What you get instead is managed recovery. Patching, snapshots, and host replacement are handled for you, and [backups](/docs/operate/backups-and-upgrades/backups) are the mechanism for recovering from data loss or a corrupted state.
+
+To plan for a Start instance:
+
+- **Treat backups and a rehearsed restore as the recovery path**, not in-instance redundancy. Until you have restored a backup, you cannot be sure it works.
+- **Write clients for short outages**, as described in [Keep clients working through a failure](#keep-clients-working-through-a-failure). Resizes, version upgrades and host recovery all produce a short window where connections fail.
+- **Accept a recovery window** in the service level you promise upstream, or move to Scale.
+
+## Scale: multi-node cluster
+
+A **Scale** cluster runs at least three SurrealDB nodes, with each node in a different availability zone. One node, the **sequencer**, orders every write, and a node in another zone, the **acker**, keeps a second copy. A commit is acknowledged only after both have written it to disk. [Architecture](/docs/operate/instances/start-and-scale) describes this write path. Availability is a property of that design rather than something added on top:
+
+- **Node loss is survivable.** When the node holding the sequencer or the acker role fails, another node takes the role over, and writes pause until it has. Three separate single-node instances would not do this, because they would be three independent databases.
+- **Maintenance is not an outage.** Version upgrades roll through nodes one at a time. Query capacity dips while each node restarts, but the cluster stays reachable. See [Versions and upgrades](/docs/operate/instances/start-and-scale/versions-and-upgrades).
+- **Three nodes are the minimum.** Two nodes hold the sequencer and acker roles. The third is what lets the cluster lose a node and still keep two copies of every write.
+
+The one node failure a cluster cannot cover is the loss of the sequencer and the acker at the same moment. Writes then wait until one of the two returns, however many nodes the cluster has, because only those two hold every acknowledged write. Placing them in separate zones makes this unlikely.
+
+Scale still needs backups. Replication protects against infrastructure failure, not against a mistaken `DELETE` or a bad migration. Those reach every copy exactly as intended.
+
+## Comparing the two
+
+| Requirement | Start | Scale |
+| --- | --- | --- |
+| Tolerate a recovery window during host failure | Yes | Yes |
+| Survive the loss of a node without manual failover | No | Yes |
+| Stay reachable through a version upgrade | No. Expect a reconnect | Yes, through a rolling upgrade |
+| Scale query throughput horizontally | No. Vertical resize only | Yes, by adding nodes |
+| Recover from an application-level mistake | Restore a backup | Restore a backup |
+
+## Beyond a single region
+
+Both topologies run within one region. Node-level redundancy does not cover an outage that affects a whole region.
+
+If your recovery objectives extend that far, plan for it at the application layer and rehearse a restore into a second region. A backup restores into the region it came from, so cross-region recovery uses a [logical export](/docs/operate/backups-and-upgrades/import-and-export). Cross-region replication is on the roadmap.
