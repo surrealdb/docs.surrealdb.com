@@ -483,6 +483,17 @@ A sentence that says what a setting or default is today is not a version
 mention. "SurrealKV is the recommended engine" stays, and "RocksDB was the
 recommended engine before 4.0" goes.
 
+**State what a version has, not what a release did.** Outside Learn, where a
+page does name another version, it describes the reader's situation rather than
+the event: "For a database stored on RocksDB by a release before SurrealDB 4.0,
+see …" and "These variables apply to SurrealDB 3.x and earlier, which have a
+RocksDB engine", not "RocksDB was removed in SurrealDB 4.0" or "SurrealDB 4.0
+removed SurrealML". The reader arrives with a version and a datastore, and the
+sentence should tell them whether it applies to them. In December 2026, 21 such
+sentences in 17 files described the removal instead. The upgrade guides, release
+notes and the generated version history pages are chronological by design and
+keep their event wording.
+
 **Version markers.** `<Since v="…" />` renders as a badge, and a badge reads as
 a label for the block it heads. It goes in one of three places only: on its own
 line directly under the heading of the section it dates, directly under the
